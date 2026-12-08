@@ -44,14 +44,17 @@ function send(a,x){if(dc)dc.send({t:'act',a,x});else{act(me<0?S.t:me,a,x);sync()
 function sync(){render();peers.forEach((p,i)=>p.ch.open&&p.ch.send({t:'s',s:S,you:i+1}))}
 /* ---------- networking: PeerJS (WebRTC) with a short spoken room code ---------- */
 const AL='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';let hostPeer;
-function hostInvite(){if(hostPeer)return;let code=Array.from({length:4},()=>AL[Math.random()*AL.length|0]).join('');
- hostPeer=new Peer('mnpl-'+code);hostPeer.on('open',()=>$('#code').textContent=code);
- hostPeer.on('error',e=>{if(e.type=='unavailable-id'){hostPeer.destroy();hostPeer=null;hostInvite()}else alert('Connection service error: '+e.type)});
+function hostInvite(){if(hostPeer)return;
+ if(typeof Peer=='undefined'){$('#code').textContent='⚠';$('#gl').textContent='peerjs.min.js did not load – upload it next to index.html.';return}
+ $('#code').textContent='····';$('#gl').textContent='Contacting matchmaking service…';
+ let code=Array.from({length:4},()=>AL[Math.random()*AL.length|0]).join(''),tm=setTimeout(()=>{if($('#code').textContent=='····'){$('#gl').textContent="Can't reach the matchmaking service (0.peerjs.com). Check your connection or firewall, then press Try again.";hostPeer&&hostPeer.destroy();hostPeer=null}},10000);
+ hostPeer=new Peer('mnpl-'+code);hostPeer.on('open',()=>{clearTimeout(tm);$('#code').textContent=code;lobList()});
+ hostPeer.on('error',e=>{clearTimeout(tm);hostPeer.destroy();hostPeer=null;if(e.type=='unavailable-id')hostInvite();else $('#gl').textContent='Matchmaking error ('+e.type+'). Press Try again.'});
  hostPeer.on('connection',c=>{let pr={ch:c,n:'Guest'};peers.push(pr);c.on('open',()=>{pr.ok=1;lobList()});
   c.on('data',m=>{if(m.t=='hi'){pr.n=esc(m.n)||'Guest';lobList()}if(m.t=='act'){act(peers.indexOf(pr)+1,m.a,m.x);sync()}})})}
 function lobList(){let o=peers.filter(p=>p.ok);$('#gl').textContent=o.length?'Connected: '+o.map(p=>p.n).join(', '):'No players connected yet.'}
 function joinGame(){let c=$('#inv').value.trim().toUpperCase();if(c.length!=4)return alert('Enter the 4-letter code');$('#js').textContent='Connecting…';
- let pe=new Peer();pe.on('error',e=>$('#js').textContent='Could not connect – check the code ('+e.type+')');
+ if(typeof Peer=='undefined')return $('#js').textContent='peerjs.min.js did not load.';let pe=new Peer();pe.on('error',e=>$('#js').textContent='Could not connect – check the code ('+e.type+')');
  pe.on('open',()=>{dc=pe.connect('mnpl-'+c,{serialization:'json'});dc.on('open',()=>{dc.send({t:'hi',n:$('#nm').value});$('#js').textContent='Connected! Waiting for the host to start…'});
   dc.on('data',m=>{if(m.t=='s'){S=m.s;me=m.you;built?render():startUI()}})})}
 function startHost(){peers=peers.filter(p=>p.ok);if(!peers.length)return alert('Connect at least one player first');me=0;newGame([esc($('#nm').value)||'Host',...peers.map(p=>p.n)]);startUI();sync()}
@@ -81,3 +84,4 @@ function render(){if(!S||!built)return;
  $('#bt').innerHTML=bt;$('#lg').innerHTML=S.log.slice(-5).map(x=>'<div>'+x+'</div>').join('');
  $('#side').innerHTML=S.p.map((q,i)=>`<div class="pl ${i==S.t&&S.win==null?'on':''} ${q.out?'out':''}"><h3><s style="background:${q.c}">${q.e}</s>${q.n}${i==me?' (you)':''}<span>$${q.m}</span></h3><div class="pr">${B.map((b,j)=>S.o[j]&&S.o[j].o==i?`<i style="background:${b[3]||'#555'}" title="${b[0]}"></i>`:'').join('')}</div></div>`).join('')+'<div class="hint">Tip: on your turn, click a square of a colour set you fully own to build a house (cost: half the price, up to a hotel).</div>';
  place()}
+ 
