@@ -91,29 +91,15 @@
     </button>
   </footer>
 
-  <!-- Bottom-Right: Trades (0) | History + Alfred BOT Chat Panel -->
+  <!-- Bottom-Right: Trades (0) & History Panel -->
   <aside class="hud-bottom-right">
-    <div class="gidd-feed-columns">
-      <!-- Left Column: Trades (n) & History -->
-      <div class="feed-left-col">
-        <div class="feed-col-tabs">
-          <button class="feed-tab active" data-feed="trades">Trades (<span id="trade-count-lbl">0</span>)</button>
-          <button class="feed-tab" data-feed="history">History</button>
-        </div>
-        <div id="feed-trades" class="feed-list active"></div>
-        <div id="feed-history" class="feed-list"></div>
-      </div>
-
-      <!-- Right Column: Ping/Version + Alfred BOT Chat -->
-      <div class="feed-right-col">
-        <div class="ping-bar"><span id="ping-ms">181</span> ms Version 1.4.00</div>
-        <div id="chat-messages" class="chat-scroll"></div>
-        <form id="chat-form" class="gidd-chat-input">
-          <input type="text" id="chat-input" placeholder="Send message..." autocomplete="off" />
-          <button type="submit" title="Emoji / Send">☺</button>
-        </form>
-      </div>
+    <div class="ping-bar"><span id="ping-ms">181</span> ms Version 1.4.00</div>
+    <div class="feed-col-tabs">
+      <button class="feed-tab active" data-feed="trades">Trades (<span id="trade-count-lbl">0</span>)</button>
+      <button class="feed-tab" data-feed="history">History</button>
     </div>
+    <div id="feed-trades" class="feed-list active"></div>
+    <div id="feed-history" class="feed-list"></div>
   </aside>
 
   <!-- MODAL 1: Exact gidd.io 3-Column Live Auction Overlay -->
@@ -336,7 +322,7 @@
         <button id="btn-toggle-sound" class="gidd-dark-btn full">🔊 Sound Effects: ON</button>
         <button id="btn-top-view" class="gidd-dark-btn full">⊞ Top-Down Camera View</button>
         <p class="muted" style="font-size:0.8rem;line-height:1.45;">
-          <strong>Controls:</strong> Scroll wheel zooms directly to cursor • Double-click any tile to focus • Left-drag rotates • Right-drag pans.
+          <strong>Controls:</strong> Pinch with two fingers (or scroll wheel) to zoom anywhere • 1-finger drag (or left-drag) rotates • 2-finger pan (or right-drag) moves • Double-tap/click any tile to focus.
         </p>
       </div>
     </div>

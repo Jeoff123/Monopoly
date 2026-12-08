@@ -87,7 +87,6 @@ class GiddMonopolyGame {
       this.handleRemoteAction(action);
     };
 
-    window.net.onChatReceived = (msg) => this.appendChatDOM(msg);
     window.net.init();
   }
 
@@ -1187,18 +1186,6 @@ class GiddMonopolyGame {
     this.state.history.unshift({ color, html });
   }
 
-  appendChatDOM(msg) {
-    const box = document.getElementById('chat-messages');
-    const div = document.createElement('div');
-    div.className = 'chat-line';
-    div.innerHTML = `
-      <div><span class="author">${msg.author}</span>${msg.isBot ? '<span class="bot-badge">BOT</span>' : ''}<span class="ts">${msg.time}</span></div>
-      <div>${msg.html}</div>
-    `;
-    box.appendChild(div);
-    box.scrollTop = box.scrollHeight;
-  }
-
   bindUI() {
     // Hover property deed inspector
     this.renderer3d.onTileHover = (idx) => {
@@ -1332,35 +1319,7 @@ ${url}`);
       e.target.textContent = on ? '🔊 Sound Effects: ON' : '🔇 Sound Effects: OFF';
     };
 
-    document.getElementById('chat-form').onsubmit = (e) => {
-      e.preventDefault();
-      const input = document.getElementById('chat-input');
-      const txt = input.value.trim();
-      if (!txt) return;
-      input.value = '';
-      const ctrl = this.getControlledPlayer();
-      window.net.sendChat({
-        author: ctrl ? ctrl.name : 'User',
-        isBot: false,
-        html: txt,
-        time: new Date().toLocaleDateString('en-GB') + ' ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-      });
-    };
 
-    // Authentic Alfred BOT welcome messages
-    const nowStr = new Date().toLocaleDateString('en-GB') + ' ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    this.appendChatDOM({
-      author: 'Alfred',
-      isBot: true,
-      time: nowStr,
-      html: 'Find all chat commands on our <a href="#rules" onclick="return false;">Wiki Page</a>'
-    });
-    this.appendChatDOM({
-      author: 'Alfred',
-      isBot: true,
-      time: nowStr,
-      html: 'Do you have game ideas or feedback? Give your feedback <a href="#feedback" onclick="return false;">here</a>'
-    });
   }
 }
 

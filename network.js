@@ -8,7 +8,6 @@ class NetworkManager {
     this.bc = null;
     this.onStateReceived = null;
     this.onActionReceived = null;
-    this.onChatReceived = null;
     this.onPeerConnected = null;
     this.onStatusChange = null;
   }
@@ -85,9 +84,6 @@ class NetworkManager {
       if (this.onStateReceived) this.onStateReceived(msg.payload);
     } else if (msg.type === 'CLIENT_ACTION' && this.isHost) {
       if (this.onActionReceived) this.onActionReceived(msg.payload, senderId);
-    } else if (msg.type === 'CHAT_MSG') {
-      if (this.onChatReceived) this.onChatReceived(msg.payload);
-      if (this.isHost) this.broadcast(msg, senderId);
     }
   }
 
@@ -111,11 +107,6 @@ class NetworkManager {
     } else if (this.bc) {
       this.bc.postMessage({ type: 'CLIENT_ACTION', payload: actionObj });
     }
-  }
-
-  sendChat(chatObj) {
-    if (this.onChatReceived) this.onChatReceived(chatObj);
-    this.broadcast({ type: 'CHAT_MSG', payload: chatObj });
   }
 
   updateStatus(txt) {
