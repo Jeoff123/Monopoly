@@ -1,11 +1,12 @@
-// Three.js Isometric 3D Graphics Engine for gidd.poly
-// Enhanced with ultra-crisp 512px tile typography, full-board reset framing,
-// cursor-targeted zoom anywhere on the board, and double-click focus.
+// Exact gidd.io 3D Isometric Board Renderer
+// Features: 40-tile 11x11 perimeter, character watermark in center pit,
+// glowing colored rent/price bars on inner edges, 3D houses & skyscrapers,
+// blue 3D dice, cursor-targeted zoom anywhere, and full-board Reset Camera.
 class BoardRenderer3D {
   constructor(container) {
     this.container = container;
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(35, window.innerWidth / window.innerHeight, 0.1, 250);
+    this.camera = new THREE.PerspectiveCamera(34, window.innerWidth / window.innerHeight, 0.1, 250);
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -13,17 +14,14 @@ class BoardRenderer3D {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     container.appendChild(this.renderer.domElement);
 
-    // Camera orbit & target parameters (framed so the entire 10x10 board fits cleanly in Reset View)
-    this.camSpherical = { radius: 29.5, theta: Math.PI * 0.25, phi: 0.76 };
-    this.camTarget = new THREE.Vector3(0, 0, 0);
+    this.camSpherical = { radius: 31, theta: Math.PI * 0.25, phi: 0.76 };
+    this.camTarget = new THREE.Vector3(-0.6, 0, 0);
     this.goalSpherical = null;
     this.goalTarget = null;
 
     this.isDragging = false;
     this.isPanning = false;
     this.prevMouse = { x: 0, y: 0 };
-
-    // Board ground plane for cursor-centric zooming & panning anywhere
     this.boardPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.35);
 
     this.tileMeshes = [];
@@ -47,102 +45,132 @@ class BoardRenderer3D {
   }
 
   initLights() {
-    const ambient = new THREE.AmbientLight(0xe2e8f0, 0.82);
+    const ambient = new THREE.AmbientLight(0xe2e8f0, 0.86);
     this.scene.add(ambient);
 
-    const dirLight = new THREE.DirectionalLight(0xffffff, 0.92);
-    dirLight.position.set(12, 26, 14);
+    const dirLight = new THREE.DirectionalLight(0xffffff, 0.9);
+    dirLight.position.set(12, 28, 14);
     dirLight.castShadow = true;
     dirLight.shadow.mapSize.width = 2048;
     dirLight.shadow.mapSize.height = 2048;
-    dirLight.shadow.camera.near = 2;
-    dirLight.shadow.camera.far = 65;
-    const d = 15;
+    const d = 16;
     dirLight.shadow.camera.left = -d;
     dirLight.shadow.camera.right = d;
     dirLight.shadow.camera.top = d;
     dirLight.shadow.camera.bottom = -d;
     this.scene.add(dirLight);
-
-    const rimLight = new THREE.PointLight(0x38bdf8, 0.55, 50);
-    rimLight.position.set(-14, 12, -14);
-    this.scene.add(rimLight);
   }
 
   getGridPosition(index) {
-    // 10x10 perimeter: 36 tiles (9 steps per side)
-    const step = 1.68;
-    const half = 4.5 * step;
-    if (index < 9) {
+    // 11x11 perimeter: 40 tiles (10 steps per side)
+    const step = 1.54;
+    const half = 5 * step;
+    if (index < 10) {
       return { x: -half + index * step, z: -half, side: 0 };
-    } else if (index < 18) {
-      const k = index - 9;
+    } else if (index < 20) {
+      const k = index - 10;
       return { x: half, z: -half + k * step, side: 1 };
-    } else if (index < 27) {
-      const k = index - 18;
+    } else if (index < 30) {
+      const k = index - 20;
       return { x: half - k * step, z: half, side: 2 };
     } else {
-      const k = index - 27;
+      const k = index - 30;
       return { x: -half, z: half - k * step, side: 3 };
     }
   }
 
-  createTileTexture(tile) {
-    // 512x512 high-resolution texture so property names & prices remain razor-sharp
-    // both in full-board reset view and at extreme close-up zoom
+  createCenterWatermark() {
+    const c = document.createElement('canvas');
+    c.width = 512;
+    c.height = 512;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#181c26';
+    ctx.fillRect(0, 0, 512, 512);
+
+    // Subtle gidd.io bespectacled character silhouette in center pit
+    ctx.save();
+    ctx.translate(256, 265);
+    ctx.rotate(-Math.PI * 0.25);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.045)';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.03)';
+    ctx.lineWidth = 10;
+
+    // Head & Hair
+    ctx.beginPath();
+    ctx.arc(0, -25, 86, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Glasses
+    ctx.strokeRect(-65, -45, 52, 36);
+    ctx.strokeRect(13, -45, 52, 36);
+    ctx.beginPath();
+    ctx.moveTo(-13, -28);
+    ctx.lineTo(13, -28);
+    ctx.stroke();
+
+    // Suit shoulders & tie
+    ctx.beginPath();
+    ctx.ellipse(0, 120, 120, 68, 0, Math.PI, 0);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+
+    const tex = new THREE.CanvasTexture(c);
+    return tex;
+  }
+
+  createTileTexture(tile, ownerColor = null, currentRentOrPrice = null) {
     const canvas = document.createElement('canvas');
     canvas.width = 512;
     canvas.height = 512;
     const ctx = canvas.getContext('2d');
 
-    // High-contrast slate card background
-    ctx.fillStyle = '#191f2c';
+    ctx.fillStyle = '#1b202c';
     ctx.fillRect(0, 0, 512, 512);
 
-    // Crisp outer border
-    ctx.strokeStyle = 'rgba(255,255,255,0.22)';
-    ctx.lineWidth = 10;
-    ctx.strokeRect(5, 5, 502, 502);
+    ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+    ctx.lineWidth = 8;
+    ctx.strokeRect(4, 4, 504, 504);
 
-    // Vibrant top color banner
-    ctx.fillStyle = tile.color || '#334155';
-    ctx.fillRect(10, 10, 492, 68);
-
-    // Flag / Icon centered in upper-middle
-    ctx.font = '96px sans-serif';
+    // Flag / Icon
+    ctx.font = '104px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(tile.flag || '🏙️', 256, 168);
+    ctx.fillText(tile.flag || '🏙️', 256, 126);
 
-    // High-legibility Property / City Name (auto-fit & multi-line if long)
+    // High-contrast crisp city/tile name
     ctx.fillStyle = '#ffffff';
-    ctx.shadowColor = 'rgba(0,0,0,0.85)';
-    ctx.shadowBlur = 8;
-    ctx.shadowOffsetY = 3;
-
     const words = tile.name.split(' ');
-    if (tile.name.length > 11 && words.length > 1) {
-      ctx.font = '800 48px Inter, system-ui, sans-serif';
+    if (tile.name.length > 10 && words.length > 1) {
+      ctx.font = '800 50px Inter, system-ui, sans-serif';
       const mid = Math.ceil(words.length / 2);
-      const line1 = words.slice(0, mid).join(' ');
-      const line2 = words.slice(mid).join(' ');
-      ctx.fillText(line1, 256, 278, 468);
-      ctx.fillText(line2, 256, 334, 468);
+      ctx.fillText(words.slice(0, mid).join(' '), 256, 246, 470);
+      ctx.fillText(words.slice(mid).join(' '), 256, 304, 470);
     } else {
-      const fontSize = tile.name.length > 9 ? 52 : 62;
-      ctx.font = `800 ${fontSize}px Inter, system-ui, sans-serif`;
-      ctx.fillText(tile.name, 256, 304, 468);
+      const fSize = tile.name.length > 8 ? 54 : 64;
+      ctx.font = `800 ${fSize}px Inter, system-ui, sans-serif`;
+      ctx.fillText(tile.name, 256, 274, 470);
     }
 
-    ctx.shadowBlur = 0;
-    ctx.shadowOffsetY = 0;
+    // Bottom colored ownership/price bar (matches gidd.io glowing green/yellow/red edge bars)
+    const barColor = ownerColor || (tile.price ? '#283042' : 'transparent');
+    if (barColor !== 'transparent') {
+      ctx.fillStyle = barColor;
+      ctx.fillRect(14, 396, 484, 96);
+    }
 
-    // Bright readable price tag or action subtitle at bottom
-    const bottomTxt = tile.price ? `$${tile.price}` : (tile.sub || '');
-    if (bottomTxt) {
-      ctx.fillStyle = tile.price ? '#38bdf8' : '#cbd5e1';
-      ctx.font = '800 48px Inter, system-ui, sans-serif';
-      ctx.fillText(bottomTxt, 256, 434, 468);
+    const bottomVal =
+      currentRentOrPrice !== null
+        ? `$${currentRentOrPrice}`
+        : tile.price
+        ? `$${tile.price}`
+        : tile.sub || '';
+
+    if (bottomVal) {
+      ctx.fillStyle = ownerColor ? '#0f172a' : '#cbd5e1';
+      ctx.font = '800 54px Inter, system-ui, sans-serif';
+      ctx.fillText(bottomVal, 256, 446, 460);
     }
 
     const tex = new THREE.CanvasTexture(canvas);
@@ -153,81 +181,44 @@ class BoardRenderer3D {
   }
 
   buildBoard() {
-    // Center dark pit
-    const centerGeo = new THREE.BoxGeometry(16.9, 0.45, 16.9);
-    const centerMat = new THREE.MeshStandardMaterial({
-      color: 0x141822,
-      roughness: 0.72,
-      metalness: 0.12
-    });
+    const centerGeo = new THREE.BoxGeometry(17.2, 0.45, 17.2);
+    const centerMat = new THREE.MeshStandardMaterial({ color: 0x181c26, roughness: 0.75 });
     const centerBase = new THREE.Mesh(centerGeo, centerMat);
     centerBase.position.y = -0.15;
     centerBase.receiveShadow = true;
     this.scene.add(centerBase);
 
-    // Subtle center watermark emblem
-    const logoCanvas = document.createElement('canvas');
-    logoCanvas.width = 512;
-    logoCanvas.height = 512;
-    const lctx = logoCanvas.getContext('2d');
-    lctx.fillStyle = '#141822';
-    lctx.fillRect(0, 0, 512, 512);
-    lctx.fillStyle = 'rgba(255,255,255,0.04)';
-    lctx.font = 'bold 64px Fredoka, sans-serif';
-    lctx.textAlign = 'center';
-    lctx.fillText('gidd.poly', 256, 250);
-    lctx.font = 'bold 24px Inter, sans-serif';
-    lctx.fillText('3D WORLD EDITION', 256, 295);
-    const logoTex = new THREE.CanvasTexture(logoCanvas);
     const emblemPlane = new THREE.Mesh(
-      new THREE.PlaneGeometry(12.5, 12.5),
-      new THREE.MeshBasicMaterial({ map: logoTex })
+      new THREE.PlaneGeometry(13.8, 13.8),
+      new THREE.MeshBasicMaterial({ map: this.createCenterWatermark() })
     );
     emblemPlane.rotation.x = -Math.PI / 2;
     emblemPlane.position.y = 0.08;
     this.scene.add(emblemPlane);
 
-    // 36 Tiles around perimeter
     window.BOARD_TILES.forEach((tile, idx) => {
       const pos = this.getGridPosition(idx);
       this.tileCoords.push(pos);
 
-      const isCorner = idx % 9 === 0;
-      const size = isCorner ? 1.88 : 1.60;
+      const isCorner = idx % 10 === 0;
+      const size = isCorner ? 1.76 : 1.48;
       const geo = new THREE.BoxGeometry(size, 0.55, size);
       const topTex = this.createTileTexture(tile);
-      const sideMat = new THREE.MeshStandardMaterial({ color: 0x1e2433, roughness: 0.6 });
+      const sideMat = new THREE.MeshStandardMaterial({ color: 0x1c212e, roughness: 0.6 });
       const topMat = new THREE.MeshStandardMaterial({ map: topTex, roughness: 0.4 });
 
       const mesh = new THREE.Mesh(geo, [sideMat, sideMat, topMat, sideMat, sideMat, sideMat]);
       mesh.position.set(pos.x, 0.1, pos.z);
       mesh.receiveShadow = true;
       mesh.castShadow = true;
-      mesh.userData = { tileIndex: idx };
+      mesh.userData = { tileIndex: idx, topMat };
 
-      // Orient every tile so its text faces upright toward the viewer from the perimeter
       const rotMap = [Math.PI, Math.PI * 0.5, 0, -Math.PI * 0.5];
       mesh.rotation.y = rotMap[pos.side];
 
       this.scene.add(mesh);
       this.tileMeshes.push(mesh);
 
-      // Glowing ownership bar on inner edge
-      const stripGeo = new THREE.BoxGeometry(size * 0.88, 0.14, 0.18);
-      const stripMat = new THREE.MeshStandardMaterial({
-        color: 0x334155,
-        emissive: 0x000000,
-        roughness: 0.3
-      });
-      const strip = new THREE.Mesh(stripGeo, stripMat);
-      strip.position.set(pos.x, 0.39, pos.z);
-      strip.rotation.y = rotMap[pos.side];
-      strip.translateZ(size * 0.44);
-      strip.visible = false;
-      this.scene.add(strip);
-      this.ownerStrips.push(strip);
-
-      // Container for 3D houses & hotels
       const bGroup = new THREE.Group();
       bGroup.position.set(pos.x, 0.38, pos.z);
       bGroup.rotation.y = rotMap[pos.side];
@@ -236,58 +227,56 @@ class BoardRenderer3D {
     });
   }
 
-  updatePropertyVisuals(propertiesState, players) {
+  updatePropertyVisuals(propertiesState, players, getRentFn) {
     window.BOARD_TILES.forEach((tile, idx) => {
       const state = propertiesState[idx];
-      const strip = this.ownerStrips[idx];
+      const mesh = this.tileMeshes[idx];
       const bGroup = this.buildingGroups[idx];
 
-      while (bGroup.children.length > 0) {
-        bGroup.remove(bGroup.children[0]);
+      while (bGroup.children.length > 0) bGroup.remove(bGroup.children[0]);
+
+      let ownerColor = null;
+      let displayAmt = null;
+      if (state && state.ownerId) {
+        const owner = players.find((p) => p.id === state.ownerId);
+        if (owner) {
+          ownerColor = state.mortgaged ? '#475569' : owner.color;
+          displayAmt = getRentFn ? getRentFn(tile, state) : tile.price;
+        }
       }
 
-      if (!state || state.ownerId === null) {
-        strip.visible = false;
-        return;
+      if (mesh && mesh.userData.topMat) {
+        const key = `${ownerColor || 'none'}-${displayAmt || 'base'}`;
+        if (mesh.userData.lastTexKey !== key) {
+          mesh.userData.lastTexKey = key;
+          mesh.userData.topMat.map = this.createTileTexture(tile, ownerColor, displayAmt);
+          mesh.userData.topMat.needsUpdate = true;
+        }
       }
 
-      const owner = players.find((p) => p.id === state.ownerId);
-      if (owner) {
-        strip.visible = true;
-        strip.material.color.set(owner.color);
-        strip.material.emissive.set(owner.color);
-        strip.material.emissiveIntensity = state.mortgaged ? 0.05 : 0.45;
-      }
+      if (!state || !state.ownerId) return;
 
       if (state.houses > 0 && state.houses < 5) {
         const houseMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.35 });
         const roofMat = new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.4 });
         for (let h = 0; h < state.houses; h++) {
-          const offset = (h - (state.houses - 1) / 2) * 0.32;
-          const body = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.22, 0.24), houseMat);
-          body.position.set(offset, 0.11, -0.54);
+          const offset = (h - (state.houses - 1) / 2) * 0.28;
+          const body = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.2, 0.22), houseMat);
+          body.position.set(offset, 0.1, -0.5);
           body.castShadow = true;
-          const roof = new THREE.Mesh(new THREE.ConeGeometry(0.19, 0.16, 4), roofMat);
-          roof.position.set(offset, 0.29, -0.54);
+          const roof = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.15, 4), roofMat);
+          roof.position.set(offset, 0.27, -0.5);
           roof.rotation.y = Math.PI * 0.25;
           bGroup.add(body, roof);
         }
       } else if (state.houses === 5) {
-        const towerMat = new THREE.MeshStandardMaterial({
-          color: 0xe2e8f0,
-          metalness: 0.35,
-          roughness: 0.25
-        });
-        const accentMat = new THREE.MeshStandardMaterial({
-          color: 0xef4444,
-          emissive: 0x991b1b,
-          emissiveIntensity: 0.35
-        });
-        const tower = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.95, 0.42), towerMat);
-        tower.position.set(0, 0.475, -0.54);
+        const towerMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.3, roughness: 0.25 });
+        const crownMat = new THREE.MeshStandardMaterial({ color: 0xef4444 });
+        const tower = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.88, 0.38), towerMat);
+        tower.position.set(0, 0.44, -0.5);
         tower.castShadow = true;
-        const crown = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.22, 0.32), accentMat);
-        crown.position.set(0, 1.04, -0.54);
+        const crown = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.2, 0.28), crownMat);
+        crown.position.set(0, 0.96, -0.5);
         bGroup.add(tower, crown);
       }
     });
@@ -305,21 +294,14 @@ class BoardRenderer3D {
       let token = this.tokenMeshes.get(p.id);
       if (!token) {
         token = new THREE.Group();
-        const mat = new THREE.MeshStandardMaterial({
-          color: p.color,
-          metalness: 0.3,
-          roughness: 0.25
-        });
-        const base = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.28, 0.18, 20), mat);
-        base.position.y = 0.09;
-        const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.10, 0.18, 0.40, 20), mat);
-        stem.position.y = 0.35;
-        const head = new THREE.Mesh(new THREE.SphereGeometry(0.17, 20, 20), mat);
-        head.position.y = 0.62;
-
-        base.castShadow = true;
-        stem.castShadow = true;
-        head.castShadow = true;
+        const mat = new THREE.MeshStandardMaterial({ color: p.color, metalness: 0.25, roughness: 0.25 });
+        const base = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.26, 0.16, 20), mat);
+        base.position.y = 0.08;
+        const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.16, 0.38, 20), mat);
+        stem.position.y = 0.33;
+        const head = new THREE.Mesh(new THREE.SphereGeometry(0.16, 20, 20), mat);
+        head.position.y = 0.58;
+        base.castShadow = stem.castShadow = head.castShadow = true;
         token.add(base, stem, head);
         this.scene.add(token);
         this.tokenMeshes.set(p.id, token);
@@ -328,7 +310,7 @@ class BoardRenderer3D {
       token.visible = !p.bankrupt;
       const coord = this.tileCoords[p.pos] || { x: 0, z: 0 };
       const angle = (idx / Math.max(players.length, 1)) * Math.PI * 2;
-      const spread = 0.32;
+      const spread = 0.28;
       const targetX = coord.x + Math.cos(angle) * spread;
       const targetZ = coord.z + Math.sin(angle) * spread;
 
@@ -342,17 +324,18 @@ class BoardRenderer3D {
   }
 
   createDieFaceTexture(num) {
+    // Deep blue/slate 3D dice matching gidd.io screenshot
     const c = document.createElement('canvas');
     c.width = 128;
     c.height = 128;
     const ctx = c.getContext('2d');
-    ctx.fillStyle = '#0f172a';
+    ctx.fillStyle = '#364166';
     ctx.fillRect(0, 0, 128, 128);
-    ctx.strokeStyle = '#334155';
+    ctx.strokeStyle = '#252d4a';
     ctx.lineWidth = 8;
     ctx.strokeRect(4, 4, 120, 120);
 
-    ctx.fillStyle = '#f8fafc';
+    ctx.fillStyle = '#e2e8f0';
     const pips = {
       1: [[64, 64]],
       2: [[36, 36], [92, 92]],
@@ -372,13 +355,13 @@ class BoardRenderer3D {
   buildDice() {
     const faceOrder = [3, 4, 1, 6, 2, 5];
     const mats = faceOrder.map(
-      (n) => new THREE.MeshStandardMaterial({ map: this.createDieFaceTexture(n), roughness: 0.25 })
+      (n) => new THREE.MeshStandardMaterial({ map: this.createDieFaceTexture(n), roughness: 0.3 })
     );
     const geo = new THREE.BoxGeometry(0.95, 0.95, 0.95);
 
     for (let i = 0; i < 2; i++) {
       const die = new THREE.Mesh(geo, mats);
-      die.position.set(i === 0 ? -1.1 : 1.1, 0.6, 0);
+      die.position.set(i === 0 ? -1.4 : 0.4, 0.56, -0.4);
       die.castShadow = true;
       this.scene.add(die);
       this.diceMeshes.push(die);
@@ -394,10 +377,7 @@ class BoardRenderer3D {
       3: { x: 0, z: Math.PI / 2 },
       4: { x: 0, z: -Math.PI / 2 }
     };
-    this.diceAnim = {
-      progress: 0,
-      targets: [faceRotations[d1], faceRotations[d2]]
-    };
+    this.diceAnim = { progress: 0, targets: [faceRotations[d1], faceRotations[d2]] };
   }
 
   updateCamera() {
@@ -408,22 +388,20 @@ class BoardRenderer3D {
     this.camera.lookAt(this.camTarget);
   }
 
-  // Automatically computes the exact distance needed so the entire 10x10 board
-  // fits comfortably inside any screen aspect ratio with readable property names
-  computeFullBoardRadius(phi) {
-    const boardSpan = 18.2; // Outer edge-to-edge diameter including corners
+  computeFullBoardRadius() {
+    const boardSpan = 18.6;
     const vFov = THREE.MathUtils.degToRad(this.camera.fov);
     const hFov = 2 * Math.atan(Math.tan(vFov / 2) * this.camera.aspect);
     const minFov = Math.min(vFov, hFov);
-    const dist = (boardSpan * 0.62) / Math.tan(minFov / 2);
-    return Math.max(24, Math.min(44, dist));
+    return Math.max(25, Math.min(44, (boardSpan * 0.62) / Math.tan(minFov / 2)));
   }
 
   resetCamera(topDown = false, smooth = true) {
-    const targetPhi = topDown ? 0.06 : 0.74;
-    const targetRadius = this.computeFullBoardRadius(targetPhi);
+    const targetPhi = topDown ? 0.06 : 0.75;
+    const targetRadius = this.computeFullBoardRadius();
     const nextSpherical = { radius: targetRadius, theta: Math.PI * 0.25, phi: targetPhi };
-    const nextTarget = new THREE.Vector3(0, 0, 0);
+    // Shift slightly so board sits cleanly to the left of the right-hand HUD cards (matching gidd.io)
+    const nextTarget = new THREE.Vector3(1.1, 0, -1.1);
 
     if (smooth) {
       this.goalSpherical = nextSpherical;
@@ -437,24 +415,10 @@ class BoardRenderer3D {
     }
   }
 
-  focusPoint(worldPoint, zoomRadius = 11.5) {
-    this.goalTarget = new THREE.Vector3(
-      Math.max(-10, Math.min(10, worldPoint.x)),
-      0,
-      Math.max(-10, Math.min(10, worldPoint.z))
-    );
-    this.goalSpherical = {
-      radius: zoomRadius,
-      theta: this.camSpherical.theta,
-      phi: Math.min(this.camSpherical.phi, 0.72)
-    };
-  }
-
   getCursorBoardIntersection() {
     this.raycaster.setFromCamera(this.mouseNDC, this.camera);
     const hitPoint = new THREE.Vector3();
-    const intersected = this.raycaster.ray.intersectPlane(this.boardPlane, hitPoint);
-    return intersected ? hitPoint : null;
+    return this.raycaster.ray.intersectPlane(this.boardPlane, hitPoint) ? hitPoint : null;
   }
 
   bindControls() {
@@ -472,13 +436,17 @@ class BoardRenderer3D {
       }
     });
 
-    // Double-click anywhere on the board or a tile to smoothly zoom right onto that spot
     dom.addEventListener('dblclick', (e) => {
       this.mouseNDC.x = (e.clientX / window.innerWidth) * 2 - 1;
       this.mouseNDC.y = -(e.clientY / window.innerHeight) * 2 + 1;
       const pt = this.getCursorBoardIntersection();
       if (pt) {
-        this.focusPoint(pt, 10.5);
+        this.goalTarget = new THREE.Vector3(
+          Math.max(-10, Math.min(10, pt.x)),
+          0,
+          Math.max(-10, Math.min(10, pt.z))
+        );
+        this.goalSpherical = { radius: 10.5, theta: this.camSpherical.theta, phi: Math.min(this.camSpherical.phi, 0.72) };
       }
     });
 
@@ -500,7 +468,6 @@ class BoardRenderer3D {
         this.camSpherical.phi = Math.max(0.06, Math.min(1.38, this.camSpherical.phi - dy * 0.007));
         this.updateCamera();
       } else if (this.isPanning) {
-        // Camera-relative panning across any part of the board
         const panSpeed = this.camSpherical.radius * 0.0014;
         const forward = new THREE.Vector3();
         this.camera.getWorldDirection(forward);
@@ -516,7 +483,6 @@ class BoardRenderer3D {
       }
     });
 
-    // Cursor-centric scroll wheel zoom: zooms directly toward wherever the player's cursor is pointing!
     dom.addEventListener('wheel', (e) => {
       e.preventDefault();
       this.goalSpherical = null;
@@ -549,7 +515,6 @@ class BoardRenderer3D {
   animate() {
     requestAnimationFrame(() => this.animate());
 
-    // Smooth camera transition for Reset View & Double-Click Focus
     if (this.goalSpherical && this.goalTarget) {
       this.camSpherical.radius += (this.goalSpherical.radius - this.camSpherical.radius) * 0.14;
       this.camSpherical.theta += (this.goalSpherical.theta - this.camSpherical.theta) * 0.14;
@@ -569,7 +534,6 @@ class BoardRenderer3D {
       }
     }
 
-    // Smooth parabolic token movement
     this.tokenMeshes.forEach((token) => {
       if (token.userData.targetPos) {
         const dist = token.position.distanceTo(token.userData.targetPos);
@@ -583,7 +547,6 @@ class BoardRenderer3D {
       }
     });
 
-    // 3D Dice tumble animation
     if (this.diceAnim) {
       this.diceAnim.progress += 0.04;
       const t = Math.min(1, this.diceAnim.progress);
@@ -593,24 +556,19 @@ class BoardRenderer3D {
           die.rotation.x += 0.35;
           die.rotation.y += 0.28;
           die.rotation.z += 0.22;
-          die.position.y = 0.6 + Math.abs(Math.sin(t * Math.PI * 3)) * 2.2 * (1 - t);
+          die.position.y = 0.56 + Math.abs(Math.sin(t * Math.PI * 3)) * 2.1 * (1 - t);
         } else {
           die.rotation.set(tgt.x, 0, tgt.z);
-          die.position.y = 0.6;
+          die.position.y = 0.56;
         }
       });
       if (t >= 1) this.diceAnim = null;
     }
 
-    // Raycast tile hover inspection
     if (this.onTileHover && !this.isDragging) {
       this.raycaster.setFromCamera(this.mouseNDC, this.camera);
       const hits = this.raycaster.intersectObjects(this.tileMeshes);
-      if (hits.length > 0) {
-        this.onTileHover(hits[0].object.userData.tileIndex);
-      } else {
-        this.onTileHover(null);
-      }
+      this.onTileHover(hits.length > 0 ? hits[0].object.userData.tileIndex : null);
     }
 
     this.renderer.render(this.scene, this.camera);

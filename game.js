@@ -1,18 +1,32 @@
-// Complete Monopoly Game State, Rules, Auctions, Trading, Loans, Bots & Sync
-class MonopolyGame {
+// Complete gidd.io Game Logic:
+// - Dot-formatted cash ($ 1.473)
+// - Exact 3-column live auction with +$2, +$10, +$20, +$50, +$100, +$200 increments
+// - Exact split-pane Trade & Negotiation modal with cash sliders & property cards
+// - Colored-dot History feed + Alfred BOT chat + Serverless WebRTC P2P
+class GiddMonopolyGame {
   constructor() {
     this.renderer3d = new window.BoardRenderer3D(document.getElementById('canvas-container'));
     this.localPeerId = 'host';
-    this.selectedPreset = 0;
+    this.selectedRing = 0;
+
+    this.tradeDraft = {
+      mode: 'create', // 'create' | 'review'
+      tradeId: null,
+      leftId: 'host',
+      rightId: null,
+      leftCash: 0,
+      rightCash: 0,
+      leftProps: new Set(),
+      rightProps: new Set()
+    };
 
     this.state = {
       started: false,
       players: [
         {
           id: 'host',
-          name: 'Marvin',
-          emoji: '🎩',
-          color: '#ef4444',
+          name: 'Zahur',
+          color: '#22c55e',
           cash: 1500,
           pos: 0,
           inJail: false,
@@ -21,16 +35,15 @@ class MonopolyGame {
           loan: 0,
           bankrupt: false,
           isBot: false,
-          level: 18,
-          xp: 75
+          level: 0
         }
       ],
-      properties: {}, // tileId -> { ownerId, houses (0..5), mortgaged }
+      properties: {},
       turnIndex: 0,
       hasRolled: false,
       doublesCount: 0,
-      lastDice: [1, 1],
-      bailoutPool: 100,
+      lastDice: [4, 5],
+      bailoutPool: 75,
       pendingBuyTile: null,
       auction: null,
       trades: [],
@@ -44,18 +57,21 @@ class MonopolyGame {
     this.renderAll();
   }
 
+  fmtCash(num) {
+    const sign = num < 0 ? '-' : '';
+    const abs = Math.abs(Math.round(num));
+    return `$ ${sign}${abs.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.')}`;
+  }
+
   setupNetwork() {
     window.net.onStatusChange = (txt) => {
       document.getElementById('peer-status-text').textContent = txt;
       document.getElementById('host-room-id').value = window.net.roomId;
       document.getElementById('hud-room-code').textContent = window.net.roomId;
-      const badge = document.getElementById('net-status-badge');
-      badge.textContent = window.net.isHost ? `HOST • ${window.net.roomId}` : `CLIENT • ${window.net.roomId}`;
     };
 
     window.net.onPeerConnected = (peerId) => {
       if (window.net.isHost) {
-        this.logSystem(`Peer ${peerId.slice(0, 6)} joined the room.`);
         window.net.syncState(this.state);
       }
     };
@@ -66,25 +82,21 @@ class MonopolyGame {
       this.renderAll();
     };
 
-    window.net.onActionReceived = (action, senderId) => {
+    window.net.onActionReceived = (action) => {
       if (!window.net.isHost) return;
-      this.handleRemoteAction(action, senderId);
+      this.handleRemoteAction(action);
     };
 
-    window.net.onChatReceived = (msg) => {
-      this.appendChatDOM(msg);
-    };
-
+    window.net.onChatReceived = (msg) => this.appendChatDOM(msg);
     window.net.init();
   }
 
-  handleRemoteAction(action, senderId) {
+  handleRemoteAction(action) {
     switch (action.type) {
       case 'JOIN_PLAYER': {
         if (this.state.started || this.state.players.length >= 6) return;
         if (!this.state.players.some((p) => p.id === action.player.id)) {
           this.state.players.push(action.player);
-          this.logSystem(`${action.player.name} joined the lobby.`);
           this.broadcastState();
         }
         break;
@@ -121,14 +133,16 @@ class MonopolyGame {
         break;
       case 'PROPOSE_TRADE':
         this.state.trades.push(action.trade);
-        this.logSystem(`New trade offer from ${action.trade.fromName} to ${action.trade.toName}.`);
+        const fromP = this.state.players.find((p) => p.id === action.trade.fromId);
+        const toP = this.state.players.find((p) => p.id === action.trade.toId);
+        this.addHistory(fromP?.color || '#38bdf8', `${action.trade.fromName} sent <span style="color:${toP?.color || '#eab308'}">●</span> ${action.trade.toName} a trade offer`);
         this.broadcastState();
         break;
       case 'RESPOND_TRADE':
         this.resolveTrade(action.tradeId, action.accept);
         break;
       case 'BANKRUPT':
-        this.declareBankruptcy(action.playerId, null);
+        this.declareBankruptcy(action.playerId);
         break;
     }
   }
@@ -136,9 +150,7 @@ class MonopolyGame {
   broadcastState() {
     this.renderLobby();
     this.renderAll();
-    if (window.net.isHost) {
-      window.net.syncState(this.state);
-    }
+    if (window.net.isHost) window.net.syncState(this.state);
   }
 
   getActivePlayer() {
@@ -146,7 +158,6 @@ class MonopolyGame {
   }
 
   getControlledPlayer() {
-    // In single-device / pass-and-play or host with bots, control current human turn if local
     const active = this.getActivePlayer();
     if (active && !active.isBot && (active.id === this.localPeerId || active.id.startsWith('local-'))) {
       return active;
@@ -157,13 +168,13 @@ class MonopolyGame {
   startGame() {
     if (!window.net.isHost) return;
     if (this.state.players.length < 2) {
-      this.addBotPlayer();
+      this.addBotPlayer('Romeo');
+      this.addBotPlayer('Binith');
     }
     this.state.started = true;
     this.state.turnIndex = 0;
     this.state.hasRolled = false;
 
-    // Optional Fast Start: deal 2 random unowned properties per player
     if (document.getElementById('opt-fast-mode').checked) {
       const purchasable = window.BOARD_TILES.filter((t) => t.price).map((t) => t.id);
       purchasable.sort(() => Math.random() - 0.5);
@@ -173,25 +184,22 @@ class MonopolyGame {
           this.state.properties[tid] = { ownerId: p.id, houses: 0, mortgaged: false };
         }
       });
-      this.logSystem('Fast Start enabled: each player received 2 starter properties!');
     }
 
     document.getElementById('modal-lobby').classList.add('hidden');
-    this.logSystem('Match started! Good luck tycoons.');
     this.broadcastState();
     this.checkBotTurn();
   }
 
-  addBotPlayer() {
+  addBotPlayer(customName = null) {
     if (this.state.players.length >= 6) return;
-    const botNames = ['Alfred', 'Nova', 'Atlas', 'Vega', 'Orion'];
+    const names = ['Romeo', 'Binith', 'Atlas', 'Vega', 'Orion'];
     const idx = this.state.players.length;
-    const preset = window.AVATAR_PRESETS[idx % window.AVATAR_PRESETS.length];
+    const color = window.RING_COLORS[idx % window.RING_COLORS.length];
     this.state.players.push({
       id: 'bot-' + Date.now() + '-' + idx,
-      name: botNames[(idx - 1) % botNames.length],
-      emoji: preset.emoji,
-      color: preset.color,
+      name: customName || names[(idx - 1) % names.length],
+      color,
       cash: 1500,
       pos: 0,
       inJail: false,
@@ -200,8 +208,7 @@ class MonopolyGame {
       loan: 0,
       bankrupt: false,
       isBot: true,
-      level: 10 + idx * 3,
-      xp: 50
+      level: 0
     });
     this.broadcastState();
   }
@@ -209,13 +216,12 @@ class MonopolyGame {
   addLocalHuman() {
     if (this.state.players.length >= 6) return;
     const idx = this.state.players.length;
-    const preset = window.AVATAR_PRESETS[idx % window.AVATAR_PRESETS.length];
+    const color = window.RING_COLORS[idx % window.RING_COLORS.length];
     const name = prompt('Enter Pass & Play player name:', `Player ${idx + 1}`) || `Player ${idx + 1}`;
     this.state.players.push({
       id: 'local-' + idx,
       name: name.slice(0, 16),
-      emoji: preset.emoji,
-      color: preset.color,
+      color,
       cash: 1500,
       pos: 0,
       inJail: false,
@@ -224,8 +230,7 @@ class MonopolyGame {
       loan: 0,
       bankrupt: false,
       isBot: false,
-      level: 5,
-      xp: 40
+      level: 0
     });
     this.broadcastState();
   }
@@ -242,14 +247,13 @@ class MonopolyGame {
     this.state.lastDice = [d1, d2];
     window.sfx.diceRoll();
     this.renderer3d.rollDiceVisual(d1, d2);
-    this.logHistory(`${player.name} rolled ${d1} + ${d2} = ${total}${isDoubles ? ' (DOUBLES!)' : ''}`);
+    this.addHistory(player.color, `${player.name} rolled ${d1} & ${d2}`);
 
-    // Jail handling
     if (player.inJail) {
       if (isDoubles) {
         player.inJail = false;
         player.jailTurns = 0;
-        this.logSystem(`${player.name} rolled doubles and escaped Jail!`);
+        this.addHistory(player.color, `${player.name} rolled doubles and left Jail`);
       } else {
         player.jailTurns += 1;
         if (player.jailTurns >= 3) {
@@ -257,10 +261,9 @@ class MonopolyGame {
           this.state.bailoutPool += 50;
           player.inJail = false;
           player.jailTurns = 0;
-          this.logSystem(`${player.name} paid mandatory $50 bail after 3 turns.`);
+          this.addHistory(player.color, `${player.name} paid $ 50 bailout`);
         } else {
           this.state.hasRolled = true;
-          this.logSystem(`${player.name} remains in Jail (Turn ${player.jailTurns}/3).`);
           this.broadcastState();
           return;
         }
@@ -270,7 +273,7 @@ class MonopolyGame {
       if (this.state.doublesCount >= 3) {
         this.sendToJail(player);
         this.state.hasRolled = true;
-        this.logSystem(`${player.name} rolled 3 doubles in a row and was sent to Jail!`);
+        this.addHistory(player.color, `${player.name} went to Jail (3 doubles)`);
         this.broadcastState();
         return;
       }
@@ -294,14 +297,14 @@ class MonopolyGame {
       if (player.pos === 0) {
         player.cash += 200;
         window.sfx.cash();
-        this.logSystem(`${player.name} passed GO and collected $200!`);
+        this.addHistory(player.color, `${player.name} passed Go and collected $ 200`);
       }
       this.broadcastState();
-    }, 150);
+    }, 145);
   }
 
   sendToJail(player) {
-    player.pos = 9; // Just Visiting / Jail tile
+    player.pos = 9;
     player.inJail = true;
     player.jailTurns = 0;
     this.state.doublesCount = 0;
@@ -310,22 +313,20 @@ class MonopolyGame {
 
   resolveTileLanding(player) {
     const tile = window.BOARD_TILES[player.pos];
-    this.logHistory(`${player.name} landed on ${tile.name}`);
 
     if (tile.type === 'property' || tile.type === 'railroad' || tile.type === 'utility') {
       const prop = this.state.properties[tile.id];
       if (!prop) {
-        // Unowned -> Offer purchase or auction
         this.state.pendingBuyTile = tile.id;
         this.broadcastState();
         if (player.isBot) {
           setTimeout(() => {
-            if (player.cash >= tile.price + 120) {
+            if (player.cash >= tile.price + 100) {
               this.buyProperty(player.id, tile.id);
             } else {
               this.startAuction(tile.id);
             }
-          }, 600);
+          }, 550);
         } else if (player.id === this.localPeerId || player.id.startsWith('local-')) {
           this.openBuyModal(tile);
         }
@@ -334,26 +335,27 @@ class MonopolyGame {
         const owner = this.state.players.find((p) => p.id === prop.ownerId);
         if (owner && !owner.bankrupt) {
           const rent = this.calculateRent(tile, prop);
-          this.transferCash(player, owner, rent, `rent at ${tile.name}`);
+          player.cash -= rent;
+          owner.cash += rent;
+          window.sfx.cash();
+          this.addHistory(player.color, `${player.name} paid $ ${rent} in cash to ${owner.name}`);
         }
       }
     } else if (tile.type === 'tax') {
       player.cash -= tile.amount;
       this.state.bailoutPool += tile.amount;
       window.sfx.alert();
-      this.logSystem(`${player.name} paid $${tile.amount} ${tile.name} into the Bailout pool.`);
+      this.addHistory(player.color, `${player.name} paid $ ${tile.amount} ${tile.name}`);
     } else if (tile.type === 'bailout') {
-      if (this.state.bailoutPool > 0) {
-        const payout = this.state.bailoutPool;
-        player.cash += payout;
-        this.state.bailoutPool = 100;
-        window.sfx.cash();
-        this.logSystem(`${player.name} collected $${payout} from the Bailout Pool!`);
-      }
+      const pool = this.state.bailoutPool;
+      player.cash += pool;
+      this.state.bailoutPool = 75;
+      window.sfx.cash();
+      this.addHistory(player.color, `${player.name} collected $ ${pool} from Bailout`);
     } else if (tile.type === 'gotojail') {
       this.sendToJail(player);
       this.state.hasRolled = true;
-      this.logSystem(`${player.name} was sent directly to Jail!`);
+      this.addHistory(player.color, `${player.name} was sent to Jail`);
     } else if (tile.type === 'wheel' || tile.type === 'birthday') {
       this.triggerCardEvent(player, tile);
     }
@@ -375,10 +377,7 @@ class MonopolyGame {
       ).length;
       return diceSum * (count >= 2 ? 10 : 4);
     }
-    // Standard street property
-    if (propState.houses > 0) {
-      return tile.rent[propState.houses];
-    }
+    if (propState.houses > 0) return tile.rent[propState.houses];
     const ownsMonopoly = this.playerOwnsGroup(propState.ownerId, tile.group);
     return ownsMonopoly ? tile.rent[0] * 2 : tile.rent[0];
   }
@@ -389,35 +388,22 @@ class MonopolyGame {
     return groupTiles.every((t) => this.state.properties[t.id]?.ownerId === playerId);
   }
 
-  transferCash(fromPlayer, toPlayer, amount, reason) {
-    fromPlayer.cash -= amount;
-    if (toPlayer) {
-      toPlayer.cash += amount;
-    }
-    window.sfx.cash();
-    this.logSystem(`${fromPlayer.name} paid $${amount} to ${toPlayer ? toPlayer.name : 'Bank'} for ${reason}.`);
-    if (fromPlayer.cash < 0) {
-      this.logSystem(`⚠️ ${fromPlayer.name} is in debt ($${fromPlayer.cash})! Mortgage properties, take a Loan, or declare Bankruptcy.`);
-    }
-  }
-
   triggerCardEvent(player, tile) {
     const card = window.CHANCE_CARDS[Math.floor(Math.random() * window.CHANCE_CARDS.length)];
-    this.logSystem(`${card.title}: ${card.text}`);
+    this.addHistory(player.color, `${player.name}: ${card.text}`);
 
     if (card.cash) {
       player.cash += card.cash;
       window.sfx.cash();
     } else if (card.pardon) {
       player.pardonCards += 1;
-      window.sfx.cash();
     } else if (card.jail) {
       this.sendToJail(player);
       this.state.hasRolled = true;
     } else if (card.birthdayGift) {
-      this.state.players.forEach((other) => {
-        if (other.id !== player.id && !other.bankrupt) {
-          other.cash -= card.birthdayGift;
+      this.state.players.forEach((o) => {
+        if (o.id !== player.id && !o.bankrupt) {
+          o.cash -= card.birthdayGift;
           player.cash += card.birthdayGift;
         }
       });
@@ -425,27 +411,21 @@ class MonopolyGame {
     } else if (card.poolTax) {
       player.cash -= card.poolTax;
       this.state.bailoutPool += card.poolTax;
-      window.sfx.alert();
     } else if (card.repair) {
       let cost = 0;
       Object.values(this.state.properties).forEach((p) => {
-        if (p.ownerId === player.id) {
-          cost += p.houses === 5 ? card.repair[1] : p.houses * card.repair[0];
-        }
+        if (p.ownerId === player.id) cost += p.houses === 5 ? card.repair[1] : p.houses * card.repair[0];
       });
       player.cash -= cost;
-      this.state.bailoutPool += cost;
     } else if (typeof card.moveTo === 'number') {
-      if (card.collectGo && card.moveTo < player.pos) {
-        player.cash += 200;
-      }
+      if (card.collectGo && card.moveTo < player.pos) player.cash += 200;
       player.pos = card.moveTo;
     }
 
     if (!player.isBot && (player.id === this.localPeerId || player.id.startsWith('local-'))) {
-      document.getElementById('card-modal-title').textContent = card.title;
-      document.getElementById('card-icon').textContent = tile.flag;
-      document.getElementById('card-description').textContent = card.text;
+      document.getElementById('card-title').textContent = card.title;
+      document.getElementById('card-emoji').textContent = tile.flag;
+      document.getElementById('card-text').textContent = card.text;
       document.getElementById('modal-card').classList.remove('hidden');
     }
   }
@@ -459,7 +439,7 @@ class MonopolyGame {
     this.state.properties[tileId] = { ownerId: player.id, houses: 0, mortgaged: false };
     this.state.pendingBuyTile = null;
     window.sfx.cash();
-    this.logSystem(`${player.name} purchased ${tile.name} for $${tile.price}!`);
+    this.addHistory(player.color, `${player.name} bought ${tile.name} for $ ${tile.price}`);
     document.getElementById('modal-buy').classList.add('hidden');
     this.broadcastState();
   }
@@ -472,12 +452,12 @@ class MonopolyGame {
 
     this.state.auction = {
       tileId,
-      highBid: 20,
+      highBid: 10,
       highBidderId: null,
-      highBidderName: 'Starting Bid',
-      timeLeft: 10
+      highBidderName: 'No bidder yet',
+      highBidderColor: '#64748b',
+      timeLeft: 8
     };
-    this.logSystem(`🔨 Auction started for ${tile.name}!`);
     this.broadcastState();
 
     if (this.auctionInterval) clearInterval(this.auctionInterval);
@@ -486,20 +466,20 @@ class MonopolyGame {
         clearInterval(this.auctionInterval);
         return;
       }
-      // Bot bidding logic
       this.state.players.forEach((p) => {
         if (
           p.isBot &&
           !p.bankrupt &&
           this.state.auction.highBidderId !== p.id &&
-          this.state.auction.highBid < tile.price * 0.85 &&
-          p.cash > this.state.auction.highBid + 60 &&
-          Math.random() < 0.25
+          this.state.auction.highBid < tile.price * 0.9 &&
+          p.cash > this.state.auction.highBid + 40 &&
+          Math.random() < 0.28
         ) {
-          this.state.auction.highBid += 20;
+          this.state.auction.highBid += 10;
           this.state.auction.highBidderId = p.id;
           this.state.auction.highBidderName = p.name;
-          this.state.auction.timeLeft = 6;
+          this.state.auction.highBidderColor = p.color;
+          this.state.auction.timeLeft = 5;
         }
       });
 
@@ -522,7 +502,8 @@ class MonopolyGame {
     this.state.auction.highBid = nextBid;
     this.state.auction.highBidderId = player.id;
     this.state.auction.highBidderName = player.name;
-    this.state.auction.timeLeft = 7;
+    this.state.auction.highBidderColor = player.color;
+    this.state.auction.timeLeft = 5;
     window.sfx.step();
     this.broadcastState();
   }
@@ -537,10 +518,8 @@ class MonopolyGame {
         winner.cash -= auc.highBid;
         this.state.properties[auc.tileId] = { ownerId: winner.id, houses: 0, mortgaged: false };
         window.sfx.cash();
-        this.logSystem(`🔨 ${winner.name} won ${tile.name} at auction for $${auc.highBid}!`);
+        this.addHistory(winner.color, `${winner.name} won ${tile.name} in auction for $ ${auc.highBid}`);
       }
-    } else {
-      this.logSystem(`Auction for ${tile.name} ended with no bids.`);
     }
     this.state.auction = null;
     document.getElementById('modal-auction').classList.add('hidden');
@@ -552,14 +531,11 @@ class MonopolyGame {
     const tile = window.BOARD_TILES[tileId];
     const prop = this.state.properties[tileId];
     if (!player || !tile || !prop || prop.ownerId !== playerId || prop.mortgaged) return;
-    if (!tile.houseCost || !this.playerOwnsGroup(playerId, tile.group)) return;
-    if (prop.houses >= 5 || player.cash < tile.houseCost) return;
+    if (!tile.houseCost || !this.playerOwnsGroup(playerId, tile.group) || prop.houses >= 5 || player.cash < tile.houseCost) return;
 
     player.cash -= tile.houseCost;
     prop.houses += 1;
     window.sfx.build();
-    const label = prop.houses === 5 ? 'a 3D Skyscraper Hotel' : `House #${prop.houses}`;
-    this.logSystem(`${player.name} built ${label} on ${tile.name}!`);
     this.broadcastState();
     this.renderManageModal();
   }
@@ -587,13 +563,11 @@ class MonopolyGame {
     if (!prop.mortgaged) {
       prop.mortgaged = true;
       player.cash += half;
-      this.logSystem(`${player.name} mortgaged ${tile.name} for $${half}.`);
     } else {
-      const unmortgageCost = Math.floor(half * 1.1);
-      if (player.cash < unmortgageCost) return;
+      const cost = Math.floor(half * 1.1);
+      if (player.cash < cost) return;
       prop.mortgaged = false;
-      player.cash -= unmortgageCost;
-      this.logSystem(`${player.name} unmortgaged ${tile.name} for $${unmortgageCost}.`);
+      player.cash -= cost;
     }
     window.sfx.cash();
     this.broadcastState();
@@ -607,12 +581,12 @@ class MonopolyGame {
       player.loan = 550;
       player.cash += 500;
       window.sfx.cash();
-      this.logSystem(`🏦 ${player.name} took a $500 Bank Loan ($550 repayment due).`);
+      this.addHistory(player.color, `${player.name} took a $ 500 loan`);
     } else if (player.cash >= 550) {
       player.cash -= 550;
       player.loan = 0;
       window.sfx.cash();
-      this.logSystem(`🏦 ${player.name} repaid their $550 Bank Loan!`);
+      this.addHistory(player.color, `${player.name} repaid $ 550 loan`);
     }
     this.broadcastState();
   }
@@ -624,13 +598,13 @@ class MonopolyGame {
       player.pardonCards -= 1;
       player.inJail = false;
       player.jailTurns = 0;
-      this.logSystem(`🎫 ${player.name} used a Pardon Card to leave Jail!`);
+      this.addHistory(player.color, `${player.name} used a pardon card`);
     } else if (player.cash >= 50) {
       player.cash -= 50;
       this.state.bailoutPool += 50;
       player.inJail = false;
       player.jailTurns = 0;
-      this.logSystem(`🔓 ${player.name} paid $50 buyout to leave Jail!`);
+      this.addHistory(player.color, `${player.name} bought out of jail for $ 50`);
     }
     window.sfx.cash();
     this.broadcastState();
@@ -648,25 +622,17 @@ class MonopolyGame {
       if (fromP && toP && fromP.cash >= tr.offerCash && toP.cash >= tr.reqCash) {
         fromP.cash += tr.reqCash - tr.offerCash;
         toP.cash += tr.offerCash - tr.reqCash;
-        fromP.pardonCards += tr.reqPardon - tr.offerPardon;
-        toP.pardonCards += tr.offerPardon - tr.reqPardon;
-
         tr.offerProps.forEach((tid) => {
-          if (this.state.properties[tid]?.ownerId === fromP.id) {
-            this.state.properties[tid].ownerId = toP.id;
-          }
+          if (this.state.properties[tid]?.ownerId === fromP.id) this.state.properties[tid].ownerId = toP.id;
         });
         tr.reqProps.forEach((tid) => {
-          if (this.state.properties[tid]?.ownerId === toP.id) {
-            this.state.properties[tid].ownerId = fromP.id;
-          }
+          if (this.state.properties[tid]?.ownerId === toP.id) this.state.properties[tid].ownerId = fromP.id;
         });
         window.sfx.cash();
-        this.logSystem(`🤝 Trade accepted between ${fromP.name} and ${toP.name}!`);
+        this.addHistory(fromP.color, `${fromP.name} and ${toP.name} completed a trade`);
       }
-    } else {
-      this.logSystem(`Trade offer declined.`);
     }
+    document.getElementById('modal-trade').classList.add('hidden');
     this.broadcastState();
   }
 
@@ -676,29 +642,22 @@ class MonopolyGame {
     player.bankrupt = true;
     player.cash = 0;
     Object.keys(this.state.properties).forEach((tid) => {
-      if (this.state.properties[tid].ownerId === player.id) {
-        delete this.state.properties[tid];
-      }
+      if (this.state.properties[tid].ownerId === player.id) delete this.state.properties[tid];
     });
     window.sfx.alert();
-    this.logSystem(`💀 ${player.name} declared bankruptcy! All assets returned to the market.`);
+    this.addHistory(player.color, `${player.name} went bankrupt`);
 
-    const alive = this.state.players.filter((p) => !p.bankrupt);
-    if (alive.length === 1 && this.state.started) {
-      this.logSystem(`🏆 VICTORY! ${alive[0].name} wins the match!`);
-    } else if (this.getActivePlayer()?.id === player.id) {
+    if (this.getActivePlayer()?.id === player.id) {
       this.endTurn(player.id);
+    } else {
+      this.broadcastState();
     }
-    this.broadcastState();
   }
 
   endTurn(playerId) {
     const active = this.getActivePlayer();
     if (!active || active.id !== playerId) return;
-    if (active.cash < 0) {
-      this.logSystem(`⚠️ ${active.name} must settle negative cash ($${active.cash}) or declare Bankrupt.`);
-      return;
-    }
+    if (active.cash < 0) return;
 
     this.state.hasRolled = false;
     this.state.doublesCount = 0;
@@ -712,7 +671,6 @@ class MonopolyGame {
         break;
       }
     }
-
     this.broadcastState();
     this.checkBotTurn();
   }
@@ -723,57 +681,44 @@ class MonopolyGame {
     if (!active || !active.isBot || active.bankrupt) return;
 
     setTimeout(() => {
-      if (active.inJail && active.pardonCards > 0) {
-        this.payJailBailout(active.id, true);
-      } else if (active.inJail && active.cash > 300) {
-        this.payJailBailout(active.id, false);
-      }
+      if (active.inJail && active.pardonCards > 0) this.payJailBailout(active.id, true);
+      else if (active.inJail && active.cash > 250) this.payJailBailout(active.id, false);
 
-      if (!this.state.hasRolled) {
-        this.executeRoll(active.id);
-      }
+      if (!this.state.hasRolled) this.executeRoll(active.id);
 
       setTimeout(() => {
-        // Smart Bot builds houses if holding a monopoly
         window.BOARD_TILES.forEach((t) => {
           const prop = this.state.properties[t.id];
           if (prop && prop.ownerId === active.id && t.houseCost && active.cash > t.houseCost + 250) {
             this.buildHouse(active.id, t.id);
           }
         });
-
-        if (active.cash < 0) {
-          if (active.loan === 0) this.toggleLoan(active.id);
-          if (active.cash < 0) this.declareBankruptcy(active.id);
-        }
+        if (active.cash < 0 && active.loan === 0) this.toggleLoan(active.id);
+        if (active.cash < 0) this.declareBankruptcy(active.id);
 
         if (this.state.hasRolled && !this.state.auction) {
           this.endTurn(active.id);
         } else if (!this.state.hasRolled && !this.state.auction) {
-          // Rolled doubles -> roll again
           this.checkBotTurn();
         }
-      }, 1600);
-    }, 900);
+      }, 1500);
+    }, 850);
   }
 
-  // UI Rendering Methods
+  // UI Rendering
   renderLobby() {
-    const picker = document.getElementById('avatar-picker');
+    const picker = document.getElementById('ring-picker');
     if (picker.children.length === 0) {
-      window.AVATAR_PRESETS.forEach((preset, idx) => {
-        const btn = document.createElement('div');
-        btn.className = 'avatar-opt' + (idx === this.selectedPreset ? ' selected' : '');
-        btn.style.background = preset.color;
-        btn.textContent = preset.emoji;
-        btn.onclick = () => {
-          this.selectedPreset = idx;
-          document.querySelectorAll('.avatar-opt').forEach((el, i) => {
-            el.classList.toggle('selected', i === idx);
-          });
+      window.RING_COLORS.forEach((col, idx) => {
+        const div = document.createElement('div');
+        div.className = 'ring-opt' + (idx === this.selectedRing ? ' selected' : '');
+        div.style.background = col;
+        div.onclick = () => {
+          this.selectedRing = idx;
+          document.querySelectorAll('.ring-opt').forEach((el, i) => el.classList.toggle('selected', i === idx));
           this.updateLocalProfile();
         };
-        picker.appendChild(btn);
+        picker.appendChild(div);
       });
     }
 
@@ -781,30 +726,32 @@ class MonopolyGame {
     roster.innerHTML = '';
     this.state.players.forEach((p) => {
       const li = document.createElement('li');
-      li.innerHTML = `<span>${p.emoji} <strong>${p.name}</strong></span><span>${p.isBot ? '🤖 BOT' : '👤 HUMAN'}</span>`;
+      li.innerHTML = `<span><span style="color:${p.color}">●</span> <strong>${p.name}</strong></span><span class="muted">${p.isBot ? 'Bot' : 'User'}</span>`;
       roster.appendChild(li);
     });
     document.getElementById('lobby-count').textContent = this.state.players.length;
   }
 
   updateLocalProfile() {
-    const name = document.getElementById('input-player-name').value.trim() || 'Player';
-    const preset = window.AVATAR_PRESETS[this.selectedPreset];
+    const name = document.getElementById('input-player-name').value.trim() || 'Zahur';
     const me = this.state.players.find((p) => p.id === this.localPeerId);
     if (me) {
       me.name = name;
-      me.emoji = preset.emoji;
-      me.color = preset.color;
+      me.color = window.RING_COLORS[this.selectedRing];
       this.broadcastState();
     }
   }
 
   renderAll() {
-    this.renderer3d.updatePropertyVisuals(this.state.properties, this.state.players);
+    this.renderer3d.updatePropertyVisuals(
+      this.state.properties,
+      this.state.players,
+      (tile, prop) => this.calculateRent(tile, prop)
+    );
     this.renderer3d.syncTokens(this.state.players);
     this.renderPlayersHUD();
     this.renderActionButtons();
-    this.renderTradesTab();
+    this.renderTradesAndHistory();
     this.renderAuctionModal();
   }
 
@@ -814,100 +761,136 @@ class MonopolyGame {
     const active = this.getActivePlayer();
 
     this.state.players.forEach((p) => {
-      const card = document.createElement('div');
-      card.className = `player-card ${active?.id === p.id ? 'active-turn' : ''} ${p.bankrupt ? 'bankrupt' : ''}`;
+      const row = document.createElement('div');
+      row.className = 'gidd-player-row';
       const isMe = p.id === this.localPeerId || p.id.startsWith('local-');
+      const roleTxt = p.isBot ? 'Bot' : p.id === 'host' ? 'Owner' : 'User';
 
-      card.innerHTML = `
-        <div class="p-money-col">
-          <div class="p-cash">$ ${p.cash.toLocaleString()}</div>
-          ${p.loan > 0 ? `<div class="p-loan-tag">Loan: -$${p.loan}</div>` : ''}
-          ${
-            isMe && !p.bankrupt
-              ? `<button class="p-mini-btn danger" data-bankrupt="${p.id}">Bankrupt</button>`
-              : `<button class="p-mini-btn" data-trade-with="${p.id}">Trade</button>`
-          }
-        </div>
-        <div class="p-avatar-box" style="background:${p.color}22; border-color:${p.color}">
-          <span>${p.emoji}</span>
-          ${p.inJail ? `<span class="p-jail-badge">JAIL</span>` : ''}
-        </div>
-        <div class="p-info-col">
-          <div class="p-name-row">
-            <span class="p-name">${p.name}</span>
-            <span style="font-size:0.7rem;color:#94a3b8;">LEVEL <strong>${p.level}</strong></span>
+      row.innerHTML = `
+        <div class="p-left-controls">
+          <span class="p-target-icon" title="Focus Camera">⌖</span>
+          <div class="p-money-stack">
+            <div class="p-cash-val ${p.cash < 0 ? 'negative' : ''}">${this.fmtCash(p.cash)}</div>
+            ${
+              isMe
+                ? `<button class="gidd-cyan-mini" data-bankrupt="${p.id}">Bankrupt</button>`
+                : `<button class="gidd-cyan-mini" data-trade="${p.id}">Trade</button>`
+            }
           </div>
-          <div class="p-role">
-            <span class="online-dot"></span> ${p.isBot ? 'Bot' : p.id === 'host' ? 'Owner' : 'User'}
+        </div>
+        <div class="p-card-box ${active?.id === p.id ? 'active-turn' : ''} ${p.bankrupt ? 'bankrupt' : ''}">
+          <div class="gidd-oct-avatar" style="--ring:${p.color}" data-glyph="?"></div>
+          <div class="p-details">
+            <div class="p-top-line">
+              <span class="p-username">${p.name}</span>
+              <span class="p-level">LEVEL <strong>${p.level}</strong></span>
+            </div>
+            <div class="p-status-line">
+              <span class="status-dot"></span> ${roleTxt}
+            </div>
+            <div class="p-underline"></div>
           </div>
-          <div class="p-xp-bar"><div class="p-xp-fill" style="width:${p.xp}%"></div></div>
         </div>
       `;
-      panel.appendChild(card);
+      panel.appendChild(row);
     });
 
-    panel.querySelectorAll('[data-bankrupt]').forEach((btn) => {
-      btn.onclick = () => {
-        if (confirm('Declare bankruptcy and forfeit all properties?')) {
-          window.net.sendAction({ type: 'BANKRUPT', playerId: btn.dataset.bankrupt });
+    panel.querySelectorAll('[data-bankrupt]').forEach((b) => {
+      b.onclick = () => {
+        if (confirm('Declare bankruptcy?')) {
+          window.net.sendAction({ type: 'BANKRUPT', playerId: b.dataset.bankrupt });
         }
       };
     });
 
-    panel.querySelectorAll('[data-trade-with]').forEach((btn) => {
-      btn.onclick = () => this.openTradeModal(btn.dataset.tradeWith);
+    panel.querySelectorAll('[data-trade]').forEach((b) => {
+      b.onclick = () => this.openCreateTradeModal(b.dataset.trade);
     });
   }
 
   renderActionButtons() {
+    const box = document.getElementById('action-bar-container');
+    box.innerHTML = '';
     const active = this.getActivePlayer();
     const ctrl = this.getControlledPlayer();
-    const isMyTurn = this.state.started && active && ctrl && active.id === ctrl.id && !active.isBot;
+    if (!this.state.started || !active || !ctrl) return;
 
-    const btnRoll = document.getElementById('btn-roll');
-    const lblRoll = document.getElementById('lbl-roll');
-    const btnLoan = document.getElementById('btn-loan');
-    const lblLoan = document.getElementById('lbl-loan');
-    const btnBail = document.getElementById('btn-bailout');
-    const btnPardon = document.getElementById('btn-pardon');
-    const btnAuction = document.getElementById('btn-auction');
+    const isMyTurn = active.id === ctrl.id && !active.isBot && !this.state.auction;
 
-    if (!this.state.started) {
-      btnRoll.disabled = true;
-      document.getElementById('turn-banner').textContent = 'Open Room Lobby to start match';
-      return;
+    if (this.state.hasRolled) {
+      // Exact gidd.io post-roll bar: [Own Auction] [End turn]
+      box.innerHTML = `
+        <button id="act-auction" class="gidd-action-btn" ${this.state.pendingBuyTile === null ? 'disabled' : ''}>🔒 Own Auction</button>
+        <button id="act-end" class="gidd-action-btn" ${!isMyTurn ? 'disabled' : ''}>⌛ End turn</button>
+      `;
+    } else if (ctrl.inJail) {
+      // Exact gidd.io jail bar: [Buy out for $50] [Use pardon card] [Own Auction] [Roll dice]
+      box.innerHTML = `
+        <button id="act-bailout" class="gidd-action-btn" ${!isMyTurn || ctrl.cash < 50 ? 'disabled' : ''}>💳 Buy out for $50</button>
+        <button id="act-pardon" class="gidd-action-btn dark-variant" ${!isMyTurn || ctrl.pardonCards <= 0 ? 'disabled' : ''}>🎫 Use pardon card</button>
+        <button id="act-auction" class="gidd-action-btn" disabled>🔒 Own Auction</button>
+        <button id="act-roll" class="gidd-action-btn" ${!isMyTurn ? 'disabled' : ''}>🎲 Roll dice</button>
+      `;
+    } else {
+      // Standard pre-roll bar: [Loan] [Properties] [Own Auction] [Roll dice]
+      box.innerHTML = `
+        <button id="act-loan" class="gidd-action-btn">${ctrl.loan > 0 ? '🏦 Repay ($550)' : '🏦 Loan'}</button>
+        <button id="act-props" class="gidd-action-btn">🏠 Properties</button>
+        <button id="act-auction" class="gidd-action-btn" ${this.state.pendingBuyTile === null ? 'disabled' : ''}>🔒 Own Auction</button>
+        <button id="act-roll" class="gidd-action-btn" ${!isMyTurn ? 'disabled' : ''}>🎲 Roll dice</button>
+      `;
     }
 
-    document.getElementById('turn-banner').textContent = active
-      ? `Turn: ${active.emoji} ${active.name} ${active.inJail ? '(In Jail)' : ''} • Bailout Pool: $${this.state.bailoutPool}`
-      : '';
-
-    btnRoll.disabled = !isMyTurn || Boolean(this.state.auction);
-    lblRoll.textContent = this.state.hasRolled ? 'End Turn' : 'Roll dice';
-
-    if (ctrl) {
-      lblLoan.textContent = ctrl.loan > 0 ? 'Repay Loan ($550)' : 'Loan ($500)';
-      btnLoan.disabled = ctrl.loan > 0 && ctrl.cash < 550;
-      btnBail.disabled = !isMyTurn || !ctrl.inJail || ctrl.cash < 50;
-      document.getElementById('pardon-count').textContent = ctrl.pardonCards;
-      btnPardon.disabled = !isMyTurn || !ctrl.inJail || ctrl.pardonCards <= 0;
-      btnAuction.disabled = !isMyTurn || this.state.pendingBuyTile === null;
-    }
+    document.getElementById('act-roll')?.addEventListener('click', () => {
+      window.net.sendAction({ type: 'ROLL_DICE', playerId: ctrl.id });
+    });
+    document.getElementById('act-end')?.addEventListener('click', () => {
+      window.net.sendAction({ type: 'END_TURN', playerId: ctrl.id });
+    });
+    document.getElementById('act-loan')?.addEventListener('click', () => {
+      window.net.sendAction({ type: 'TOGGLE_LOAN', playerId: ctrl.id });
+    });
+    document.getElementById('act-props')?.addEventListener('click', () => {
+      this.renderManageModal();
+      document.getElementById('modal-manage').classList.remove('hidden');
+    });
+    document.getElementById('act-auction')?.addEventListener('click', () => {
+      if (this.state.pendingBuyTile !== null) {
+        window.net.sendAction({ type: 'START_AUCTION', tileId: this.state.pendingBuyTile });
+      }
+    });
+    document.getElementById('act-bailout')?.addEventListener('click', () => {
+      window.net.sendAction({ type: 'BAILOUT_JAIL', playerId: ctrl.id, usePardon: false });
+    });
+    document.getElementById('act-pardon')?.addEventListener('click', () => {
+      window.net.sendAction({ type: 'BAILOUT_JAIL', playerId: ctrl.id, usePardon: true });
+    });
   }
 
-  openBuyModal(tile) {
-    document.getElementById('buy-modal-header').style.background = tile.color || '#1e293b';
-    document.getElementById('buy-flag').textContent = tile.flag;
-    document.getElementById('buy-prop-name').textContent = tile.name;
-    document.getElementById('buy-prop-group').textContent = (tile.group || tile.type).toUpperCase();
-    document.getElementById('buy-prop-price').textContent = `$${tile.price}`;
-    document.getElementById('buy-rent-preview').textContent = tile.rent
-      ? `Base Rent: $${tile.rent[0]} • Top Rent: $${tile.rent[tile.rent.length - 1]}`
-      : '';
-
-    const ctrl = this.getControlledPlayer();
-    document.getElementById('btn-confirm-buy').disabled = !ctrl || ctrl.cash < tile.price;
-    document.getElementById('modal-buy').classList.remove('hidden');
+  buildRentTableHTML(tile) {
+    if (tile.type === 'utility') {
+      return `
+        <div class="auc-rent-line"><span>with 1 company</span><strong>4 x 🎲</strong></div>
+        <div class="auc-rent-line"><span>with 2 companies</span><strong>10 x 🎲</strong></div>
+      `;
+    }
+    if (tile.type === 'railroad') {
+      return `
+        <div class="auc-rent-line"><span>with 1 airport</span><strong>$ 25</strong></div>
+        <div class="auc-rent-line"><span>with 2 airports</span><strong>$ 50</strong></div>
+        <div class="auc-rent-line"><span>with 3 airports</span><strong>$ 100</strong></div>
+        <div class="auc-rent-line"><span>with 4 airports</span><strong>$ 200</strong></div>
+      `;
+    }
+    if (!tile.rent) return '';
+    return `
+      <div class="auc-rent-line"><span>Base rent</span><strong>$ ${tile.rent[0]}</strong></div>
+      <div class="auc-rent-line"><span>With 1 house</span><strong>$ ${tile.rent[1]}</strong></div>
+      <div class="auc-rent-line"><span>With 2 houses</span><strong>$ ${tile.rent[2]}</strong></div>
+      <div class="auc-rent-line"><span>With 3 houses</span><strong>$ ${tile.rent[3]}</strong></div>
+      <div class="auc-rent-line"><span>With 4 houses</span><strong>$ ${tile.rent[4]}</strong></div>
+      <div class="auc-rent-line"><span>With hotel</span><strong>$ ${tile.rent[5]}</strong></div>
+    `;
   }
 
   renderAuctionModal() {
@@ -917,13 +900,232 @@ class MonopolyGame {
       modal.classList.add('hidden');
       return;
     }
+
     const tile = window.BOARD_TILES[auc.tileId];
-    document.getElementById('auc-prop-name').textContent = `${tile.flag} ${tile.name}`;
-    document.getElementById('auc-market-val').textContent = `$${tile.price}`;
-    document.getElementById('auc-high-bid').textContent = `$${auc.highBid}`;
-    document.getElementById('auc-high-bidder').textContent = `Highest Bidder: ${auc.highBidderName}`;
-    document.getElementById('auc-timer-fill').style.width = `${(auc.timeLeft / 10) * 100}%`;
+    const ctrl = this.getControlledPlayer();
+    document.getElementById('auc-prop-flag').textContent = tile.flag;
+    document.getElementById('auc-prop-title').textContent = tile.name;
+    document.getElementById('auc-base-price').textContent = `$ ${tile.price}`;
+    document.getElementById('auc-house-val').textContent = tile.houseCost ? `$ ${tile.houseCost}` : '-';
+    document.getElementById('auc-hotel-val').textContent = tile.houseCost ? `$ ${tile.houseCost}` : '-';
+    document.getElementById('auc-rent-table').innerHTML = this.buildRentTableHTML(tile);
+
+    document.getElementById('auc-timer-fill').style.width = `${(auc.timeLeft / 8) * 100}%`;
+    document.getElementById('auc-sec-left').textContent = auc.timeLeft;
+    document.getElementById('auc-bidder-avatar').style.setProperty('--ring', auc.highBidderColor);
+    document.getElementById('auc-bidder-name').textContent = auc.highBidderName;
+    document.getElementById('auc-current-bid').textContent = this.fmtCash(auc.highBid);
+
+    [2, 10, 20, 50, 100, 200].forEach((inc) => {
+      const nextVal = auc.highBid + inc;
+      document.getElementById(`bid-val-${inc}`).textContent = this.fmtCash(nextVal);
+      const btn = document.querySelector(`.auc-bid-btn[data-inc="${inc}"]`);
+      if (btn) btn.disabled = !ctrl || ctrl.cash < nextVal;
+    });
+
+    const pList = document.getElementById('auc-players-list');
+    pList.innerHTML = '';
+    this.state.players.filter((p) => !p.bankrupt).forEach((p) => {
+      const div = document.createElement('div');
+      div.className = 'auc-participant';
+      div.innerHTML = `
+        <div class="gidd-oct-avatar sm" style="--ring:${p.color}" data-glyph="?"></div>
+        <div>
+          <div style="font-size:0.84rem;font-weight:700;">${p.name}</div>
+          <div style="font-size:0.8rem;color:#cbd5e1;">${this.fmtCash(p.cash)}</div>
+        </div>
+      `;
+      pList.appendChild(div);
+    });
+
     modal.classList.remove('hidden');
+  }
+
+  openBuyModal(tile) {
+    document.getElementById('buy-flag').textContent = tile.flag;
+    document.getElementById('buy-name').textContent = tile.name;
+    document.getElementById('buy-price').textContent = `$ ${tile.price}`;
+    document.getElementById('buy-btn-amt').textContent = `$ ${tile.price}`;
+    document.getElementById('buy-rent-list').innerHTML = this.buildRentTableHTML(tile);
+
+    const ctrl = this.getControlledPlayer();
+    document.getElementById('btn-confirm-buy').disabled = !ctrl || ctrl.cash < tile.price;
+    document.getElementById('modal-buy').classList.remove('hidden');
+  }
+
+  // Exact gidd.io Split-Pane Trade Window
+  openCreateTradeModal(partnerId = null) {
+    const ctrl = this.getControlledPlayer();
+    if (!ctrl) return;
+    const others = this.state.players.filter((p) => p.id !== ctrl.id && !p.bankrupt);
+    if (others.length === 0) return;
+
+    this.tradeDraft = {
+      mode: 'create',
+      tradeId: null,
+      leftId: ctrl.id,
+      rightId: partnerId || others[0].id,
+      leftCash: 0,
+      rightCash: 0,
+      leftProps: new Set(),
+      rightProps: new Set()
+    };
+    this.renderTradeModal();
+  }
+
+  openReviewTradeModal(trade) {
+    this.tradeDraft = {
+      mode: 'review',
+      tradeId: trade.id,
+      leftId: trade.fromId,
+      rightId: trade.toId,
+      leftCash: trade.offerCash,
+      rightCash: trade.reqCash,
+      leftProps: new Set(trade.offerProps),
+      rightProps: new Set(trade.reqProps)
+    };
+    this.renderTradeModal();
+  }
+
+  renderTradeModal() {
+    const d = this.tradeDraft;
+    const leftP = this.state.players.find((p) => p.id === d.leftId);
+    const rightP = this.state.players.find((p) => p.id === d.rightId);
+    if (!leftP || !rightP) return;
+
+    const isCreate = d.mode === 'create';
+
+    document.getElementById('tr-left-avatar').style.setProperty('--ring', leftP.color);
+    document.getElementById('tr-left-name').textContent = leftP.name;
+    const lSlider = document.getElementById('tr-left-slider');
+    lSlider.max = Math.max(0, leftP.cash);
+    lSlider.value = d.leftCash;
+    lSlider.disabled = !isCreate;
+    document.getElementById('tr-left-max').textContent = this.fmtCash(Math.max(0, leftP.cash));
+    document.getElementById('tr-left-cash-lbl').textContent = this.fmtCash(d.leftCash);
+
+    document.getElementById('tr-right-avatar').style.setProperty('--ring', rightP.color);
+    document.getElementById('tr-right-name').textContent = rightP.name;
+    const rSlider = document.getElementById('tr-right-slider');
+    rSlider.max = Math.max(0, rightP.cash);
+    rSlider.value = d.rightCash;
+    rSlider.disabled = !isCreate;
+    document.getElementById('tr-right-max').textContent = this.fmtCash(Math.max(0, rightP.cash));
+    document.getElementById('tr-right-cash-lbl').textContent = this.fmtCash(d.rightCash);
+
+    const rSelect = document.getElementById('tr-right-select');
+    if (isCreate) {
+      rSelect.classList.remove('hidden');
+      rSelect.innerHTML = '';
+      this.state.players.filter((p) => p.id !== leftP.id && !p.bankrupt).forEach((p) => {
+        const opt = document.createElement('option');
+        opt.value = p.id;
+        opt.textContent = p.name;
+        if (p.id === rightP.id) opt.selected = true;
+        rSelect.appendChild(opt);
+      });
+    } else {
+      rSelect.classList.add('hidden');
+    }
+
+    const renderPropCards = (ownerId, selectedSet, containerId) => {
+      const box = document.getElementById(containerId);
+      box.innerHTML = '';
+      const tiles = window.BOARD_TILES.filter((t) => {
+        if (isCreate) return this.state.properties[t.id]?.ownerId === ownerId;
+        return selectedSet.has(t.id);
+      });
+
+      tiles.forEach((tile) => {
+        const prop = this.state.properties[tile.id] || { houses: 0 };
+        const card = document.createElement('div');
+        card.className = 'trade-prop-card' + (selectedSet.has(tile.id) ? ' selected' : '');
+        card.innerHTML = `
+          <div class="tp-left">
+            <div class="tp-top"><span>${tile.flag}</span> <span>${tile.name}</span></div>
+            <div class="tp-houses">🏠 ${prop.houses}</div>
+          </div>
+          <div class="tp-price">$ ${tile.price}</div>
+        `;
+        if (isCreate) {
+          card.onclick = () => {
+            if (selectedSet.has(tile.id)) selectedSet.delete(tile.id);
+            else selectedSet.add(tile.id);
+            this.renderTradeModal();
+          };
+        }
+        box.appendChild(card);
+      });
+    };
+
+    renderPropCards(leftP.id, d.leftProps, 'tr-left-props');
+    renderPropCards(rightP.id, d.rightProps, 'tr-right-props');
+
+    const footer = document.getElementById('trade-footer-btns');
+    if (isCreate) {
+      footer.innerHTML = `
+        <button id="tr-btn-offer" class="gidd-cyan-btn">Make offer</button>
+        <button id="tr-btn-close" class="gidd-cyan-btn">Close</button>
+      `;
+      document.getElementById('tr-btn-offer').onclick = () => this.submitTradeOffer();
+      document.getElementById('tr-btn-close').onclick = () => document.getElementById('modal-trade').classList.add('hidden');
+    } else {
+      // Exact gidd.io incoming trade buttons: [Accept] [Negotiate] [Decline] [Close]
+      footer.innerHTML = `
+        <button id="tr-btn-accept" class="gidd-cyan-btn">Accept</button>
+        <button id="tr-btn-negotiate" class="gidd-cyan-btn">Negotiate</button>
+        <button id="tr-btn-decline" class="gidd-cyan-btn">Decline</button>
+        <button id="tr-btn-close" class="gidd-cyan-btn">Close</button>
+      `;
+      document.getElementById('tr-btn-accept').onclick = () => window.net.sendAction({ type: 'RESPOND_TRADE', tradeId: d.tradeId, accept: true });
+      document.getElementById('tr-btn-decline').onclick = () => window.net.sendAction({ type: 'RESPOND_TRADE', tradeId: d.tradeId, accept: false });
+      document.getElementById('tr-btn-negotiate').onclick = () => {
+        this.tradeDraft.mode = 'create';
+        const tmpId = d.leftId;
+        d.leftId = d.rightId;
+        d.rightId = tmpId;
+        const tmpCash = d.leftCash;
+        d.leftCash = d.rightCash;
+        d.rightCash = tmpCash;
+        const tmpProps = d.leftProps;
+        d.leftProps = d.rightProps;
+        d.rightProps = tmpProps;
+        this.renderTradeModal();
+      };
+      document.getElementById('tr-btn-close').onclick = () => document.getElementById('modal-trade').classList.add('hidden');
+    }
+
+    document.getElementById('modal-trade').classList.remove('hidden');
+  }
+
+  submitTradeOffer() {
+    const d = this.tradeDraft;
+    const leftP = this.state.players.find((p) => p.id === d.leftId);
+    const rightP = this.state.players.find((p) => p.id === d.rightId);
+    if (!leftP || !rightP) return;
+
+    const trade = {
+      id: 'tr-' + Date.now(),
+      fromId: leftP.id,
+      fromName: leftP.name,
+      toId: rightP.id,
+      toName: rightP.name,
+      offerCash: Number(d.leftCash),
+      reqCash: Number(d.rightCash),
+      offerProps: Array.from(d.leftProps),
+      reqProps: Array.from(d.rightProps)
+    };
+
+    window.net.sendAction({ type: 'PROPOSE_TRADE', trade });
+    document.getElementById('modal-trade').classList.add('hidden');
+
+    if (rightP.isBot) {
+      setTimeout(() => {
+        const offerVal = trade.offerCash + trade.offerProps.reduce((s, id) => s + window.BOARD_TILES[id].price, 0);
+        const reqVal = trade.reqCash + trade.reqProps.reduce((s, id) => s + window.BOARD_TILES[id].price, 0);
+        this.resolveTrade(trade.id, offerVal >= reqVal * 0.9);
+      }, 1100);
+    }
   }
 
   renderManageModal() {
@@ -932,230 +1134,125 @@ class MonopolyGame {
     const ctrl = this.getControlledPlayer();
     if (!ctrl) return;
 
-    const ownedTiles = window.BOARD_TILES.filter((t) => this.state.properties[t.id]?.ownerId === ctrl.id);
-    if (ownedTiles.length === 0) {
-      list.innerHTML = '<p class="empty-msg">You do not own any properties yet.</p>';
+    const owned = window.BOARD_TILES.filter((t) => this.state.properties[t.id]?.ownerId === ctrl.id);
+    if (owned.length === 0) {
+      list.innerHTML = '<p class="muted">No properties owned yet.</p>';
       return;
     }
 
-    ownedTiles.forEach((tile) => {
+    owned.forEach((tile) => {
       const prop = this.state.properties[tile.id];
       const canBuild = tile.houseCost && this.playerOwnsGroup(ctrl.id, tile.group) && !prop.mortgaged;
-      const card = document.createElement('div');
-      card.className = 'manage-card';
-      card.style.borderTop = `4px solid ${tile.color}`;
-      card.innerHTML = `
-        <div class="manage-card-top">
+      const item = document.createElement('div');
+      item.className = 'manage-item';
+      item.style.borderTop = `3px solid ${tile.color}`;
+      item.innerHTML = `
+        <div style="display:flex;justify-content:space-between;font-weight:700;font-size:0.85rem;">
           <span>${tile.flag} ${tile.name}</span>
-          <span>${prop.mortgaged ? 'MORTGAGED' : prop.houses === 5 ? '🏙️ Hotel' : `🏠 x${prop.houses}`}</span>
+          <span>${prop.mortgaged ? 'Mortgaged' : prop.houses === 5 ? '🏨 Hotel' : `🏠 ${prop.houses}`}</span>
         </div>
-        <div class="manage-btns">
-          ${
-            canBuild && prop.houses < 5
-              ? `<button class="p-mini-btn" data-build="${tile.id}">+ Build ($${tile.houseCost})</button>`
-              : ''
-          }
-          ${
-            prop.houses > 0
-              ? `<button class="p-mini-btn danger" data-sell="${tile.id}">- Sell</button>`
-              : `<button class="p-mini-btn" data-mort="${tile.id}">${prop.mortgaged ? 'Unmortgage' : 'Mortgage'}</button>`
-          }
+        <div style="display:flex;gap:6px;">
+          ${canBuild && prop.houses < 5 ? `<button class="gidd-cyan-mini" data-b="${tile.id}">+ Build ($${tile.houseCost})</button>` : ''}
+          ${prop.houses > 0 ? `<button class="gidd-cyan-mini" data-s="${tile.id}">- Sell</button>` : `<button class="gidd-cyan-mini" data-m="${tile.id}">${prop.mortgaged ? 'Unmortgage' : 'Mortgage'}</button>`}
         </div>
       `;
-      list.appendChild(card);
+      list.appendChild(item);
     });
 
-    list.querySelectorAll('[data-build]').forEach((b) => {
-      b.onclick = () => window.net.sendAction({ type: 'BUILD_HOUSE', playerId: ctrl.id, tileId: Number(b.dataset.build) });
-    });
-    list.querySelectorAll('[data-sell]').forEach((b) => {
-      b.onclick = () => window.net.sendAction({ type: 'SELL_HOUSE', playerId: ctrl.id, tileId: Number(b.dataset.sell) });
-    });
-    list.querySelectorAll('[data-mort]').forEach((b) => {
-      b.onclick = () => window.net.sendAction({ type: 'TOGGLE_MORTGAGE', playerId: ctrl.id, tileId: Number(b.dataset.mort) });
-    });
+    list.querySelectorAll('[data-b]').forEach((b) => (b.onclick = () => window.net.sendAction({ type: 'BUILD_HOUSE', playerId: ctrl.id, tileId: Number(b.dataset.b) })));
+    list.querySelectorAll('[data-s]').forEach((b) => (b.onclick = () => window.net.sendAction({ type: 'SELL_HOUSE', playerId: ctrl.id, tileId: Number(b.dataset.s) })));
+    list.querySelectorAll('[data-m]').forEach((b) => (b.onclick = () => window.net.sendAction({ type: 'TOGGLE_MORTGAGE', playerId: ctrl.id, tileId: Number(b.dataset.m) })));
   }
 
-  openTradeModal(preselectPartnerId = null) {
-    const ctrl = this.getControlledPlayer();
-    if (!ctrl) return;
-    const select = document.getElementById('trade-partner-select');
-    select.innerHTML = '';
-
-    const others = this.state.players.filter((p) => p.id !== ctrl.id && !p.bankrupt);
-    if (others.length === 0) return;
-
-    others.forEach((p) => {
-      const opt = document.createElement('option');
-      opt.value = p.id;
-      opt.textContent = `${p.emoji} ${p.name} ($${p.cash})`;
-      if (p.id === preselectPartnerId) opt.selected = true;
-      select.appendChild(opt);
-    });
-
-    const populateChecklist = (ownerId, containerId) => {
-      const box = document.getElementById(containerId);
-      box.innerHTML = '';
-      window.BOARD_TILES.filter((t) => this.state.properties[t.id]?.ownerId === ownerId).forEach((t) => {
-        const lbl = document.createElement('label');
-        lbl.innerHTML = `<input type="checkbox" value="${t.id}" /> ${t.flag} ${t.name} ($${t.price})`;
-        box.appendChild(lbl);
-      });
-    };
-
-    populateChecklist(ctrl.id, 'trade-offer-props');
-    populateChecklist(select.value, 'trade-req-props');
-    select.onchange = () => populateChecklist(select.value, 'trade-req-props');
-    document.getElementById('modal-trade').classList.remove('hidden');
-  }
-
-  renderTradesTab() {
-    const list = document.getElementById('trades-list');
-    const badge = document.getElementById('trade-badge');
-    badge.textContent = this.state.trades.length;
-    badge.classList.toggle('hidden', this.state.trades.length === 0);
-
-    if (this.state.trades.length === 0) {
-      list.innerHTML = '<p class="empty-msg">No active trades. Click "+ Propose Trade" to negotiate.</p>';
-      return;
-    }
-
-    const ctrl = this.getControlledPlayer();
-    list.innerHTML = '';
+  renderTradesAndHistory() {
+    document.getElementById('trade-count-lbl').textContent = this.state.trades.length;
+    const tList = document.getElementById('feed-trades');
+    tList.innerHTML = '';
     this.state.trades.forEach((tr) => {
-      const div = document.createElement('div');
-      div.className = 'trade-item';
-      const offerNames = tr.offerProps.map((id) => window.BOARD_TILES[id].name).join(', ') || 'No properties';
-      const reqNames = tr.reqProps.map((id) => window.BOARD_TILES[id].name).join(', ') || 'No properties';
-      div.innerHTML = `
-        <div><strong>${tr.fromName}</strong> ➔ <strong>${tr.toName}</strong></div>
-        <div>Offers: $${tr.offerCash} + [${offerNames}]</div>
-        <div>Wants: $${tr.reqCash} + [${reqNames}]</div>
-        <div class="trade-actions">
-          ${
-            ctrl && ctrl.id === tr.toId
-              ? `<button class="p-mini-btn" data-acc="${tr.id}">Accept</button>
-                 <button class="p-mini-btn danger" data-dec="${tr.id}">Decline</button>`
-              : `<span class="muted-text">Awaiting response...</span>`
-          }
-        </div>
-      `;
-      list.appendChild(div);
+      const card = document.createElement('div');
+      card.className = 'trade-card-mini';
+      card.innerHTML = `<strong>${tr.fromName}</strong> ➔ <strong>${tr.toName}</strong><div class="muted">Click to review offer</div>`;
+      card.onclick = () => this.openReviewTradeModal(tr);
+      tList.appendChild(card);
     });
 
-    list.querySelectorAll('[data-acc]').forEach((b) => {
-      b.onclick = () => window.net.sendAction({ type: 'RESPOND_TRADE', tradeId: b.dataset.acc, accept: true });
-    });
-    list.querySelectorAll('[data-dec]').forEach((b) => {
-      b.onclick = () => window.net.sendAction({ type: 'RESPOND_TRADE', tradeId: b.dataset.dec, accept: false });
-    });
-  }
-
-  logSystem(text) {
-    const msg = { author: 'Alfred', isBot: true, text, time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) };
-    this.appendChatDOM(msg);
-    this.logHistory(text);
-  }
-
-  logHistory(text) {
-    this.state.history.unshift(text);
-    const list = document.getElementById('history-list');
-    list.innerHTML = this.state.history
-      .slice(0, 40)
-      .map((h) => `<div class="chat-msg">• ${h}</div>`)
+    const hList = document.getElementById('feed-history');
+    hList.innerHTML = this.state.history
+      .slice(0, 35)
+      .map((h) => `<div class="hist-entry"><span class="hist-dot" style="background:${h.color}"></span><span>${h.html}</span></div>`)
       .join('');
   }
 
+  addHistory(color, html) {
+    this.state.history.unshift({ color, html });
+  }
+
   appendChatDOM(msg) {
-    const feed = document.getElementById('chat-messages');
+    const box = document.getElementById('chat-messages');
     const div = document.createElement('div');
-    div.className = 'chat-msg';
+    div.className = 'chat-line';
     div.innerHTML = `
-      <span class="chat-author">${msg.author}</span>
-      ${msg.isBot ? '<span class="bot-tag">BOT</span>' : ''}
-      <span class="chat-time">${msg.time}</span>
-      <div>${msg.text}</div>
+      <div><span class="author">${msg.author}</span>${msg.isBot ? '<span class="bot-badge">BOT</span>' : ''}<span class="ts">${msg.time}</span></div>
+      <div>${msg.html}</div>
     `;
-    feed.appendChild(div);
-    feed.scrollTop = feed.scrollHeight;
+    box.appendChild(div);
+    box.scrollTop = box.scrollHeight;
   }
 
   bindUI() {
-    // Tile hover inspector
-    this.renderer3d.onTileHover = (tileIdx) => {
-      const insp = document.getElementById('tile-inspector');
-      if (tileIdx === null) {
-        insp.classList.add('hidden');
+    // Hover property deed inspector
+    this.renderer3d.onTileHover = (idx) => {
+      const card = document.getElementById('tile-inspector');
+      if (idx === null) {
+        card.classList.add('hidden');
         return;
       }
-      const tile = window.BOARD_TILES[tileIdx];
-      const prop = this.state.properties[tileIdx];
+      const tile = window.BOARD_TILES[idx];
+      if (!tile.price) {
+        card.classList.add('hidden');
+        return;
+      }
+      const prop = this.state.properties[idx];
       const owner = prop ? this.state.players.find((p) => p.id === prop.ownerId) : null;
 
-      document.getElementById('insp-color-bar').style.background = tile.color || '#1e293b';
       document.getElementById('insp-flag').textContent = tile.flag;
       document.getElementById('insp-name').textContent = tile.name;
-      document.getElementById('insp-group').textContent = (tile.group || tile.type).toUpperCase();
-      document.getElementById('insp-price').textContent = tile.price ? `$${tile.price}` : '';
-      document.getElementById('insp-owner').textContent = owner ? `${owner.emoji} ${owner.name}` : 'Unowned';
-
-      if (tile.rent && tile.rent.length === 6) {
-        document.getElementById('insp-rent').textContent = `$${tile.rent[0]}`;
-        document.getElementById('insp-houses').textContent = `$${tile.rent[1]} / $${tile.rent[2]} / $${tile.rent[3]} / $${tile.rent[4]}`;
-        document.getElementById('insp-hotel').textContent = `$${tile.rent[5]}`;
-        document.getElementById('insp-build').textContent = `$${tile.houseCost} / $${tile.price / 2}`;
-      } else {
-        document.getElementById('insp-rent').textContent = tile.sub || 'Special';
-        document.getElementById('insp-houses').textContent = '—';
-        document.getElementById('insp-hotel').textContent = '—';
-        document.getElementById('insp-build').textContent = '—';
-      }
-      insp.classList.remove('hidden');
+      document.getElementById('insp-price').textContent = `$ ${tile.price}`;
+      document.getElementById('insp-house-cost').textContent = tile.houseCost ? `$ ${tile.houseCost}` : '-';
+      document.getElementById('insp-hotel-cost').textContent = tile.houseCost ? `$ ${tile.houseCost}` : '-';
+      document.getElementById('insp-rows').innerHTML = this.buildRentTableHTML(tile);
+      document.getElementById('insp-owner').textContent = owner ? `Owner: ${owner.name}` : 'Unowned';
+      card.classList.remove('hidden');
     };
 
-    // Camera buttons
     document.getElementById('btn-reset-cam').onclick = () => this.renderer3d.resetCamera(false, true);
-    document.getElementById('btn-top-cam').onclick = () => this.renderer3d.resetCamera(true, true);
-    document.getElementById('btn-zoom-in').onclick = () => {
-      this.renderer3d.camSpherical.radius = Math.max(6.5, this.renderer3d.camSpherical.radius * 0.8);
-      this.renderer3d.updateCamera();
-    };
-    document.getElementById('btn-zoom-out').onclick = () => {
-      this.renderer3d.camSpherical.radius = Math.min(46, this.renderer3d.camSpherical.radius * 1.25);
-      this.renderer3d.updateCamera();
-    };
+    document.getElementById('btn-top-view').onclick = () => this.renderer3d.resetCamera(true, true);
     document.getElementById('btn-lobby-open').onclick = () => document.getElementById('modal-lobby').classList.remove('hidden');
 
-    // Lobby controls
     document.getElementById('input-player-name').oninput = () => this.updateLocalProfile();
     document.getElementById('btn-add-bot').onclick = () => this.addBotPlayer();
     document.getElementById('btn-add-local').onclick = () => this.addLocalHuman();
     document.getElementById('btn-start-game').onclick = () => this.startGame();
 
     document.getElementById('btn-copy-link').onclick = () => {
-      const url = `${window.location.origin}${window.location.pathname}?room=${window.net.roomId}`;
+      const url = `${window.location.origin}${window.location.pathname}?u=${window.net.roomId}`;
       navigator.clipboard?.writeText(url);
-      alert(`Invite link copied!
-${url}
-
-Share this with friends on your Wi-Fi or online to join your room.`);
+      alert(`Room Invite Link Copied:
+${url}`);
     };
 
     document.getElementById('btn-join-room').onclick = () => {
-      const code = document.getElementById('join-room-input').value.trim();
+      const code = document.getElementById('join-room-input').value.trim().toUpperCase();
       if (!code) return;
       this.localPeerId = 'peer-' + Math.floor(Math.random() * 99999);
       window.net.connectToHost(code);
       setTimeout(() => {
-        const name = document.getElementById('input-player-name').value.trim() || 'Guest';
-        const preset = window.AVATAR_PRESETS[this.selectedPreset];
         window.net.sendAction({
           type: 'JOIN_PLAYER',
           player: {
             id: this.localPeerId,
-            name,
-            emoji: preset.emoji,
-            color: preset.color,
+            name: document.getElementById('input-player-name').value.trim() || 'Guest',
+            color: window.RING_COLORS[this.selectedRing],
             cash: 1500,
             pos: 0,
             inJail: false,
@@ -1164,51 +1261,13 @@ Share this with friends on your Wi-Fi or online to join your room.`);
             loan: 0,
             bankrupt: false,
             isBot: false,
-            level: 1,
-            xp: 20
+            level: 0
           }
         });
-      }, 1200);
+      }, 1100);
     };
 
-    // Main Action Grid
-    document.getElementById('btn-roll').onclick = () => {
-      const ctrl = this.getControlledPlayer();
-      if (!ctrl) return;
-      if (this.state.hasRolled) {
-        window.net.sendAction({ type: 'END_TURN', playerId: ctrl.id });
-      } else {
-        window.net.sendAction({ type: 'ROLL_DICE', playerId: ctrl.id });
-      }
-    };
-
-    document.getElementById('btn-loan').onclick = () => {
-      const ctrl = this.getControlledPlayer();
-      if (ctrl) window.net.sendAction({ type: 'TOGGLE_LOAN', playerId: ctrl.id });
-    };
-
-    document.getElementById('btn-manage').onclick = () => {
-      this.renderManageModal();
-      document.getElementById('modal-manage').classList.remove('hidden');
-    };
-
-    document.getElementById('btn-auction').onclick = () => {
-      if (this.state.pendingBuyTile !== null) {
-        window.net.sendAction({ type: 'START_AUCTION', tileId: this.state.pendingBuyTile });
-      }
-    };
-
-    document.getElementById('btn-bailout').onclick = () => {
-      const ctrl = this.getControlledPlayer();
-      if (ctrl) window.net.sendAction({ type: 'BAILOUT_JAIL', playerId: ctrl.id, usePardon: false });
-    };
-
-    document.getElementById('btn-pardon').onclick = () => {
-      const ctrl = this.getControlledPlayer();
-      if (ctrl) window.net.sendAction({ type: 'BAILOUT_JAIL', playerId: ctrl.id, usePardon: true });
-    };
-
-    // Buy / Auction modals
+    // Buy & Auction buttons
     document.getElementById('btn-confirm-buy').onclick = () => {
       const ctrl = this.getControlledPlayer();
       if (ctrl && this.state.pendingBuyTile !== null) {
@@ -1222,87 +1281,55 @@ Share this with friends on your Wi-Fi or online to join your room.`);
       }
     };
 
-    document.querySelectorAll('.bid-inc').forEach((btn) => {
+    document.querySelectorAll('.auc-bid-btn').forEach((btn) => {
       btn.onclick = () => {
         const ctrl = this.getControlledPlayer();
         if (ctrl) window.net.sendAction({ type: 'PLACE_BID', playerId: ctrl.id, amount: Number(btn.dataset.inc) });
       };
     });
 
-    document.getElementById('btn-auc-pass').onclick = () => {
-      document.getElementById('modal-auction').classList.add('hidden');
+    // Trade sliders & partner selector
+    document.getElementById('tr-left-slider').oninput = (e) => {
+      this.tradeDraft.leftCash = Number(e.target.value);
+      document.getElementById('tr-left-cash-lbl').textContent = this.fmtCash(this.tradeDraft.leftCash);
     };
-
-    document.getElementById('btn-card-ok').onclick = () => {
-      document.getElementById('modal-card').classList.add('hidden');
+    document.getElementById('tr-right-slider').oninput = (e) => {
+      this.tradeDraft.rightCash = Number(e.target.value);
+      document.getElementById('tr-right-cash-lbl').textContent = this.fmtCash(this.tradeDraft.rightCash);
     };
-
-    // Trades
-    document.getElementById('btn-new-trade').onclick = () => this.openTradeModal();
-    document.getElementById('btn-submit-trade').onclick = () => {
-      const ctrl = this.getControlledPlayer();
-      const partnerId = document.getElementById('trade-partner-select').value;
-      const partner = this.state.players.find((p) => p.id === partnerId);
-      if (!ctrl || !partner) return;
-
-      const offerProps = Array.from(document.querySelectorAll('#trade-offer-props input:checked')).map((el) => Number(el.value));
-      const reqProps = Array.from(document.querySelectorAll('#trade-req-props input:checked')).map((el) => Number(el.value));
-
-      const trade = {
-        id: 'tr-' + Date.now(),
-        fromId: ctrl.id,
-        fromName: ctrl.name,
-        toId: partner.id,
-        toName: partner.name,
-        offerCash: Number(document.getElementById('trade-offer-cash').value) || 0,
-        reqCash: Number(document.getElementById('trade-req-cash').value) || 0,
-        offerPardon: Number(document.getElementById('trade-offer-pardon').value) || 0,
-        reqPardon: Number(document.getElementById('trade-req-pardon').value) || 0,
-        offerProps,
-        reqProps
-      };
-
-      window.net.sendAction({ type: 'PROPOSE_TRADE', trade });
-      document.getElementById('modal-trade').classList.add('hidden');
-      if (partner.isBot) {
-        // Bot evaluates fairness automatically
-        setTimeout(() => {
-          const offerVal = trade.offerCash + offerProps.reduce((s, id) => s + window.BOARD_TILES[id].price, 0);
-          const reqVal = trade.reqCash + reqProps.reduce((s, id) => s + window.BOARD_TILES[id].price, 0);
-          this.resolveTrade(trade.id, offerVal >= reqVal * 0.95);
-        }, 1200);
-      }
+    document.getElementById('tr-right-select').onchange = (e) => {
+      this.tradeDraft.rightId = e.target.value;
+      this.tradeDraft.rightCash = 0;
+      this.tradeDraft.rightProps.clear();
+      this.renderTradeModal();
     };
+    document.getElementById('btn-close-trade').onclick = () => document.getElementById('modal-trade').classList.add('hidden');
 
-    // Tabs & Utilities
-    document.querySelectorAll('.tab-btn').forEach((btn) => {
-      btn.onclick = () => {
-        document.querySelectorAll('.tab-btn').forEach((b) => b.classList.remove('active'));
-        document.querySelectorAll('.tab-content').forEach((c) => c.classList.remove('active'));
-        btn.classList.add('active');
-        document.getElementById(`tab-${btn.dataset.tab}`).classList.add('active');
+    document.getElementById('btn-card-ok').onclick = () => document.getElementById('modal-card').classList.add('hidden');
+
+    // Feed tabs (Trades (0) / History)
+    document.querySelectorAll('.feed-tab').forEach((tab) => {
+      tab.onclick = () => {
+        document.querySelectorAll('.feed-tab').forEach((t) => t.classList.remove('active'));
+        document.querySelectorAll('.feed-list').forEach((l) => l.classList.remove('active'));
+        tab.classList.add('active');
+        document.getElementById(`feed-${tab.dataset.feed}`).classList.add('active');
       };
     });
 
-    document.querySelectorAll('.close-modal').forEach((btn) => {
+    document.querySelectorAll('[data-close]').forEach((btn) => {
       btn.onclick = () => document.getElementById(btn.dataset.close).classList.add('hidden');
     });
 
     document.getElementById('btn-fullscreen').onclick = () => {
-      if (!document.fullscreenElement) {
-        document.documentElement.requestFullscreen?.();
-      } else {
-        document.exitFullscreen?.();
-      }
+      if (!document.fullscreenElement) document.documentElement.requestFullscreen?.();
+      else document.exitFullscreen?.();
     };
 
-    document.getElementById('btn-sound').onclick = () => {
+    document.getElementById('btn-settings').onclick = () => document.getElementById('modal-settings').classList.remove('hidden');
+    document.getElementById('btn-toggle-sound').onclick = (e) => {
       const on = window.sfx.toggle();
-      document.getElementById('btn-sound').innerHTML = `<span id="sound-icon">${on ? '🔊' : '🔇'}</span> Sound: ${on ? 'ON' : 'OFF'}`;
-    };
-
-    document.getElementById('btn-rules').onclick = () => {
-      document.getElementById('modal-rules').classList.remove('hidden');
+      e.target.textContent = on ? '🔊 Sound Effects: ON' : '🔇 Sound Effects: OFF';
     };
 
     document.getElementById('chat-form').onsubmit = (e) => {
@@ -1311,27 +1338,32 @@ Share this with friends on your Wi-Fi or online to join your room.`);
       const txt = input.value.trim();
       if (!txt) return;
       input.value = '';
-      if (txt === '/help') {
-        this.logSystem('Commands: /help, /roll, /pool — Or use the HUD buttons on the left!');
-        return;
-      }
-      if (txt === '/pool') {
-        this.logSystem(`Current Bailout Free Parking Pool: $${this.state.bailoutPool}`);
-        return;
-      }
       const ctrl = this.getControlledPlayer();
       window.net.sendChat({
-        author: ctrl ? ctrl.name : 'Player',
+        author: ctrl ? ctrl.name : 'User',
         isBot: false,
-        text: txt,
-        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        html: txt,
+        time: new Date().toLocaleDateString('en-GB') + ' ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       });
     };
 
-    this.logSystem('Welcome to gidd.poly 3D! Share your Room Link to play on GitHub Pages with friends.');
+    // Authentic Alfred BOT welcome messages
+    const nowStr = new Date().toLocaleDateString('en-GB') + ' ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    this.appendChatDOM({
+      author: 'Alfred',
+      isBot: true,
+      time: nowStr,
+      html: 'Find all chat commands on our <a href="#rules" onclick="return false;">Wiki Page</a>'
+    });
+    this.appendChatDOM({
+      author: 'Alfred',
+      isBot: true,
+      time: nowStr,
+      html: 'Do you have game ideas or feedback? Give your feedback <a href="#feedback" onclick="return false;">here</a>'
+    });
   }
 }
 
 window.addEventListener('DOMContentLoaded', () => {
-  window.game = new MonopolyGame();
+  window.game = new GiddMonopolyGame();
 });

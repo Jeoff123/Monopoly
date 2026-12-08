@@ -1,4 +1,3 @@
-// Procedural Web Audio API Sound Effects (Zero external audio files needed)
 class SoundEngine {
   constructor() {
     this.enabled = true;
@@ -20,7 +19,7 @@ class SoundEngine {
     return this.enabled;
   }
 
-  tone(freq, type = 'sine', duration = 0.12, gainVal = 0.12, delay = 0) {
+  tone(freq, type = 'sine', duration = 0.11, gainVal = 0.11, delay = 0) {
     if (!this.enabled) return;
     this.init();
     if (!this.ctx) return;
@@ -30,10 +29,8 @@ class SoundEngine {
     const gain = this.ctx.createGain();
     osc.type = type;
     osc.frequency.setValueAtTime(freq, now);
-
     gain.gain.setValueAtTime(gainVal, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
-
     osc.connect(gain);
     gain.connect(this.ctx.destination);
     osc.start(now);
@@ -42,28 +39,28 @@ class SoundEngine {
 
   diceRoll() {
     for (let i = 0; i < 6; i++) {
-      this.tone(180 + Math.random() * 240, 'triangle', 0.06, 0.1, i * 0.055);
+      this.tone(190 + Math.random() * 230, 'triangle', 0.055, 0.1, i * 0.05);
     }
   }
 
   step() {
-    this.tone(420, 'sine', 0.07, 0.08);
+    this.tone(440, 'sine', 0.06, 0.08);
   }
 
   cash() {
-    this.tone(587.33, 'triangle', 0.12, 0.12, 0);
-    this.tone(880, 'triangle', 0.22, 0.14, 0.09);
+    this.tone(587.33, 'triangle', 0.11, 0.12, 0);
+    this.tone(880, 'triangle', 0.2, 0.13, 0.08);
   }
 
   build() {
-    this.tone(330, 'square', 0.09, 0.08, 0);
-    this.tone(440, 'square', 0.09, 0.08, 0.08);
-    this.tone(660, 'square', 0.16, 0.1, 0.16);
+    this.tone(330, 'square', 0.08, 0.07, 0);
+    this.tone(440, 'square', 0.08, 0.07, 0.07);
+    this.tone(660, 'square', 0.14, 0.09, 0.14);
   }
 
   alert() {
-    this.tone(240, 'sawtooth', 0.18, 0.1, 0);
-    this.tone(190, 'sawtooth', 0.25, 0.1, 0.14);
+    this.tone(240, 'sawtooth', 0.16, 0.09, 0);
+    this.tone(185, 'sawtooth', 0.22, 0.09, 0.12);
   }
 }
 

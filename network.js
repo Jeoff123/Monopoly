@@ -1,12 +1,9 @@
-// Serverless Multiplayer Engine for GitHub Pages:
-// 1. PeerJS WebRTC P2P for devices across the same Wi-Fi/LAN or Internet
-// 2. BroadcastChannel for instant multi-tab play on the same computer
 class NetworkManager {
   constructor() {
     this.peer = null;
-    this.roomId = 'GIDD-' + Math.floor(1000 + Math.random() * 9000);
+    this.roomId = this.generateCode();
     this.isHost = true;
-    this.connections = new Map(); // peerId -> DataConnection
+    this.connections = new Map();
     this.hostConn = null;
     this.bc = null;
     this.onStateReceived = null;
@@ -16,18 +13,24 @@ class NetworkManager {
     this.onStatusChange = null;
   }
 
+  generateCode() {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    let out = '';
+    for (let i = 0; i < 6; i++) out += chars[Math.floor(Math.random() * chars.length)];
+    return out;
+  }
+
   init() {
     const params = new URLSearchParams(window.location.search);
-    const joinRoom = params.get('room');
+    const joinRoom = params.get('u') || params.get('room');
 
-    // BroadcastChannel for same-browser multi-tab testing/playing
     if ('BroadcastChannel' in window) {
-      this.bc = new BroadcastChannel('gidd_poly_sync');
+      this.bc = new BroadcastChannel('gidd_io_sync');
       this.bc.onmessage = (ev) => this.handleMessage(ev.data, 'local-tab');
     }
 
     if (typeof Peer === 'undefined') {
-      this.updateStatus('PeerJS offline — Local / Multi-Tab mode ready');
+      this.updateStatus('Offline / Local & Multi-Tab mode ready');
       return;
     }
 
@@ -38,18 +41,15 @@ class NetworkManager {
       if (!joinRoom) {
         this.roomId = id;
         this.isHost = true;
-        this.updateStatus(`Room Ready (${id}) — Share link to connect`);
+        this.updateStatus(`Room Ready (${id}) — Share link to play online`);
       } else {
         this.connectToHost(joinRoom);
       }
     });
 
-    this.peer.on('connection', (conn) => {
-      this.setupConnection(conn);
-    });
-
+    this.peer.on('connection', (conn) => this.setupConnection(conn));
     this.peer.on('error', (err) => {
-      this.updateStatus(`P2P Notice: ${err.type} (Local & Multi-tab active)`);
+      this.updateStatus(`P2P Notice: ${err.type} (Local & Multi-Tab ready)`);
     });
   }
 
@@ -67,20 +67,15 @@ class NetworkManager {
     conn.on('open', () => {
       this.connections.set(conn.peer, conn);
       this.updateStatus(
-        this.isHost
-          ? `Connected Peers: ${this.connections.size}`
-          : `Connected to Host (${this.roomId})`
+        this.isHost ? `Connected Peers: ${this.connections.size}` : `Connected to Room (${this.roomId})`
       );
       if (this.onPeerConnected) this.onPeerConnected(conn.peer);
     });
 
-    conn.on('data', (data) => {
-      this.handleMessage(data, conn.peer);
-    });
-
+    conn.on('data', (data) => this.handleMessage(data, conn.peer));
     conn.on('close', () => {
       this.connections.delete(conn.peer);
-      this.updateStatus(`Peer disconnected (${this.connections.size} active)`);
+      this.updateStatus(`Peers active: ${this.connections.size}`);
     });
   }
 
@@ -98,13 +93,9 @@ class NetworkManager {
 
   broadcast(data, excludePeer = null) {
     this.connections.forEach((conn, peerId) => {
-      if (peerId !== excludePeer && conn.open) {
-        conn.send(data);
-      }
+      if (peerId !== excludePeer && conn.open) conn.send(data);
     });
-    if (this.bc) {
-      this.bc.postMessage(data);
-    }
+    if (this.bc) this.bc.postMessage(data);
   }
 
   syncState(stateSnapshot) {
