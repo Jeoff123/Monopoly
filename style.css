@@ -31,3 +31,5 @@
 .box button{padding:12px;border:0;border-radius:10px;font-weight:700;font-size:15px;color:#fff;background:linear-gradient(#35c15b,#1b8a3a);cursor:pointer}.box button.g{background:#ffffff30}
 .box input,.box textarea{width:100%;padding:10px;border-radius:8px;border:0;font:13px monospace}.box textarea{height:70px}.box p{margin:0;font-size:13px;opacity:.85}
 @media(max-width:800px){.app{flex-direction:column;align-items:center}.board{width:97vw}#side{width:97vw}}
+.code{font:900 52px/1 ui-monospace,Consolas,monospace!important;letter-spacing:14px;text-align:center;text-transform:uppercase;background:#ffffff22;border-radius:12px;padding:14px 0 14px 14px!important;color:#ffd54a}input.code{color:#222;background:#fff}
+    
