@@ -1,403 +1,343 @@
-```html
 <!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>gidd.poly 3D — Isometric P2P Monopoly</title>
-  <script src="https://cdn.tailwindcss.com"></script>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>gidd.poly 3D — Serverless Online Monopoly</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@600;700&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+  <!-- Three.js & PeerJS for GitHub Pages Serverless WebRTC Multiplayer -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=Fredoka:wght@600;700&display=swap" rel="stylesheet">
-  <style>
-    * {
-      box-sizing: border-box;
-      user-select: none;
-      -webkit-tap-highlight-color: transparent;
-    }
-    html, body {
-      margin: 0;
-      padding: 0;
-      width: 100%;
-      height: 100%;
-      overflow: hidden;
-      background-color: #13171f;
-      font-family: 'Inter', sans-serif;
-      color: #f1f5f9;
-    }
-    #game-canvas {
-      position: fixed;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      display: block;
-      z-index: 1;
-      cursor: grab;
-    }
-    #game-canvas:active {
-      cursor: grabbing;
-    }
-
-    /* Brand Logo Font */
-    .brand-font {
-      font-family: 'Fredoka', sans-serif;
-    }
-
-    /* Custom Scrollbars */
-    ::-webkit-scrollbar {
-      width: 5px;
-      height: 5px;
-    }
-    ::-webkit-scrollbar-track {
-      background: rgba(15, 20, 28, 0.5);
-    }
-    ::-webkit-scrollbar-thumb {
-      background: #334155;
-      border-radius: 9999px;
-    }
-    ::-webkit-scrollbar-thumb:hover {
-      background: #475569;
-    }
-
-    /* Sleek Tactile Action Buttons matching gidd.io aesthetic */
-    .gidd-btn {
-      background: linear-gradient(180deg, #4db6e5 0%, #3399cc 100%);
-      border: 1px solid rgba(125, 211, 252, 0.35);
-      box-shadow: 0 4px 0 #1e6b94, 0 8px 16px rgba(0, 0, 0, 0.45);
-      color: #ffffff;
-      font-weight: 700;
-      transition: all 0.12s ease;
-      cursor: pointer;
-    }
-    .gidd-btn:hover:not(:disabled) {
-      filter: brightness(1.08);
-      transform: translateY(-1px);
-    }
-    .gidd-btn:active:not(:disabled) {
-      transform: translateY(3px);
-      box-shadow: 0 1px 0 #1e6b94, 0 3px 6px rgba(0, 0, 0, 0.4);
-    }
-    .gidd-btn:disabled {
-      opacity: 0.38;
-      cursor: not-allowed;
-      filter: grayscale(0.4);
-    }
-
-    .gidd-btn-emerald {
-      background: linear-gradient(180deg, #22c55e 0%, #16a34a 100%);
-      border: 1px solid rgba(134, 239, 172, 0.35);
-      box-shadow: 0 4px 0 #14532d, 0 8px 16px rgba(0, 0, 0, 0.45);
-    }
-    .gidd-btn-emerald:active:not(:disabled) {
-      box-shadow: 0 1px 0 #14532d;
-    }
-
-    .gidd-btn-amber {
-      background: linear-gradient(180deg, #f59e0b 0%, #d97706 100%);
-      border: 1px solid rgba(253, 224, 71, 0.35);
-      box-shadow: 0 4px 0 #92400e, 0 8px 16px rgba(0, 0, 0, 0.45);
-    }
-    .gidd-btn-amber:active:not(:disabled) {
-      box-shadow: 0 1px 0 #92400e;
-    }
-
-    .gidd-btn-rose {
-      background: linear-gradient(180deg, #f43f5e 0%, #e11d48 100%);
-      border: 1px solid rgba(253, 164, 175, 0.35);
-      box-shadow: 0 4px 0 #881337, 0 8px 16px rgba(0, 0, 0, 0.45);
-    }
-    .gidd-btn-rose:active:not(:disabled) {
-      box-shadow: 0 1px 0 #881337;
-    }
-
-    .gidd-btn-dark {
-      background: rgba(26, 32, 44, 0.88);
-      border: 1px solid rgba(148, 163, 184, 0.2);
-      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
-      backdrop-filter: blur(8px);
-      transition: all 0.15s ease;
-    }
-    .gidd-btn-dark:hover {
-      background: rgba(38, 47, 64, 0.95);
-      border-color: rgba(56, 189, 248, 0.45);
-    }
-
-    .glass-panel {
-      background: rgba(21, 26, 35, 0.88);
-      border: 1px solid rgba(148, 163, 184, 0.16);
-      backdrop-filter: blur(12px);
-      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
-    }
-
-    /* Active Turn Pulse Border */
-    @keyframes activeTurnPulse {
-      0%, 100% { box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.75), 0 0 20px rgba(56, 189, 248, 0.35); }
-      50% { box-shadow: 0 0 0 3px rgba(56, 189, 248, 1), 0 0 28px rgba(56, 189, 248, 0.6); }
-    }
-    .active-player-card {
-      animation: activeTurnPulse 2s infinite;
-    }
-
-    /* Floating Toast Notification */
-    @keyframes popIn {
-      0% { opacity: 0; transform: translateY(-14px) scale(0.95); }
-      100% { opacity: 1; transform: translateY(0) scale(1); }
-    }
-    .toast-anim {
-      animation: popIn 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-    }
-
-    /* HUD pointer-events management */
-    .hud-layer {
-      position: fixed;
-      inset: 0;
-      z-index: 10;
-      pointer-events: none;
-    }
-    .hud-interactive {
-      pointer-events: auto;
-    }
-  </style>
 </head>
 <body>
+  <!-- 3D WebGL Viewport -->
+  <div id="canvas-container"></div>
 
-  <!-- 3D Isometric WebGL Canvas -->
-  <canvas id="game-canvas"></canvas>
-
-  <!-- Floating Property Tooltip (Follows Hover) -->
-  <div id="tile-tooltip" class="fixed z-30 hidden pointer-events-none glass-panel rounded-xl p-3 w-60 text-xs transition-opacity duration-150">
-    <div id="tt-header" class="flex items-center justify-between pb-2 mb-2 border-b border-slate-700/70">
-      <div class="flex items-center gap-2">
-        <span id="tt-color-dot" class="w-3 h-3 rounded-full inline-block"></span>
-        <span id="tt-name" class="font-bold text-sm text-white">Delhi</span>
+  <!-- Top-Left Brand & Camera Controls -->
+  <header class="hud-top-left">
+    <div class="brand-logo">
+      <div class="brand-icon">
+        <svg viewBox="0 0 36 36" width="28" height="28" fill="none">
+          <circle cx="18" cy="18" r="14" stroke="#ffffff" stroke-width="4" />
+          <path d="M18 10 A8 8 0 1 1 10 18" stroke="#38bdf8" stroke-width="4" stroke-linecap="round" />
+          <circle cx="18" cy="18" r="3" fill="#ffffff" />
+        </svg>
       </div>
-      <span id="tt-price" class="font-extrabold text-sky-400">$60</span>
-    </div>
-    <div id="tt-body" class="space-y-1 text-slate-300"></div>
-  </div>
-
-  <!-- Central Event Banner / Toast -->
-  <div id="event-banner" class="fixed top-4 left-1/2 -translate-x-1/2 z-30 hidden pointer-events-none">
-    <div class="glass-panel px-5 py-2.5 rounded-full border border-sky-400/40 flex items-center gap-3 shadow-2xl toast-anim">
-      <span id="event-banner-icon" class="text-lg">🎲</span>
-      <span id="event-banner-text" class="text-sm font-bold tracking-wide text-white">Marvin rolled 8!</span>
-    </div>
-  </div>
-
-  <!-- MAIN HUD OVERLAY (Matching Reference Screenshot Layout) -->
-  <div class="hud-layer flex flex-col justify-between p-3 sm:p-4">
-
-    <!-- TOP ROW: Logo + Camera/Room Controls (Left) | Player Cards Stack (Right) -->
-    <div class="flex items-start justify-between gap-2">
-
-      <!-- Top-Left: Brand Logo + Reset Camera + P2P Room Pill -->
-      <div class="flex flex-col gap-2 hud-interactive">
-        <div class="flex items-center gap-2.5">
-          <!-- Custom SVG Logo inspired by gidd.io -->
-          <div class="flex items-center gap-2 select-none">
-            <div class="w-10 h-10 rounded-2xl bg-gradient-to-br from-sky-400 to-blue-600 flex items-center justify-center shadow-lg border border-sky-300/40">
-              <svg class="w-6 h-6 text-white" viewBox="0 0 24 24" fill="currentColor">
-                <path d="M12 2C7.58 2 4 5.58 4 10c0 2.85 1.5 5.35 3.75 6.77V20a2 2 0 002 2h4.5a2 2 0 002-2v-3.23C18.5 15.35 20 12.85 20 10c0-4.42-3.58-8-8-8zm-2 9.5a1.5 1.5 0 110-3 1.5 1.5 0 010 3zm4 0a1.5 1.5 0 110-3 1.5 1.5 0 010 3z"/>
-              </svg>
-            </div>
-            <div class="leading-none">
-              <span class="brand-font text-2xl sm:text-3xl font-bold tracking-tight text-sky-400 drop-shadow">gidd<span class="text-white">.poly</span></span>
-              <span class="block text-[10px] font-semibold uppercase tracking-widest text-slate-400">3D Isometric P2P</span>
-            </div>
-          </div>
-        </div>
-
-        <div class="flex flex-wrap items-center gap-2">
-          <button id="btn-reset-cam" class="gidd-btn-dark px-3 py-2 rounded-lg text-xs font-semibold text-slate-200 flex items-center gap-1.5">
-            <svg class="w-4 h-4 text-sky-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4"/>
-            </svg>
-            Reset camera
-          </button>
-
-          <button id="btn-room-badge" class="gidd-btn-dark px-3 py-2 rounded-lg text-xs font-semibold text-slate-200 flex items-center gap-2" title="Click to copy invite link or open Lobby">
-            <span id="conn-dot" class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-            <span id="room-code-display">LOCAL</span>
-            <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"/>
-            </svg>
-          </button>
-        </div>
-      </div>
-
-      <!-- Top-Right: Player Cards Stack (Matches Reference Screenshot) -->
-      <div id="players-hud-list" class="flex flex-col gap-2.5 max-h-[54vh] overflow-y-auto pr-0.5 hud-interactive">
-        <!-- Dynamically populated player cards -->
-      </div>
+      <span class="brand-text">gidd<span class="dot">.</span>poly</span>
+      <span class="net-badge" id="net-status-badge" title="Network Mode">OFFLINE / LOCAL</span>
     </div>
 
-    <!-- BOTTOM ROW: Action Deck (Left) | Utility Controls (Center) | Trades & History/Chat (Right) -->
-    <div class="flex flex-col lg:flex-row items-stretch lg:items-end justify-between gap-3">
+    <div class="camera-controls">
+      <button id="btn-reset-cam" class="glass-btn" title="Reset Camera Angle">
+        <span>⌖</span> Reset camera
+      </button>
+      <button id="btn-top-cam" class="glass-btn" title="Top-Down Tactical View">
+        <span>⊞</span> Top view
+      </button>
+      <button id="btn-lobby-open" class="glass-btn accent-outline" title="Multiplayer & Lobby">
+        <span>🌐</span> Room: <strong id="hud-room-code">LOCAL</strong>
+      </button>
+    </div>
+  </header>
 
-      <!-- Bottom-Left: Tactile Action Buttons Grid -->
-      <div class="hud-interactive flex flex-col gap-2 w-full sm:w-auto sm:min-w-[330px]">
-        <!-- Contextual Primary Prompt -->
-        <div id="turn-status-pill" class="glass-panel px-3 py-1.5 rounded-lg text-xs font-semibold text-sky-300 flex items-center justify-between">
-          <span id="turn-status-text">Waiting for game start...</span>
-          <span id="dice-result-badge" class="hidden px-2 py-0.5 rounded bg-slate-800 text-amber-300 font-extrabold">🎲 0</span>
-        </div>
+  <!-- Top-Right Player Cards -->
+  <aside class="hud-top-right" id="players-panel">
+    <!-- Populated dynamically -->
+  </aside>
 
-        <div class="grid grid-cols-2 gap-2">
-          <button id="btn-manage" class="gidd-btn py-2.5 px-3 rounded-lg text-xs sm:text-sm flex items-center justify-center gap-1.5">
-            <span>🏢</span> Properties / Build
-          </button>
-          <button id="btn-trade-open" class="gidd-btn py-2.5 px-3 rounded-lg text-xs sm:text-sm flex items-center justify-center gap-1.5">
-            <span>🤝</span> Trade
-          </button>
-          <button id="btn-buy-prop" class="gidd-btn gidd-btn-emerald py-2.5 px-3 rounded-lg text-xs sm:text-sm flex items-center justify-center gap-1.5 hidden">
-            <span>🏷️</span> <span id="btn-buy-text">Buy ($0)</span>
-          </button>
-          <button id="btn-auction-prop" class="gidd-btn gidd-btn-amber py-2.5 px-3 rounded-lg text-xs sm:text-sm flex items-center justify-center gap-1.5 hidden">
-            <span>🔨</span> Start Auction
-          </button>
-          <button id="btn-pardon" class="gidd-btn py-2.5 px-3 rounded-lg text-xs sm:text-sm flex items-center justify-center gap-1.5" disabled>
-            <span>🪪</span> Use pardon card
-          </button>
-          <button id="btn-pay-bail" class="gidd-btn gidd-btn-amber py-2.5 px-3 rounded-lg text-xs sm:text-sm flex items-center justify-center gap-1.5 hidden">
-            <span>🔓</span> Pay Bail ($50)
-          </button>
-          <button id="btn-roll-dice" class="gidd-btn py-3 px-3 rounded-lg text-xs sm:text-sm flex items-center justify-center gap-1.5 col-span-1">
-            <span>🎲</span> Roll dice
-          </button>
-          <button id="btn-end-turn" class="gidd-btn gidd-btn-rose py-3 px-3 rounded-lg text-xs sm:text-sm flex items-center justify-center gap-1.5 hidden">
-            <span>⏭️</span> End Turn
-          </button>
-        </div>
+  <!-- Tile Hover / Selected Property Inspector Card -->
+  <div id="tile-inspector" class="tile-inspector hidden">
+    <div class="inspector-header" id="insp-color-bar">
+      <span id="insp-flag" class="insp-flag"></span>
+      <div>
+        <h4 id="insp-name">Zurich</h4>
+        <span id="insp-group" class="insp-sub">Dark Blue Set</span>
       </div>
-
-      <!-- Bottom-Center: Fullscreen & Client/Sound Settings -->
-      <div class="hud-interactive flex items-center justify-center gap-2 self-center">
-        <button id="btn-fullscreen" class="gidd-btn-dark px-4 py-2.5 rounded-lg text-xs font-semibold text-slate-200 flex items-center gap-2">
-          <svg class="w-4 h-4 text-slate-300" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4"/>
-          </svg>
-          Fullscreen
-        </button>
-        <button id="btn-settings" class="gidd-btn-dark px-4 py-2.5 rounded-lg text-xs font-semibold text-slate-200 flex items-center gap-2">
-          <svg class="w-4 h-4 text-sky-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/>
-            <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/>
-          </svg>
-          Client/Sound Settings
-        </button>
-      </div>
-
-      <!-- Bottom-Right: Trades / History & Live Chat Box (Matches Reference Screenshot) -->
-      <div class="hud-interactive glass-panel rounded-xl w-full lg:w-96 overflow-hidden flex flex-col">
-        <div class="flex items-center justify-between px-3 py-1.5 bg-slate-900/70 border-b border-slate-700/60">
-          <div class="flex items-center gap-3 text-xs font-bold">
-            <button id="tab-history" class="text-sky-400 border-b-2 border-sky-400 pb-0.5">History & Chat</button>
-            <button id="tab-trades" class="text-slate-400 hover:text-slate-200 pb-0.5 flex items-center gap-1">
-              Trades <span id="trade-badge" class="hidden px-1.5 py-0.2 bg-rose-500 text-white rounded-full text-[10px]">0</span>
-            </button>
-          </div>
-          <span class="text-[10px] text-slate-400 font-medium">P2P Sync Active</span>
-        </div>
-
-        <!-- History & Chat Feed -->
-        <div id="panel-history" class="flex flex-col h-36 sm:h-40">
-          <div id="chat-log" class="flex-1 overflow-y-auto p-2.5 space-y-1.5 text-xs">
-            <!-- Messages populated via JS -->
-          </div>
-          <form id="chat-form" class="flex items-center border-t border-slate-700/60 bg-slate-900/50 px-2 py-1.5 gap-1.5">
-            <input id="chat-input" type="text" placeholder="Type message to players..." maxlength="140"
-              class="flex-1 bg-transparent text-xs text-white placeholder-slate-500 focus:outline-none" />
-            <button type="button" id="btn-quick-emoji" class="text-sm hover:scale-110 transition" title="Send GG">😄</button>
-            <button type="submit" class="px-2.5 py-1 rounded bg-sky-500/20 text-sky-400 hover:bg-sky-500/30 text-xs font-bold">Send</button>
-          </form>
-        </div>
-
-        <!-- Incoming Trades Panel -->
-        <div id="panel-trades" class="hidden h-36 sm:h-40 overflow-y-auto p-2.5 space-y-2 text-xs">
-          <div id="active-trades-list" class="space-y-2">
-            <p class="text-slate-400 text-center py-6">No active trade offers.</p>
-          </div>
-        </div>
-      </div>
-
+      <span id="insp-price" class="insp-price-tag">$400</span>
+    </div>
+    <div class="inspector-body" id="insp-body">
+      <div class="insp-row"><span>Owner</span><strong id="insp-owner">Unowned</strong></div>
+      <div class="insp-row"><span>Base Rent</span><strong id="insp-rent">$50</strong></div>
+      <div class="insp-row"><span>With 1–4 Houses</span><strong id="insp-houses">$200 / $600 / $1400 / $1700</strong></div>
+      <div class="insp-row"><span>Hotel Rent</span><strong id="insp-hotel">$2000</strong></div>
+      <div class="insp-row"><span>House Cost / Mortgage</span><strong id="insp-build">$200 / $200</strong></div>
     </div>
   </div>
 
-  <!-- ===================================================================== -->
-  <!-- MODAL 1: SERVERLESS P2P MULTIPLAYER & SOLO LOBBY                      -->
-  <!-- ===================================================================== -->
-  <div id="lobby-modal" class="fixed inset-0 z-40 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4">
-    <div class="glass-panel rounded-2xl max-w-2xl w-full border border-slate-700/80 overflow-hidden shadow-2xl">
-      <!-- Header -->
-      <div class="p-5 bg-gradient-to-r from-slate-900 via-slate-800 to-slate-900 border-b border-slate-700/70 flex items-center justify-between">
-        <div class="flex items-center gap-3">
-          <div class="w-11 h-11 rounded-2xl bg-gradient-to-br from-sky-400 to-blue-600 flex items-center justify-center shadow-lg">
-            <span class="text-2xl">🏙️</span>
-          </div>
-          <div>
-            <h1 class="brand-font text-2xl font-bold text-white tracking-tight">gidd<span class="text-sky-400">.poly</span> 3D Lobby</h1>
-            <p class="text-xs text-slate-400">Serverless WebRTC P2P • Same-Network & GitHub Pages Ready</p>
-          </div>
-        </div>
-        <span class="px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-[11px] font-bold">
-          NO SERVER NEEDED
-        </span>
+  <!-- Bottom-Left Action Controls (Gidd.io Inspired) -->
+  <section class="hud-bottom-left">
+    <div class="action-grid">
+      <button id="btn-loan" class="action-btn btn-cyan" title="Take or repay a bank loan ($500)">
+        <span>🏦</span> <span id="lbl-loan">Loan ($500)</span>
+      </button>
+      <button id="btn-manage" class="action-btn btn-cyan" title="Build houses/hotels or mortgage properties">
+        <span>🏗️</span> Properties
+      </button>
+      <button id="btn-auction" class="action-btn btn-cyan" title="Start an auction on an unowned property or yours">
+        <span>🔨</span> Own Auction
+      </button>
+      <button id="btn-bailout" class="action-btn btn-cyan" title="Pay $50 to leave Jail or use Bailout">
+        <span>🔓</span> Buy out ($50)
+      </button>
+      <button id="btn-pardon" class="action-btn btn-cyan" title="Use a Pardon (Get Out of Jail Free) card">
+        <span>🎫</span> Use pardon card (<span id="pardon-count">0</span>)
+      </button>
+      <button id="btn-roll" class="action-btn btn-primary-roll">
+        <span>🎲</span> <span id="lbl-roll">Roll dice</span>
+      </button>
+    </div>
+    <div id="turn-banner" class="turn-banner">Waiting for game start...</div>
+  </section>
+
+  <!-- Bottom-Center Utility Bar -->
+  <footer class="hud-bottom-center">
+    <button id="btn-fullscreen" class="glass-btn">
+      <span>⛶</span> Fullscreen
+    </button>
+    <button id="btn-sound" class="glass-btn">
+      <span id="sound-icon">🔊</span> Sound: ON
+    </button>
+    <button id="btn-rules" class="glass-btn">
+      <span>📜</span> Rules
+    </button>
+  </footer>
+
+  <!-- Bottom-Right Chat, Trades & History Panel -->
+  <aside class="hud-bottom-right">
+    <div class="panel-tabs">
+      <button class="tab-btn active" data-tab="chat">Chat & Log</button>
+      <button class="tab-btn" data-tab="trades">Trades <span id="trade-badge" class="badge hidden">0</span></button>
+      <button class="tab-btn" data-tab="history">History</button>
+    </div>
+
+    <div id="tab-chat" class="tab-content active">
+      <div id="chat-messages" class="chat-feed"></div>
+      <form id="chat-form" class="chat-input-row">
+        <input type="text" id="chat-input" placeholder="Send message or /help..." autocomplete="off" />
+        <button type="submit" class="send-btn">➤</button>
+      </form>
+    </div>
+
+    <div id="tab-trades" class="tab-content">
+      <div class="trade-toolbar">
+        <button id="btn-new-trade" class="small-accent-btn">+ Propose Trade</button>
       </div>
+      <div id="trades-list" class="scroll-list">
+        <p class="empty-msg">No active trades. Click "+ Propose Trade" to negotiate.</p>
+      </div>
+    </div>
 
-      <div class="p-5 space-y-5 max-h-[82vh] overflow-y-auto">
-        <!-- Player Profile Customization -->
-        <div class="bg-slate-900/60 p-4 rounded-xl border border-slate-800 space-y-3">
-          <div class="flex items-center justify-between">
-            <span class="text-xs font-bold uppercase tracking-wider text-slate-400">Your Profile & 3D Token</span>
-            <span id="peer-status-label" class="text-xs font-semibold text-sky-400">Ready to connect</span>
+    <div id="tab-history" class="tab-content">
+      <div id="history-list" class="scroll-list"></div>
+    </div>
+  </aside>
+
+  <!-- MODAL: Multiplayer / GitHub Pages Serverless Lobby -->
+  <div id="modal-lobby" class="modal-backdrop">
+    <div class="modal-card lobby-card">
+      <div class="modal-header">
+        <h2>🌐 gidd.poly 3D — Multiplayer Lobby</h2>
+        <button class="close-modal" data-close="modal-lobby">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="lobby-desc">
+          Play serverless on <strong>GitHub Pages</strong> across devices via WebRTC P2P, across tabs on the same device, or solo vs Smart AI Bots.
+        </p>
+
+        <div class="lobby-grid">
+          <!-- Your Profile & Room Host -->
+          <div class="lobby-box">
+            <h3>1. Your Profile & Host Room</h3>
+            <label class="field-label">Display Name</label>
+            <input type="text" id="input-player-name" class="dark-input" value="Marvin" maxlength="16" />
+
+            <label class="field-label">Avatar & Token Color</label>
+            <div class="avatar-picker" id="avatar-picker"></div>
+
+            <div class="room-share-box">
+              <span class="field-label">Your Room ID (Share with friends on same network or online):</span>
+              <div class="copy-row">
+                <input type="text" id="host-room-id" class="dark-input mono" readonly value="Generating..." />
+                <button id="btn-copy-link" class="action-btn btn-cyan">📋 Copy Invite Link</button>
+              </div>
+              <small id="peer-status-text" class="status-hint">Initializing WebRTC peer...</small>
+            </div>
           </div>
 
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div>
-              <label class="block text-[11px] text-slate-400 mb-1">Display Name</label>
-              <input id="input-player-name" type="text" maxlength="14" value="Marvin"
-                class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm font-semibold text-white focus:outline-none focus:border-sky-400" />
+          <!-- Join or Add Players -->
+          <div class="lobby-box">
+            <h3>2. Join Friend or Add Players</h3>
+            <label class="field-label">Join Existing Room Code</label>
+            <div class="copy-row">
+              <input type="text" id="join-room-input" class="dark-input mono" placeholder="e.g. GIDD-4829" />
+              <button id="btn-join-room" class="action-btn btn-primary-roll">Connect</button>
             </div>
-            <div>
-              <label class="block text-[11px] text-slate-400 mb-1">Token Color</label>
-              <div id="color-picker-row" class="flex items-center gap-2 h-9">
-                <!-- Color swatches injected via JS -->
-              </div>
+
+            <div class="divider"><span>OR LOCAL / BOTS</span></div>
+
+            <div class="local-adds">
+              <button id="btn-add-bot" class="glass-btn full-w">+ Add Smart AI Bot</button>
+              <button id="btn-add-local" class="glass-btn full-w">+ Add Pass & Play Human</button>
             </div>
-            <div>
-              <label class="block text-[11px] text-slate-400 mb-1">3D Piece Shape</label>
-              <select id="select-token-shape" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm font-semibold text-white focus:outline-none focus:border-sky-400">
-                <option value="pawn">♟️ Classic Crown Pawn</option>
-                <option value="car">🏎️ Cyber Roadster</option>
-                <option value="tower">🗼 Skyline Tower</option>
-                <option value="gem">💎 Diamond Octahedron</option>
-              </select>
+
+            <div class="lobby-players-list">
+              <h4>Players in Lobby (<span id="lobby-count">1</span>/6)</h4>
+              <ul id="lobby-roster"></ul>
             </div>
           </div>
         </div>
+      </div>
+      <div class="modal-footer">
+        <label class="checkbox-label">
+          <input type="checkbox" id="opt-fast-mode" /> Fast Start (Each player gets 2 random properties)
+        </label>
+        <button id="btn-start-game" class="action-btn btn-primary-roll large-start">🚀 Start Match</button>
+      </div>
+    </div>
+  </div>
 
-        <!-- Connection Mode Tabs -->
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <!-- Host Room Card -->
-          <div class="bg-slate-900/70 p-4 rounded-xl border border-sky-500/30 flex flex-col justify-between gap-3">
-            <div>
-              <div class="flex items-center justify-between mb-1">
-                <h3 class="font-bold text-white text-sm">🌐 Host Online / LAN Room</h3>
-                <span class="text-[10px] px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 font-bold">P2P HOST</span>
-              </div>
-              <p class="text-xs text-slate-400">Share your Room Code or Invite Link with friends on the same Wi-Fi or anywhere online.</p>
-            </div>
-            <div class="space-y-2">
-              <div class="flex items-center gap-2">
-                <input id="host-room-code" type="text" readonly value="Generating..."
-                  class="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono font-bold text-sky-400" />
-                <button id="btn-copy-invite" class="gidd-btn-dark px-3 py-2 rounded-lg text-xs font-bold text-white">Copy Link</button>
-              </div>
-              <button id="btn-host-init" class="w-full gidd-btn py-2 rounded-lg text-xs font-bold">Create / Refresh Host Room</button>
-            </div>
+  <!-- MODAL: Property Action (Buy / Auction) -->
+  <div id="modal-buy" class="modal-backdrop hidden">
+    <div class="modal-card compact-card">
+      <div class="modal-header" id="buy-modal-header">
+        <h3 id="buy-title">Unowned Property</h3>
+      </div>
+      <div class="modal-body center-text">
+        <div id="buy-flag" class="big-flag">🇨🇭</div>
+        <h2 id="buy-prop-name">Zurich</h2>
+        <p id="buy-prop-group" class="muted-text">Dark Blue Set</p>
+        <div class="price-pill" id="buy-prop-price">$400</div>
+        <div class="rent-preview" id="buy-rent-preview">Base Rent: $50 • Full Set: $100</div>
+      </div>
+      <div class="modal-footer split-footer">
+        <button id="btn-confirm-buy" class="action-btn btn-primary-roll">💰 Buy Property</button>
+        <button id="btn-start-auction" class="action-btn btn-cyan">🔨 Start Auction</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Live Auction -->
+  <div id="modal-auction" class="modal-backdrop hidden">
+    <div class="modal-card compact-card">
+      <div class="modal-header">
+        <h3>🔨 Live Property Auction</h3>
+      </div>
+      <div class="modal-body center-text">
+        <h2 id="auc-prop-name">Zurich</h2>
+        <p class="muted-text">Market Value: <span id="auc-market-val">$400</span></p>
+        <div class="auction-bid-box">
+          <span class="muted-text">Highest Bid</span>
+          <div id="auc-high-bid" class="big-bid">$50</div>
+          <div id="auc-high-bidder" class="bidder-tag">No bids yet</div>
+        </div>
+        <div class="auction-timer-bar">
+          <div id="auc-timer-fill" class="timer-fill"></div>
+        </div>
+        <div class="bid-buttons">
+          <button class="glass-btn bid-inc" data-inc="10">+$10</button>
+          <button class="glass-btn bid-inc" data-inc="50">+$50</button>
+          <button class="glass-btn bid-inc" data-inc="100">+$100</button>
+          <button id="btn-auc-pass" class="glass-btn danger-text">Pass</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Property Management (Build Houses / Hotels / Mortgage) -->
+  <div id="modal-manage" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>🏗️ Manage Properties (Build Houses / Hotels & Mortgage)</h3>
+        <button class="close-modal" data-close="modal-manage">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="muted-text">Own a complete color set to build houses and 3D skyscrapers (hotels). Mortgage unimproved properties for 50% cash.</p>
+        <div id="manage-list" class="manage-grid"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Trade Builder -->
+  <div id="modal-trade" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>🤝 Propose Trade</h3>
+        <button class="close-modal" data-close="modal-trade">✕</button>
+      </div>
+      <div class="modal-body">
+        <label class="field-label">Trade Partner</label>
+        <select id="trade-partner-select" class="dark-input"></select>
+
+        <div class="trade-columns">
+          <div class="trade-col">
+            <h4>You Offer</h4>
+            <label class="field-label">Cash ($)</label>
+            <input type="number" id="trade-offer-cash" class="dark-input" min="0" step="10" value="0" />
+            <label class="field-label">Pardon Cards</label>
+            <input type="number" id="trade-offer-pardon" class="dark-input" min="0" max="2" value="0" />
+            <label class="field-label">Your Properties</label>
+            <div id="trade-offer-props" class="checklist-box"></div>
           </div>
 
-          <!-- Join Room Card -->
-          <div class="bg-slate-900/70 p-4 rounded-xl border border-slate-700/80 flex flex-col justify-between gap-3">
-            <div>
-              <div class="flex items-center justify-between mb-
+          <div class="trade-col">
+            <h4>You Request</h4>
+            <label class="field-label">Cash ($)</label>
+            <input type="number" id="trade-req-cash" class="dark-input" min="0" step="10" value="0" />
+            <label class="field-label">Pardon Cards</label>
+            <input type="number" id="trade-req-pardon" class="dark-input" min="0" max="2" value="0" />
+            <label class="field-label">Partner's Properties</label>
+            <div id="trade-req-props" class="checklist-box"></div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="btn-submit-trade" class="action-btn btn-primary-roll">Send Trade Offer</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Lucky Wheel / Happy Birthday Card Event -->
+  <div id="modal-card" class="modal-backdrop hidden">
+    <div class="modal-card compact-card">
+      <div class="modal-header" id="card-modal-header">
+        <h3 id="card-modal-title">🎡 Lucky Wheel</h3>
+      </div>
+      <div class="modal-body center-text">
+        <div id="card-icon" class="big-flag">🎁</div>
+        <p id="card-description" class="card-text">You won a tech startup prize! Collect $150.</p>
+      </div>
+      <div class="modal-footer">
+        <button id="btn-card-ok" class="action-btn btn-primary-roll full-w">Continue</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Rules & Shortcuts -->
+  <div id="modal-rules" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>📜 gidd.poly 3D — Rules & Controls</h3>
+        <button class="close-modal" data-close="modal-rules">✕</button>
+      </div>
+      <div class="modal-body rules-text">
+        <ul>
+          <li><strong>3D Camera:</strong> Left-drag to orbit, Right-drag (or Shift+Drag) to pan, Scroll wheel to zoom, Hover over any tile to inspect rent.</li>
+          <li><strong>Serverless Online Play:</strong> Hosted statically on GitHub Pages! Share your Room Link with friends on the same Wi-Fi/LAN or anywhere online—PeerJS establishes direct WebRTC peer-to-peer connections.</li>
+          <li><strong>GO & Doubles:</strong> Landing on or passing <strong>GO</strong> grants <strong>$200</strong>. Rolling doubles grants an extra turn (3 consecutive doubles sends you to Jail).</li>
+          <li><strong>Building & Skyscrapers:</strong> Collect all properties in a color group to construct up to 4 houses and a 3D skyscraper hotel directly on the board.</li>
+          <li><strong>Bank Loans & Bankruptcy:</strong> Need emergency liquidity? Take a <strong>$500 Bank Loan</strong> (repay $550 anytime). Going bankrupt transfers assets to your creditor or auctions them off.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <script src="board-data.js"></script>
+  <script src="sound.js"></script>
+  <script src="network.js"></script>
+  <script src="graphics3d.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>
