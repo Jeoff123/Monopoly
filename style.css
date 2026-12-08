@@ -60,3 +60,12 @@ body.flat .board{box-shadow:0 2cqw 5cqw #000a,0 0 0 .3cqw #d4af37}
 .pl h3 s{--c:#888;background:radial-gradient(circle at 32% 28%,#fffa,#fff0 48%),var(--c);box-shadow:0 3px 6px #0006}.pl h3 span{font-variant-numeric:tabular-nums;text-shadow:0 1px 4px #000a}
 #vw{position:fixed;top:10px;right:10px;z-index:8;padding:9px 14px;border:0;border-radius:20px;color:#fff;font-weight:700;background:#ffffff26;backdrop-filter:blur(8px);cursor:pointer;box-shadow:0 4px 12px #0006}
 @media(max-width:800px){.scene{width:97vw}#side{position:static}}
+
+/* ===== card draw animation ===== */
+#cd{position:fixed;inset:0;display:grid;place-items:center;pointer-events:none;z-index:15;perspective:1400px;background:radial-gradient(circle,#0006,#0000 70%)}
+.cdi{width:min(68vw,320px);aspect-ratio:3/2;position:relative;transform-style:preserve-3d;animation:cdfly 4s cubic-bezier(.25,.8,.25,1) forwards}
+.cf{position:absolute;inset:0;border-radius:16px;backface-visibility:hidden;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;text-align:center;padding:16px;border:4px solid #fff;box-shadow:0 24px 50px #000b,inset 0 0 30px #fff5;color:#fff}
+.cover{transform:rotateY(180deg);font-size:64px}
+.ch .cf{background:linear-gradient(145deg,#ffb04a,#e8590c)}.cc .cf{background:linear-gradient(145deg,#6cc4ff,#1b6fd1)}
+.cf b{font:900 20px Impact,sans-serif;letter-spacing:2px;text-shadow:0 2px 0 #0004}.cf p{margin:0;font-size:17px;font-weight:700;line-height:1.3;text-shadow:0 1px 2px #0005}.cf small{opacity:.9;font-size:13px}
+@keyframes cdfly{0%{transform:translate(-45vw,25vh) rotateY(180deg) rotateZ(-25deg) scale(.3);opacity:0}14%{opacity:1}34%{transform:translate(0,0) rotateY(180deg) rotateZ(0) scale(1.1)}52%{transform:translateY(-3vh) rotateY(0deg) scale(1.3)}84%{transform:translateY(-3vh) rotateY(0deg) scale(1.3);opacity:1}100%{transform:translate(0,-35vh) rotateY(0deg) scale(.6);opacity:0}}
