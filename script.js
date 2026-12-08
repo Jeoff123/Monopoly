@@ -129,4 +129,4 @@ function render(){if(!S||!built)return;
  $('#bt').innerHTML=bt;$('#lg').innerHTML=S.log.slice(-5).map(x=>'<div>'+x+'</div>').join('');
  $('#side').innerHTML='<div class="sh">MONOPOLY</div>'+S.p.map((q,i)=>`<div class="pl ${i==S.t&&S.win==null?'on':''} ${q.out?'out':''}"><h3><s style="--c:${q.c}">${q.e}</s>${q.n}${i==me?' (you)':''}${q.gf?' 🎟️'+q.gf:''}<span>$${q.m}</span></h3><div class="pr">${B.map((b,j)=>S.o[j]&&S.o[j].o==i?`<i style="background:${b[3]||'#555'}${S.o[j].mg?';opacity:.3':''}" title="${b[0]}"></i>`:'').join('')}</div></div>`).join('')+'<div class="hint">Tip: on your turn click one of your squares to build, sell, mortgage or unmortgage.</div>';
  place()}
- 
+                                                                                                                                                                                                    
