@@ -69,4 +69,3 @@ body.flat .board{box-shadow:0 2cqw 5cqw #000a,0 0 0 .3cqw #d4af37}
 .ch .cf{background:linear-gradient(145deg,#ffb04a,#e8590c)}.cc .cf{background:linear-gradient(145deg,#6cc4ff,#1b6fd1)}
 .cf b{font:900 20px Impact,sans-serif;letter-spacing:2px;text-shadow:0 2px 0 #0004}.cf p{margin:0;font-size:17px;font-weight:700;line-height:1.3;text-shadow:0 1px 2px #0005}.cf small{opacity:.9;font-size:13px}
 @keyframes cdfly{0%{transform:translate(-45vw,25vh) rotateY(180deg) rotateZ(-25deg) scale(.3);opacity:0}14%{opacity:1}34%{transform:translate(0,0) rotateY(180deg) rotateZ(0) scale(1.1)}52%{transform:translateY(-3vh) rotateY(0deg) scale(1.3)}84%{transform:translateY(-3vh) rotateY(0deg) scale(1.3);opacity:1}100%{transform:translate(0,-35vh) rotateY(0deg) scale(.6);opacity:0}}
-          
