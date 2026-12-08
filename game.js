@@ -1114,8 +1114,16 @@ class MonopolyGame {
     };
 
     // Camera buttons
-    document.getElementById('btn-reset-cam').onclick = () => this.renderer3d.resetCamera(false);
-    document.getElementById('btn-top-cam').onclick = () => this.renderer3d.resetCamera(true);
+    document.getElementById('btn-reset-cam').onclick = () => this.renderer3d.resetCamera(false, true);
+    document.getElementById('btn-top-cam').onclick = () => this.renderer3d.resetCamera(true, true);
+    document.getElementById('btn-zoom-in').onclick = () => {
+      this.renderer3d.camSpherical.radius = Math.max(6.5, this.renderer3d.camSpherical.radius * 0.8);
+      this.renderer3d.updateCamera();
+    };
+    document.getElementById('btn-zoom-out').onclick = () => {
+      this.renderer3d.camSpherical.radius = Math.min(46, this.renderer3d.camSpherical.radius * 1.25);
+      this.renderer3d.updateCamera();
+    };
     document.getElementById('btn-lobby-open').onclick = () => document.getElementById('modal-lobby').classList.remove('hidden');
 
     // Lobby controls

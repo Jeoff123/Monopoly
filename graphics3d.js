@@ -1,9 +1,11 @@
 // Three.js Isometric 3D Graphics Engine for gidd.poly
+// Enhanced with ultra-crisp 512px tile typography, full-board reset framing,
+// cursor-targeted zoom anywhere on the board, and double-click focus.
 class BoardRenderer3D {
   constructor(container) {
     this.container = container;
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(36, window.innerWidth / window.innerHeight, 0.1, 200);
+    this.camera = new THREE.PerspectiveCamera(35, window.innerWidth / window.innerHeight, 0.1, 250);
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -11,12 +13,18 @@ class BoardRenderer3D {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     container.appendChild(this.renderer.domElement);
 
-    // Camera orbit parameters (Isometric angle matching gidd.io)
-    this.camSpherical = { radius: 27, theta: Math.PI * 0.25, phi: 0.88 };
+    // Camera orbit & target parameters (framed so the entire 10x10 board fits cleanly in Reset View)
+    this.camSpherical = { radius: 29.5, theta: Math.PI * 0.25, phi: 0.76 };
     this.camTarget = new THREE.Vector3(0, 0, 0);
+    this.goalSpherical = null;
+    this.goalTarget = null;
+
     this.isDragging = false;
     this.isPanning = false;
     this.prevMouse = { x: 0, y: 0 };
+
+    // Board ground plane for cursor-centric zooming & panning anywhere
+    this.boardPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.35);
 
     this.tileMeshes = [];
     this.tileCoords = [];
@@ -34,40 +42,36 @@ class BoardRenderer3D {
     this.buildBoard();
     this.buildDice();
     this.bindControls();
-    this.updateCamera();
+    this.resetCamera(false, false);
     this.animate();
   }
 
   initLights() {
-    const ambient = new THREE.AmbientLight(0xdbeafe, 0.72);
+    const ambient = new THREE.AmbientLight(0xe2e8f0, 0.82);
     this.scene.add(ambient);
 
-    const dirLight = new THREE.DirectionalLight(0xffffff, 0.95);
-    dirLight.position.set(12, 24, 14);
+    const dirLight = new THREE.DirectionalLight(0xffffff, 0.92);
+    dirLight.position.set(12, 26, 14);
     dirLight.castShadow = true;
     dirLight.shadow.mapSize.width = 2048;
     dirLight.shadow.mapSize.height = 2048;
     dirLight.shadow.camera.near = 2;
-    dirLight.shadow.camera.far = 60;
-    const d = 14;
+    dirLight.shadow.camera.far = 65;
+    const d = 15;
     dirLight.shadow.camera.left = -d;
     dirLight.shadow.camera.right = d;
     dirLight.shadow.camera.top = d;
     dirLight.shadow.camera.bottom = -d;
     this.scene.add(dirLight);
 
-    const rimLight = new THREE.PointLight(0x38bdf8, 0.55, 45);
-    rimLight.position.set(-14, 10, -14);
+    const rimLight = new THREE.PointLight(0x38bdf8, 0.55, 50);
+    rimLight.position.set(-14, 12, -14);
     this.scene.add(rimLight);
   }
 
   getGridPosition(index) {
     // 10x10 perimeter: 36 tiles (9 steps per side)
-    // Side 0: 0..8 (Top-Left to Top-Right along -Z)
-    // Side 1: 9..17 (Top-Right to Bottom-Right along +X)
-    // Side 2: 18..26 (Bottom-Right to Bottom-Left along +Z)
-    // Side 3: 27..35 (Bottom-Left to Top-Left along -X)
-    const step = 1.65;
+    const step = 1.68;
     const half = 4.5 * step;
     if (index < 9) {
       return { x: -half + index * step, z: -half, side: 0 };
@@ -84,54 +88,77 @@ class BoardRenderer3D {
   }
 
   createTileTexture(tile) {
+    // 512x512 high-resolution texture so property names & prices remain razor-sharp
+    // both in full-board reset view and at extreme close-up zoom
     const canvas = document.createElement('canvas');
-    canvas.width = 256;
-    canvas.height = 256;
+    canvas.width = 512;
+    canvas.height = 512;
     const ctx = canvas.getContext('2d');
 
-    // Dark slate base matching gidd.io aesthetic
-    ctx.fillStyle = '#1b202c';
-    ctx.fillRect(0, 0, 256, 256);
+    // High-contrast slate card background
+    ctx.fillStyle = '#191f2c';
+    ctx.fillRect(0, 0, 512, 512);
 
-    // Subtle border
-    ctx.strokeStyle = 'rgba(255,255,255,0.14)';
-    ctx.lineWidth = 6;
-    ctx.strokeRect(3, 3, 250, 250);
+    // Crisp outer border
+    ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+    ctx.lineWidth = 10;
+    ctx.strokeRect(5, 5, 502, 502);
 
-    // Top color banner
+    // Vibrant top color banner
     ctx.fillStyle = tile.color || '#334155';
-    ctx.fillRect(6, 6, 244, 38);
+    ctx.fillRect(10, 10, 492, 68);
 
-    // Flag / Icon
-    ctx.font = '56px sans-serif';
+    // Flag / Icon centered in upper-middle
+    ctx.font = '96px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(tile.flag || '🏙️', 128, 108);
+    ctx.fillText(tile.flag || '🏙️', 256, 168);
 
-    // City / Tile Name
-    ctx.fillStyle = '#f8fafc';
-    ctx.font = 'bold 26px Inter, sans-serif';
-    const label = tile.name.length > 13 ? tile.name.slice(0, 12) + '…' : tile.name;
-    ctx.fillText(label, 128, 168);
+    // High-legibility Property / City Name (auto-fit & multi-line if long)
+    ctx.fillStyle = '#ffffff';
+    ctx.shadowColor = 'rgba(0,0,0,0.85)';
+    ctx.shadowBlur = 8;
+    ctx.shadowOffsetY = 3;
 
-    // Price or Subtext
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = 'bold 24px Inter, sans-serif';
+    const words = tile.name.split(' ');
+    if (tile.name.length > 11 && words.length > 1) {
+      ctx.font = '800 48px Inter, system-ui, sans-serif';
+      const mid = Math.ceil(words.length / 2);
+      const line1 = words.slice(0, mid).join(' ');
+      const line2 = words.slice(mid).join(' ');
+      ctx.fillText(line1, 256, 278, 468);
+      ctx.fillText(line2, 256, 334, 468);
+    } else {
+      const fontSize = tile.name.length > 9 ? 52 : 62;
+      ctx.font = `800 ${fontSize}px Inter, system-ui, sans-serif`;
+      ctx.fillText(tile.name, 256, 304, 468);
+    }
+
+    ctx.shadowBlur = 0;
+    ctx.shadowOffsetY = 0;
+
+    // Bright readable price tag or action subtitle at bottom
     const bottomTxt = tile.price ? `$${tile.price}` : (tile.sub || '');
-    ctx.fillText(bottomTxt, 128, 214);
+    if (bottomTxt) {
+      ctx.fillStyle = tile.price ? '#38bdf8' : '#cbd5e1';
+      ctx.font = '800 48px Inter, system-ui, sans-serif';
+      ctx.fillText(bottomTxt, 256, 434, 468);
+    }
 
     const tex = new THREE.CanvasTexture(canvas);
-    tex.anisotropy = 8;
+    tex.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
     return tex;
   }
 
   buildBoard() {
     // Center dark pit
-    const centerGeo = new THREE.BoxGeometry(16.6, 0.45, 16.6);
+    const centerGeo = new THREE.BoxGeometry(16.9, 0.45, 16.9);
     const centerMat = new THREE.MeshStandardMaterial({
-      color: 0x161a24,
-      roughness: 0.7,
-      metalness: 0.15
+      color: 0x141822,
+      roughness: 0.72,
+      metalness: 0.12
     });
     const centerBase = new THREE.Mesh(centerGeo, centerMat);
     centerBase.position.y = -0.15;
@@ -143,9 +170,9 @@ class BoardRenderer3D {
     logoCanvas.width = 512;
     logoCanvas.height = 512;
     const lctx = logoCanvas.getContext('2d');
-    lctx.fillStyle = '#161a24';
+    lctx.fillStyle = '#141822';
     lctx.fillRect(0, 0, 512, 512);
-    lctx.fillStyle = 'rgba(255,255,255,0.035)';
+    lctx.fillStyle = 'rgba(255,255,255,0.04)';
     lctx.font = 'bold 64px Fredoka, sans-serif';
     lctx.textAlign = 'center';
     lctx.fillText('gidd.poly', 256, 250);
@@ -166,11 +193,11 @@ class BoardRenderer3D {
       this.tileCoords.push(pos);
 
       const isCorner = idx % 9 === 0;
-      const size = isCorner ? 1.85 : 1.56;
+      const size = isCorner ? 1.88 : 1.60;
       const geo = new THREE.BoxGeometry(size, 0.55, size);
       const topTex = this.createTileTexture(tile);
       const sideMat = new THREE.MeshStandardMaterial({ color: 0x1e2433, roughness: 0.6 });
-      const topMat = new THREE.MeshStandardMaterial({ map: topTex, roughness: 0.45 });
+      const topMat = new THREE.MeshStandardMaterial({ map: topTex, roughness: 0.4 });
 
       const mesh = new THREE.Mesh(geo, [sideMat, sideMat, topMat, sideMat, sideMat, sideMat]);
       mesh.position.set(pos.x, 0.1, pos.z);
@@ -178,7 +205,7 @@ class BoardRenderer3D {
       mesh.castShadow = true;
       mesh.userData = { tileIndex: idx };
 
-      // Rotate tile top facing outward cleanly
+      // Orient every tile so its text faces upright toward the viewer from the perimeter
       const rotMap = [Math.PI, Math.PI * 0.5, 0, -Math.PI * 0.5];
       mesh.rotation.y = rotMap[pos.side];
 
@@ -186,7 +213,7 @@ class BoardRenderer3D {
       this.tileMeshes.push(mesh);
 
       // Glowing ownership bar on inner edge
-      const stripGeo = new THREE.BoxGeometry(size * 0.86, 0.14, 0.18);
+      const stripGeo = new THREE.BoxGeometry(size * 0.88, 0.14, 0.18);
       const stripMat = new THREE.MeshStandardMaterial({
         color: 0x334155,
         emissive: 0x000000,
@@ -215,7 +242,6 @@ class BoardRenderer3D {
       const strip = this.ownerStrips[idx];
       const bGroup = this.buildingGroups[idx];
 
-      // Clear old buildings
       while (bGroup.children.length > 0) {
         bGroup.remove(bGroup.children[0]);
       }
@@ -233,22 +259,20 @@ class BoardRenderer3D {
         strip.material.emissiveIntensity = state.mortgaged ? 0.05 : 0.45;
       }
 
-      // Render 1-4 3D Houses or 1 Skyscraper Hotel (houses === 5)
       if (state.houses > 0 && state.houses < 5) {
         const houseMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.35 });
         const roofMat = new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.4 });
         for (let h = 0; h < state.houses; h++) {
           const offset = (h - (state.houses - 1) / 2) * 0.32;
           const body = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.22, 0.24), houseMat);
-          body.position.set(offset, 0.11, -0.52);
+          body.position.set(offset, 0.11, -0.54);
           body.castShadow = true;
           const roof = new THREE.Mesh(new THREE.ConeGeometry(0.19, 0.16, 4), roofMat);
-          roof.position.set(offset, 0.29, -0.52);
+          roof.position.set(offset, 0.29, -0.54);
           roof.rotation.y = Math.PI * 0.25;
           bGroup.add(body, roof);
         }
       } else if (state.houses === 5) {
-        // 3D Skyscraper Hotel matching gidd.io skyline look
         const towerMat = new THREE.MeshStandardMaterial({
           color: 0xe2e8f0,
           metalness: 0.35,
@@ -260,17 +284,16 @@ class BoardRenderer3D {
           emissiveIntensity: 0.35
         });
         const tower = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.95, 0.42), towerMat);
-        tower.position.set(0, 0.475, -0.52);
+        tower.position.set(0, 0.475, -0.54);
         tower.castShadow = true;
         const crown = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.22, 0.32), accentMat);
-        crown.position.set(0, 1.04, -0.52);
+        crown.position.set(0, 1.04, -0.54);
         bGroup.add(tower, crown);
       }
     });
   }
 
   syncTokens(players) {
-    // Remove tokens for players no longer present
     this.tokenMeshes.forEach((mesh, id) => {
       if (!players.some((p) => p.id === id)) {
         this.scene.remove(mesh);
@@ -287,12 +310,12 @@ class BoardRenderer3D {
           metalness: 0.3,
           roughness: 0.25
         });
-        const base = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.3, 0.18, 20), mat);
+        const base = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.28, 0.18, 20), mat);
         base.position.y = 0.09;
-        const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.2, 0.42, 20), mat);
-        stem.position.y = 0.36;
-        const head = new THREE.Mesh(new THREE.SphereGeometry(0.18, 20, 20), mat);
-        head.position.y = 0.64;
+        const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.10, 0.18, 0.40, 20), mat);
+        stem.position.y = 0.35;
+        const head = new THREE.Mesh(new THREE.SphereGeometry(0.17, 20, 20), mat);
+        head.position.y = 0.62;
 
         base.castShadow = true;
         stem.castShadow = true;
@@ -347,7 +370,6 @@ class BoardRenderer3D {
   }
 
   buildDice() {
-    // BoxGeometry face order: +X(3), -X(4), +Y(1), -Y(6), +Z(2), -Z(5)
     const faceOrder = [3, 4, 1, 6, 2, 5];
     const mats = faceOrder.map(
       (n) => new THREE.MeshStandardMaterial({ map: this.createDieFaceTexture(n), roughness: 0.25 })
@@ -386,14 +408,53 @@ class BoardRenderer3D {
     this.camera.lookAt(this.camTarget);
   }
 
-  resetCamera(topDown = false) {
-    this.camTarget.set(0, 0, 0);
-    if (topDown) {
-      this.camSpherical = { radius: 28, theta: Math.PI * 0.25, phi: 0.08 };
+  // Automatically computes the exact distance needed so the entire 10x10 board
+  // fits comfortably inside any screen aspect ratio with readable property names
+  computeFullBoardRadius(phi) {
+    const boardSpan = 18.2; // Outer edge-to-edge diameter including corners
+    const vFov = THREE.MathUtils.degToRad(this.camera.fov);
+    const hFov = 2 * Math.atan(Math.tan(vFov / 2) * this.camera.aspect);
+    const minFov = Math.min(vFov, hFov);
+    const dist = (boardSpan * 0.62) / Math.tan(minFov / 2);
+    return Math.max(24, Math.min(44, dist));
+  }
+
+  resetCamera(topDown = false, smooth = true) {
+    const targetPhi = topDown ? 0.06 : 0.74;
+    const targetRadius = this.computeFullBoardRadius(targetPhi);
+    const nextSpherical = { radius: targetRadius, theta: Math.PI * 0.25, phi: targetPhi };
+    const nextTarget = new THREE.Vector3(0, 0, 0);
+
+    if (smooth) {
+      this.goalSpherical = nextSpherical;
+      this.goalTarget = nextTarget;
     } else {
-      this.camSpherical = { radius: 27, theta: Math.PI * 0.25, phi: 0.88 };
+      this.goalSpherical = null;
+      this.goalTarget = null;
+      this.camSpherical = nextSpherical;
+      this.camTarget.copy(nextTarget);
+      this.updateCamera();
     }
-    this.updateCamera();
+  }
+
+  focusPoint(worldPoint, zoomRadius = 11.5) {
+    this.goalTarget = new THREE.Vector3(
+      Math.max(-10, Math.min(10, worldPoint.x)),
+      0,
+      Math.max(-10, Math.min(10, worldPoint.z))
+    );
+    this.goalSpherical = {
+      radius: zoomRadius,
+      theta: this.camSpherical.theta,
+      phi: Math.min(this.camSpherical.phi, 0.72)
+    };
+  }
+
+  getCursorBoardIntersection() {
+    this.raycaster.setFromCamera(this.mouseNDC, this.camera);
+    const hitPoint = new THREE.Vector3();
+    const intersected = this.raycaster.ray.intersectPlane(this.boardPlane, hitPoint);
+    return intersected ? hitPoint : null;
   }
 
   bindControls() {
@@ -401,11 +462,23 @@ class BoardRenderer3D {
     dom.addEventListener('contextmenu', (e) => e.preventDefault());
 
     dom.addEventListener('mousedown', (e) => {
+      this.goalSpherical = null;
+      this.goalTarget = null;
       this.prevMouse = { x: e.clientX, y: e.clientY };
       if (e.button === 2 || e.shiftKey) {
         this.isPanning = true;
       } else {
         this.isDragging = true;
+      }
+    });
+
+    // Double-click anywhere on the board or a tile to smoothly zoom right onto that spot
+    dom.addEventListener('dblclick', (e) => {
+      this.mouseNDC.x = (e.clientX / window.innerWidth) * 2 - 1;
+      this.mouseNDC.y = -(e.clientY / window.innerHeight) * 2 + 1;
+      const pt = this.getCursorBoardIntersection();
+      if (pt) {
+        this.focusPoint(pt, 10.5);
       }
     });
 
@@ -424,19 +497,46 @@ class BoardRenderer3D {
 
       if (this.isDragging) {
         this.camSpherical.theta -= dx * 0.007;
-        this.camSpherical.phi = Math.max(0.12, Math.min(1.38, this.camSpherical.phi - dy * 0.007));
+        this.camSpherical.phi = Math.max(0.06, Math.min(1.38, this.camSpherical.phi - dy * 0.007));
         this.updateCamera();
       } else if (this.isPanning) {
-        this.camTarget.x = Math.max(-10, Math.min(10, this.camTarget.x - dx * 0.02));
-        this.camTarget.z = Math.max(-10, Math.min(10, this.camTarget.z - dy * 0.02));
+        // Camera-relative panning across any part of the board
+        const panSpeed = this.camSpherical.radius * 0.0014;
+        const forward = new THREE.Vector3();
+        this.camera.getWorldDirection(forward);
+        forward.y = 0;
+        forward.normalize();
+        const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0)).normalize();
+
+        this.camTarget.addScaledVector(right, -dx * panSpeed);
+        this.camTarget.addScaledVector(forward, dy * panSpeed);
+        this.camTarget.x = Math.max(-11, Math.min(11, this.camTarget.x));
+        this.camTarget.z = Math.max(-11, Math.min(11, this.camTarget.z));
         this.updateCamera();
       }
     });
 
+    // Cursor-centric scroll wheel zoom: zooms directly toward wherever the player's cursor is pointing!
     dom.addEventListener('wheel', (e) => {
       e.preventDefault();
-      this.camSpherical.radius = Math.max(12, Math.min(42, this.camSpherical.radius + e.deltaY * 0.015));
+      this.goalSpherical = null;
+      this.goalTarget = null;
+
+      const beforeHit = this.getCursorBoardIntersection();
+      const zoomFactor = e.deltaY > 0 ? 1.1 : 0.9;
+      this.camSpherical.radius = Math.max(6.5, Math.min(46, this.camSpherical.radius * zoomFactor));
       this.updateCamera();
+
+      if (beforeHit && e.deltaY < 0) {
+        const afterHit = this.getCursorBoardIntersection();
+        if (afterHit) {
+          const shift = beforeHit.clone().sub(afterHit);
+          this.camTarget.add(shift);
+          this.camTarget.x = Math.max(-11, Math.min(11, this.camTarget.x));
+          this.camTarget.z = Math.max(-11, Math.min(11, this.camTarget.z));
+          this.updateCamera();
+        }
+      }
     }, { passive: false });
 
     window.addEventListener('resize', () => {
@@ -448,6 +548,26 @@ class BoardRenderer3D {
 
   animate() {
     requestAnimationFrame(() => this.animate());
+
+    // Smooth camera transition for Reset View & Double-Click Focus
+    if (this.goalSpherical && this.goalTarget) {
+      this.camSpherical.radius += (this.goalSpherical.radius - this.camSpherical.radius) * 0.14;
+      this.camSpherical.theta += (this.goalSpherical.theta - this.camSpherical.theta) * 0.14;
+      this.camSpherical.phi += (this.goalSpherical.phi - this.camSpherical.phi) * 0.14;
+      this.camTarget.lerp(this.goalTarget, 0.14);
+      this.updateCamera();
+
+      if (
+        Math.abs(this.goalSpherical.radius - this.camSpherical.radius) < 0.05 &&
+        this.camTarget.distanceTo(this.goalTarget) < 0.03
+      ) {
+        this.camSpherical = { ...this.goalSpherical };
+        this.camTarget.copy(this.goalTarget);
+        this.updateCamera();
+        this.goalSpherical = null;
+        this.goalTarget = null;
+      }
+    }
 
     // Smooth parabolic token movement
     this.tokenMeshes.forEach((token) => {
