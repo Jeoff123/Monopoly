@@ -1,20 +1,15 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Monopoly</title>
-  <style>
-    body {
-      margin: 0;
-      font-family: Arial, sans-serif;
-      background: #cde6c9;
-    }
-  </style>
-</head>
-<body>
-  <main>
-    <h1>Monopoly</h1>
-  </main>
-</body>
-</html>
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Monopoly Online</title>
+<link rel="stylesheet" href="style.css"></head><body>
+<div class="app" id="app" hidden><div class="board" id="bd"></div><div id="side"></div></div>
+<div class="ov" id="lob"><div class="box">
+<h1>MONOPOLY</h1>
+<div id="m0" class="box" style="padding:0;background:none;box-shadow:none"><input id="nm" placeholder="Your name" maxlength="14">
+<button onclick="show('mL')">🪑 Local game (same device)</button><button onclick="show('mH');hostInvite()">🌐 Host online game</button><button onclick="show('mJ')">🔗 Join a game</button></div>
+<div id="mL" hidden class="box" style="padding:0;background:none;box-shadow:none"><p>Player names, comma separated (2–6):</p><input id="ln" value="Alice, Bob, Carol"><button onclick="startLocal()">Start</button></div>
+<div id="mH" hidden class="box" style="padding:0;background:none;box-shadow:none"><p>1. Send this invite code to a friend (chat, etc.):</p><textarea id="off" readonly onclick="cp(this)"></textarea>
+<p>2. Paste their answer code here, then Connect:</p><textarea id="ans"></textarea><button onclick="hostAccept()">Connect</button><p id="gl">No players connected yet.</p>
+<button class="g" onclick="hostInvite()">+ Invite another player</button><button onclick="startHost()">▶ Start game</button></div>
+<div id="mJ" hidden class="box" style="padding:0;background:none;box-shadow:none"><p>1. Paste the host's invite code:</p><textarea id="inv"></textarea><button onclick="joinMake()">Create answer</button>
+<p>2. Send this answer back to the host:</p><textarea id="out" readonly onclick="cp(this)"></textarea><p>The game starts automatically once the host connects.</p></div>
+</div></div>
+<script src="script.js"></script></body></html>
