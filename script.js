@@ -4,7 +4,7 @@ const IC={g:"➜",c:"🎁",h:"❓",t:"💎",r:"🚂",u:"💡",j:"🔒",f:"🚗",
 const CH=[["Bank dividend: +$50",'m',50],["Poor tax: -$15",'m',-15],["Advance to GO",'g',0],["Go to Jail",'j'],["Advance to Boardwalk",'g',39],["Advance to Illinois Ave",'g',24],["Loan matures: +$150",'m',150],["Speeding fine: -$20",'m',-20],["Get Out of Jail Free",'f']];
 const CC=[["Bank error in your favor: +$200",'m',200],["Doctor's fee: -$50",'m',-50],["Go to Jail",'j'],["Holiday fund: +$100",'m',100],["Advance to GO",'g',0],["Hospital bill: -$100",'m',-100],["Inheritance: +$100",'m',100],["Tax refund: +$20",'m',20],["Get Out of Jail Free",'f']];
 const PIP={1:[4],2:[0,8],3:[0,4,8],4:[0,2,6,8],5:[0,2,4,6,8],6:[0,2,3,5,6,8]};
-let S,me=-1,peers=[],cur,dc,cells=[],D=[],lastRc=-1,built=0;
+let S,me=-1,peers=[],cur,dc,cells=[],D=[],lastRc=-1,lastCd=0,built=0;
 const show=id=>{['m0','mL','mH','mJ'].forEach(x=>$('#'+x).hidden=x!=id)};
 const cp=e=>{e.select();navigator.clipboard&&navigator.clipboard.writeText(e.value)};
 const xy=i=>i<=10?[11-i,11]:i<=20?[1,21-i]:i<=30?[i-19,1]:[11,i-29];
@@ -12,7 +12,7 @@ const xy=i=>i<=10?[11-i,11]:i<=20?[1,21-i]:i<=30?[i-19,1]:[11,i-29];
 const r6=()=>1+Math.random()*6|0,log=m=>{S.log.push(m);if(S.log.length>12)S.log.shift()};
 const pay=(i,a,to)=>{S.p[i].m-=a;if(to!=null)S.p[to].m+=a;S.cr=to==null?null:to};
 const full=(i,pi)=>B.every((b,j)=>b[3]!==B[i][3]||(S.o[j]&&S.o[j].o===pi));
-function newGame(names){S={p:names.map((n,i)=>({n,m:1500,pos:0,jail:0,out:0,gf:0,e:E[i],c:C[i]})),o:{},t:0,ph:'roll',d:[1,1],dbl:0,rc:0,buy:-1,win:null,au:null,tr:null,cr:null,log:["Game on! "+names[0]+" rolls first."]}}
+function newGame(names){S={p:names.map((n,i)=>({n,m:1500,pos:0,jail:0,out:0,gf:0,e:E[i],c:C[i]})),o:{},t:0,ph:'roll',d:[1,1],dbl:0,rc:0,buy:-1,win:null,au:null,tr:null,cr:null,cd:null,log:["Game on! "+names[0]+" rolls first."]}}
 function rent(i){let q=B[i],o=S.o[i],n;if(!o||o.mg)return 0;if(q[1]=='r'){n=B.filter((b,j)=>b[1]=='r'&&S.o[j]&&S.o[j].o==o.o).length;return 25*2**(n-1)}
  if(q[1]=='u'){n=B.filter((b,j)=>b[1]=='u'&&S.o[j]&&S.o[j].o==o.o).length;return(S.d[0]+S.d[1])*(n>1?10:4)}
  let b=Math.round(q[2]/10);return o.h?b*[0,4,9,14,20,28][o.h]:b*(full(i,o.o)?2:1)}
@@ -21,7 +21,7 @@ function jail(pi){let p=S.p[pi];p.pos=10;p.jail=1;S.dbl=0}
 function land(pi){let p=S.p[pi],i=p.pos,q=B[i],t=q[1];
  if(t=='x'){jail(pi);log(p.n+" goes to Jail 👮")}
  else if(t=='t'){pay(pi,q[2]);log(p.n+" pays $"+q[2]+" tax")}
- else if(t=='c'||t=='h'){let d=t=='c'?CC:CH,c=d[Math.random()*d.length|0];log(p.n+" draws: "+c[0]);
+ else if(t=='c'||t=='h'){let d=t=='c'?CC:CH,c=d[Math.random()*d.length|0];log(p.n+" draws: "+c[0]);S.cd={k:t,t:c[0],p:pi,id:(S.cd?S.cd.id:0)+1};
   if(c[1]=='m')pay(pi,-c[2]);else if(c[1]=='j')jail(pi);else if(c[1]=='f')p.gf++;else{moveTo(pi,c[2]);return land(pi)}}
  else if(t=='p'||t=='r'||t=='u'){let o=S.o[i];
   if(!o){if(p.m>=q[2]){S.buy=i;S.ph='buy';return}return startAuc(i)}
@@ -94,22 +94,25 @@ function joinGame(){let c=$('#inv').value.trim().toUpperCase();if(c.length!=4)re
 function startHost(){peers=peers.filter(p=>p.ok);if(!peers.length)return alert('Connect at least one player first');me=0;newGame([esc($('#nm').value)||'Host',...peers.map(p=>p.n)]);S.ids=[myId,...peers.map(p=>p.id)];startUI();sync()}
 function startLocal(){let n=$('#ln').value.split(',').map(esc).filter(Boolean).slice(0,6);if(n.length<2)return alert('Need 2+ players');newGame(n);startUI();sync()}
 /* ---------- rendering ---------- */
-function startUI(){$('#lob').hidden=1;$('#app').hidden=0;built=1;let h='';
+function startUI(){$('#lob').hidden=1;$('#app').hidden=0;built=1;lastCd=S.cd?S.cd.id:0;let h='';
  B.forEach((q,i)=>{let[c,r]=xy(i),sd=i%10?i<10?0:i<20?1:i<30?2:3:4;
   h+=`<div class="c s${sd}" style="grid-area:${r}/${c}" title="${q[0]}${q[2]?' – $'+q[2]:''}">${q[1]=='p'?`<div class="bd" style="background:${q[3]}"></div>`:''}<div class="t"><b>${q[0]}</b><span>${IC[q[1]]||''}</span><em>${q[2]?'$'+q[2]:''}</em></div></div>`});
  h+=`<div class="mid"><div class="logo">MONOPOLY</div><div class="dice"><div class="die" id="d1"></div><div class="die" id="d2"></div></div><div id="st"></div><div id="bt"></div><div id="lg"></div></div>`;
- S.p.forEach((p,i)=>h+=`<div class="tk" id="k${i}" style="background:${p.c}">${p.e}</div>`);
+ S.p.forEach((p,i)=>h+=`<div class="tk" id="k${i}" style="--c:${p.c}">${p.e}</div>`);
  $('#bd').innerHTML=h;cells=[...$('#bd').querySelectorAll('.c')];D=S.p.map(p=>p.pos);
  cells.forEach((c,i)=>c.onclick=()=>manage(i));
  onresize=place;render();place();
  setInterval(()=>{let ch=0;S.p.forEach((p,i)=>{let d=D[i];if(d!==p.pos){ch=1;D[i]=((p.pos-d+40)%40<=12&&!p.jail)?(d+1)%40:p.pos}});if(ch)place()},140)}
-function setDie(el,n){el.innerHTML=[...Array(9)].map((_,k)=>`<i class="${PIP[n].includes(k)?'on':''}"></i>`).join('')}
-function tumble(){let n=0,d=[$('#d1'),$('#d2')];d.forEach(e=>{e.classList.remove('roll');void e.offsetWidth;e.classList.add('roll')});
- let iv=setInterval(()=>{if(++n>6){clearInterval(iv);setDie(d[0],S.d[0]);setDie(d[1],S.d[1])}else{setDie(d[0],r6());setDie(d[1],r6())}},95)}
+function setDie(el,n,spin){if(!el.firstChild)el.innerHTML='<div class="cube">'+[[1,'rotateY(0deg)'],[6,'rotateY(180deg)'],[3,'rotateY(90deg)'],[4,'rotateY(-90deg)'],[2,'rotateX(90deg)'],[5,'rotateX(-90deg)']].map(([v,t])=>`<div class="f" style="transform:${t} translateZ(var(--h))">${[...Array(9)].map((_,k)=>`<i class="${PIP[v].includes(k)?'on':''}"></i>`).join('')}</div>`).join('')+'</div>';
+ let f={1:[0,0],6:[0,180],3:[0,-90],4:[0,90],2:[-90,0],5:[90,0]}[n];el._s=(el._s||0)+(spin?360*(2+(Math.random()*2|0)):0);
+ el.firstChild.style.transform=`rotateX(-22deg) rotateY(28deg) rotateX(${f[0]-el._s}deg) rotateY(${f[1]-el._s}deg)`}
+let cdT;function showCard(c){let e=$('#cd'),ch=c.k=='h',p=S.p[c.p];clearTimeout(cdT);e.hidden=1;e.className=ch?'ch':'cc';
+ e.innerHTML=`<div class="cdi"><div class="cf cover">${ch?'❓':'🎁'}</div><div class="cf info"><b>${ch?'CHANCE':'COMMUNITY CHEST'}</b><p>${c.t}</p><small>${p.e} ${p.n}</small></div></div>`;e.hidden=0;cdT=setTimeout(()=>e.hidden=1,4100)}
+function tumble(){let d=[$('#d1'),$('#d2')];setDie(d[0],S.d[0],1);setDie(d[1],S.d[1],1);d.forEach(e=>{e.classList.remove('roll');void e.offsetWidth;e.classList.add('roll')})}
 function place(){let b=$('#bd'),w=b.clientWidth,k=w*.034,o=[[-1,-1],[1,-1],[-1,1],[1,1],[0,0],[0,-1.3]];
  S.p.forEach((p,i)=>{let c=cells[D[i]],e=$('#k'+i);if(!c||!e)return;e.style.left=c.offsetLeft+c.offsetWidth/2-k/2+o[i][0]*w*.011+'px';e.style.top=c.offsetTop+c.offsetHeight/2-k/2+o[i][1]*w*.011+'px';e.style.display=p.out?'none':'';e.classList.toggle('me',i==S.t&&S.win==null)})}
 function render(){if(!S||!built)return;
- if(S.rc!=lastRc){S.rc?tumble():(setDie($('#d1'),1),setDie($('#d2'),1));lastRc=S.rc}
+ if(S.rc!=lastRc){S.rc?tumble():(setDie($('#d1'),1),setDie($('#d2'),1));lastRc=S.rc}if(S.cd&&S.cd.id!=lastCd){lastCd=S.cd.id;showCard(S.cd)}
  cells.forEach((c,i)=>{let o=S.o[i];c.classList.toggle('mg',!!(o&&o.mg));c.style.boxShadow=o?`inset 0 0 0 .4cqw ${S.p[o.o].c}`:'';let bd=c.querySelector('.bd');if(bd)bd.innerHTML=o&&o.h?(o.h==5?'<u class="ht"></u>':'<u></u>'.repeat(o.h)):''});
  let au=S.au,w=S.ph=='auc'?au.l[au.k]:S.t,p=S.p[w],can=me<0||w==me,bt='',btn=(a,t,x)=>`<button onclick="send('${a}'${x!=null?','+x:''})">${t}</button>`;
  if(S.win!=null)$('#st').innerHTML='🏆 '+S.p[S.win].n+' wins!';
@@ -124,6 +127,6 @@ function render(){if(!S||!built)return;
    if(S.ph=='roll'||S.ph=='end')bt+='<button onclick="tradeUI()">🤝 Trade</button>'}
   $('#st').innerHTML=st}
  $('#bt').innerHTML=bt;$('#lg').innerHTML=S.log.slice(-5).map(x=>'<div>'+x+'</div>').join('');
- $('#side').innerHTML=S.p.map((q,i)=>`<div class="pl ${i==S.t&&S.win==null?'on':''} ${q.out?'out':''}"><h3><s style="background:${q.c}">${q.e}</s>${q.n}${i==me?' (you)':''}${q.gf?' 🎟️'+q.gf:''}<span>$${q.m}</span></h3><div class="pr">${B.map((b,j)=>S.o[j]&&S.o[j].o==i?`<i style="background:${b[3]||'#555'}${S.o[j].mg?';opacity:.3':''}" title="${b[0]}"></i>`:'').join('')}</div></div>`).join('')+'<div class="hint">Tip: on your turn click one of your squares to build, sell, mortgage or unmortgage.</div>';
+ $('#side').innerHTML='<div class="sh">MONOPOLY</div>'+S.p.map((q,i)=>`<div class="pl ${i==S.t&&S.win==null?'on':''} ${q.out?'out':''}"><h3><s style="--c:${q.c}">${q.e}</s>${q.n}${i==me?' (you)':''}${q.gf?' 🎟️'+q.gf:''}<span>$${q.m}</span></h3><div class="pr">${B.map((b,j)=>S.o[j]&&S.o[j].o==i?`<i style="background:${b[3]||'#555'}${S.o[j].mg?';opacity:.3':''}" title="${b[0]}"></i>`:'').join('')}</div></div>`).join('')+'<div class="hint">Tip: on your turn click one of your squares to build, sell, mortgage or unmortgage.</div>';
  place()}
  
