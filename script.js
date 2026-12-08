@@ -40,24 +40,35 @@ function act(pi,a,x){if(!S||S.win!=null||pi!=S.t)return;let p=S.p[pi];
  else if(a=='skip'&&S.ph=='buy'){S.buy=-1;fin(pi)}
  else if(a=='end'&&S.ph=='end')next();
  else if(a=='build'&&S.ph!='buy'){let q=B[x],o=S.o[x];if(q&&q[1]=='p'&&o&&o.o==pi&&o.h<5&&full(x,pi)&&p.m>=q[2]/2){pay(pi,q[2]/2);o.h++;log(p.n+" builds on "+q[0]+(o.h==5?" 🏨":" 🏠"))}}}
-function send(a,x){if(dc)dc.send({t:'act',a,x});else{act(me<0?S.t:me,a,x);sync()}}
-function sync(){render();peers.forEach((p,i)=>p.ch.open&&p.ch.send({t:'s',s:S,you:i+1}))}
-/* ---------- networking: PeerJS (WebRTC) with a short spoken room code ---------- */
-const AL='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';let hostPeer;
-function hostInvite(){if(hostPeer)return;
- if(typeof Peer=='undefined'){$('#code').textContent='⚠';$('#gl').textContent='peerjs.min.js did not load – upload it next to index.html.';return}
+function send(a,x){if(dc)dc.send(JSON.stringify({t:'act',a,x}));else{act(me<0?S.t:me,a,x);sync()}}
+function sync(){render();peers.forEach((p,i)=>p.ch.readyState=='open'&&p.ch.send(JSON.stringify({t:'s',s:S,you:i+1})))}
+/* ---------- networking: WebRTC, 4-letter code, handshake relayed through ntfy.sh (free pub/sub) ---------- */
+const AL='ABCDEFGHJKLMNPQRSTUVWXYZ23456789',NT='https://ntfy.sh/mnpl-',ICE={iceServers:[{urls:'stun:stun.l.google.com:19302'}]};
+const gather=pc=>new Promise(r=>{if(pc.iceGatheringState=='complete')return r();pc.onicegatheringstatechange=()=>pc.iceGatheringState=='complete'&&r();setTimeout(r,3500)});
+const slim=s=>s.split('\r\n').filter(l=>!/^a=candidate.* tcp /i.test(l)).join('\r\n');
+const pub=(c,m)=>fetch(NT+c,{method:'POST',body:JSON.stringify(m)});
+const sse=(c,on,fail)=>{let es=new EventSource(NT+c+'/sse'),ok=0;es.onopen=()=>{if(!ok){ok=1;on.open&&on.open()}};
+ es.onmessage=e=>{try{let d=JSON.parse(e.data);if(d.event=='message')on.msg(JSON.parse(d.message))}catch(_){}};
+ es.onerror=()=>{if(!ok){es.close();fail()}};return es};
+let hostES,hcode,seen={};
+function hostInvite(){if(hostES)return;hcode=Array.from({length:4},()=>AL[Math.random()*AL.length|0]).join('');
  $('#code').textContent='····';$('#gl').textContent='Contacting matchmaking service…';
- let code=Array.from({length:4},()=>AL[Math.random()*AL.length|0]).join(''),tm=setTimeout(()=>{if($('#code').textContent=='····'){$('#gl').textContent="Can't reach the matchmaking service (0.peerjs.com). Check your connection or firewall, then press Try again.";hostPeer&&hostPeer.destroy();hostPeer=null}},10000);
- hostPeer=new Peer('mnpl-'+code);hostPeer.on('open',()=>{clearTimeout(tm);$('#code').textContent=code;lobList()});
- hostPeer.on('error',e=>{clearTimeout(tm);hostPeer.destroy();hostPeer=null;if(e.type=='unavailable-id')hostInvite();else $('#gl').textContent='Matchmaking error ('+e.type+'). Press Try again.'});
- hostPeer.on('connection',c=>{let pr={ch:c,n:'Guest'};peers.push(pr);c.on('open',()=>{pr.ok=1;lobList()});
-  c.on('data',m=>{if(m.t=='hi'){pr.n=esc(m.n)||'Guest';lobList()}if(m.t=='act'){act(peers.indexOf(pr)+1,m.a,m.x);sync()}})})}
-function lobList(){let o=peers.filter(p=>p.ok);$('#gl').textContent=o.length?'Connected: '+o.map(p=>p.n).join(', '):'No players connected yet.'}
+ hostES=sse(hcode,{open:()=>{$('#code').textContent=hcode;lobList()},msg:m=>{if(m.t=='offer'&&!seen[m.id]){seen[m.id]=1;acceptOffer(m)}}},
+  ()=>{hostES=null;$('#gl').textContent="Can't reach ntfy.sh (matchmaking). Check your connection or firewall, then press Try again."})}
+async function acceptOffer(m){let pc=new RTCPeerConnection(ICE),pr={n:'Guest'};
+ pc.ondatachannel=e=>{let ch=pr.ch=e.channel;ch.onopen=()=>{pr.ok=1;peers.push(pr);lobList()};
+  ch.onmessage=ev=>{let x=JSON.parse(ev.data);if(x.t=='hi'){pr.n=esc(x.n)||'Guest';lobList()}if(x.t=='act'){act(peers.indexOf(pr)+1,x.a,x.x);sync()}}};
+ await pc.setRemoteDescription({type:'offer',sdp:m.sdp});await pc.setLocalDescription(await pc.createAnswer());await gather(pc);
+ pub(hcode,{t:'answer',id:m.id,sdp:slim(pc.localDescription.sdp)})}
+function lobList(){let o=peers.filter(p=>p.ok);$('#gl').textContent=o.length?'Connected: '+o.map(p=>p.n).join(', '):'Waiting for players…'}
 function joinGame(){let c=$('#inv').value.trim().toUpperCase();if(c.length!=4)return alert('Enter the 4-letter code');$('#js').textContent='Connecting…';
- if(typeof Peer=='undefined')return $('#js').textContent='peerjs.min.js did not load.';let pe=new Peer();pe.on('error',e=>$('#js').textContent='Could not connect – check the code ('+e.type+')');
- pe.on('open',()=>{dc=pe.connect('mnpl-'+c,{serialization:'json'});dc.on('open',()=>{dc.send({t:'hi',n:$('#nm').value});$('#js').textContent='Connected! Waiting for the host to start…'});
-  dc.on('data',m=>{if(m.t=='s'){S=m.s;me=m.you;built?render():startUI()}})})}
-function startHost(){peers=peers.filter(p=>p.ok);if(!peers.length)return alert('Connect at least one player first');me=0;newGame([esc($('#nm').value)||'Host',...peers.map(p=>p.n)]);startUI();sync()}
+ let pc=new RTCPeerConnection(ICE),ch=pc.createDataChannel('g'),id=Math.random().toString(36).slice(2),done=0,sent=0,es;
+ let fail=t=>{if(!done){es&&es.close();$('#js').textContent=t}};setTimeout(()=>fail('Could not connect – check the code and make sure the host screen is open.'),25000);
+ ch.onopen=()=>{done=1;es.close();dc=ch;ch.send(JSON.stringify({t:'hi',n:$('#nm').value}));$('#js').textContent='Connected! Waiting for the host to start…'};
+ ch.onmessage=e=>{let m=JSON.parse(e.data);if(m.t=='s'){S=m.s;me=m.you;built?render():startUI()}};
+ es=sse(c,{open:async()=>{if(sent++)return;await pc.setLocalDescription(await pc.createOffer());await gather(pc);pub(c,{t:'offer',id,sdp:slim(pc.localDescription.sdp)})},
+  msg:async m=>{if(m.t=='answer'&&m.id==id)await pc.setRemoteDescription({type:'answer',sdp:m.sdp})}},()=>fail("Can't reach ntfy.sh (matchmaking). Check your connection."))}
+function startHost(){peers=peers.filter(p=>p.ok);if(!peers.length)return alert('Connect at least one player first');hostES&&hostES.close();me=0;newGame([esc($('#nm').value)||'Host',...peers.map(p=>p.n)]);startUI();sync()}
 function startLocal(){let n=$('#ln').value.split(',').map(esc).filter(Boolean).slice(0,6);if(n.length<2)return alert('Need 2+ players');newGame(n);startUI();sync()}
 /* ---------- rendering ---------- */
 function startUI(){$('#lob').hidden=1;$('#app').hidden=0;built=1;let h='';
@@ -84,4 +95,4 @@ function render(){if(!S||!built)return;
  $('#bt').innerHTML=bt;$('#lg').innerHTML=S.log.slice(-5).map(x=>'<div>'+x+'</div>').join('');
  $('#side').innerHTML=S.p.map((q,i)=>`<div class="pl ${i==S.t&&S.win==null?'on':''} ${q.out?'out':''}"><h3><s style="background:${q.c}">${q.e}</s>${q.n}${i==me?' (you)':''}<span>$${q.m}</span></h3><div class="pr">${B.map((b,j)=>S.o[j]&&S.o[j].o==i?`<i style="background:${b[3]||'#555'}" title="${b[0]}"></i>`:'').join('')}</div></div>`).join('')+'<div class="hint">Tip: on your turn, click a square of a colour set you fully own to build a house (cost: half the price, up to a hotel).</div>';
  place()}
- 
+                                                                                                               
