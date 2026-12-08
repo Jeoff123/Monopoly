@@ -40,19 +40,20 @@ function act(pi,a,x){if(!S||S.win!=null||pi!=S.t)return;let p=S.p[pi];
  else if(a=='skip'&&S.ph=='buy'){S.buy=-1;fin(pi)}
  else if(a=='end'&&S.ph=='end')next();
  else if(a=='build'&&S.ph!='buy'){let q=B[x],o=S.o[x];if(q&&q[1]=='p'&&o&&o.o==pi&&o.h<5&&full(x,pi)&&p.m>=q[2]/2){pay(pi,q[2]/2);o.h++;log(p.n+" builds on "+q[0]+(o.h==5?" 🏨":" 🏠"))}}}
-function send(a,x){if(dc)dc.send(JSON.stringify({t:'act',a,x}));else{act(me<0?S.t:me,a,x);sync()}}
-function sync(){render();peers.forEach((p,i)=>p.ch.readyState=='open'&&p.ch.send(JSON.stringify({t:'s',s:S,you:i+1})))}
-/* ---------- networking (WebRTC, manual signalling, no server) ---------- */
-const ICE={iceServers:[{urls:'stun:stun.l.google.com:19302'}]},enc=d=>btoa(JSON.stringify(d)),dec=s=>JSON.parse(atob(s.trim()));
-const gather=pc=>new Promise(r=>{if(pc.iceGatheringState=='complete')return r();pc.onicegatheringstatechange=()=>pc.iceGatheringState=='complete'&&r();setTimeout(r,4000)});
-async function hostInvite(){$('#off').value='…';let pc=new RTCPeerConnection(ICE),ch=pc.createDataChannel('g'),pr={pc,ch,n:'Guest'};peers.push(pr);cur=pr;
- ch.onopen=()=>{pr.ok=1;lobList()};ch.onmessage=e=>{let m=JSON.parse(e.data);if(m.t=='hi'){pr.n=esc(m.n)||'Guest';lobList()}if(m.t=='act'){act(peers.indexOf(pr)+1,m.a,m.x);sync()}};
- await pc.setLocalDescription(await pc.createOffer());await gather(pc);$('#off').value=enc(pc.localDescription);$('#ans').value=''}
-async function hostAccept(){try{await cur.pc.setRemoteDescription(dec($('#ans').value))}catch(e){alert('Invalid answer code')}}
+function send(a,x){if(dc)dc.send({t:'act',a,x});else{act(me<0?S.t:me,a,x);sync()}}
+function sync(){render();peers.forEach((p,i)=>p.ch.open&&p.ch.send({t:'s',s:S,you:i+1}))}
+/* ---------- networking: PeerJS (WebRTC) with a short spoken room code ---------- */
+const AL='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';let hostPeer;
+function hostInvite(){if(hostPeer)return;let code=Array.from({length:4},()=>AL[Math.random()*AL.length|0]).join('');
+ hostPeer=new Peer('mnpl-'+code);hostPeer.on('open',()=>$('#code').textContent=code);
+ hostPeer.on('error',e=>{if(e.type=='unavailable-id'){hostPeer.destroy();hostPeer=null;hostInvite()}else alert('Connection service error: '+e.type)});
+ hostPeer.on('connection',c=>{let pr={ch:c,n:'Guest'};peers.push(pr);c.on('open',()=>{pr.ok=1;lobList()});
+  c.on('data',m=>{if(m.t=='hi'){pr.n=esc(m.n)||'Guest';lobList()}if(m.t=='act'){act(peers.indexOf(pr)+1,m.a,m.x);sync()}})})}
 function lobList(){let o=peers.filter(p=>p.ok);$('#gl').textContent=o.length?'Connected: '+o.map(p=>p.n).join(', '):'No players connected yet.'}
-async function joinMake(){try{let pc=new RTCPeerConnection(ICE);pc.ondatachannel=e=>{dc=e.channel;dc.onopen=()=>dc.send(JSON.stringify({t:'hi',n:$('#nm').value}));
- dc.onmessage=e=>{let m=JSON.parse(e.data);if(m.t=='s'){S=m.s;me=m.you;built?render():startUI()}}};
- await pc.setRemoteDescription(dec($('#inv').value));await pc.setLocalDescription(await pc.createAnswer());await gather(pc);$('#out').value=enc(pc.localDescription)}catch(e){alert('Invalid invite code')}}
+function joinGame(){let c=$('#inv').value.trim().toUpperCase();if(c.length!=4)return alert('Enter the 4-letter code');$('#js').textContent='Connecting…';
+ let pe=new Peer();pe.on('error',e=>$('#js').textContent='Could not connect – check the code ('+e.type+')');
+ pe.on('open',()=>{dc=pe.connect('mnpl-'+c,{serialization:'json'});dc.on('open',()=>{dc.send({t:'hi',n:$('#nm').value});$('#js').textContent='Connected! Waiting for the host to start…'});
+  dc.on('data',m=>{if(m.t=='s'){S=m.s;me=m.you;built?render():startUI()}})})}
 function startHost(){peers=peers.filter(p=>p.ok);if(!peers.length)return alert('Connect at least one player first');me=0;newGame([esc($('#nm').value)||'Host',...peers.map(p=>p.n)]);startUI();sync()}
 function startLocal(){let n=$('#ln').value.split(',').map(esc).filter(Boolean).slice(0,6);if(n.length<2)return alert('Need 2+ players');newGame(n);startUI();sync()}
 /* ---------- rendering ---------- */
