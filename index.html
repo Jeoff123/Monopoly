@@ -1,566 +1,403 @@
-<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">
-<html xmlns="http://www.w3.org/1999/xhtml">
+```html
+<!DOCTYPE html>
+<html lang="en">
 <head>
-	<title>Monopoly</title>
-	<meta http-equiv="Content-type" content="text/html;charset=UTF-8" />
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>gidd.poly 3D — Isometric P2P Monopoly</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=Fredoka:wght@600;700&display=swap" rel="stylesheet">
+  <style>
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #13171f;
+      font-family: 'Inter', sans-serif;
+      color: #f1f5f9;
+    }
+    #game-canvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+      z-index: 1;
+      cursor: grab;
+    }
+    #game-canvas:active {
+      cursor: grabbing;
+    }
 
-	<script src="https://ajax.googleapis.com/ajax/libs/jquery/1.11.1/jquery.min.js"></script>
-	<script type="text/javascript" src="classicedition.js"></script>
-	<!-- Comment out the previous line and uncomment the next one to enable the New York City Edition -->
-	<!-- <script type="text/javascript" src="newyorkcityedition.js"></script> -->
-	<script type="text/javascript" src="ai.js"></script>
-	<script type="text/javascript" src="monopoly.js"></script>
-	<link rel="stylesheet" type="text/css" href="styles.css" />
+    /* Brand Logo Font */
+    .brand-font {
+      font-family: 'Fredoka', sans-serif;
+    }
+
+    /* Custom Scrollbars */
+    ::-webkit-scrollbar {
+      width: 5px;
+      height: 5px;
+    }
+    ::-webkit-scrollbar-track {
+      background: rgba(15, 20, 28, 0.5);
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #334155;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #475569;
+    }
+
+    /* Sleek Tactile Action Buttons matching gidd.io aesthetic */
+    .gidd-btn {
+      background: linear-gradient(180deg, #4db6e5 0%, #3399cc 100%);
+      border: 1px solid rgba(125, 211, 252, 0.35);
+      box-shadow: 0 4px 0 #1e6b94, 0 8px 16px rgba(0, 0, 0, 0.45);
+      color: #ffffff;
+      font-weight: 700;
+      transition: all 0.12s ease;
+      cursor: pointer;
+    }
+    .gidd-btn:hover:not(:disabled) {
+      filter: brightness(1.08);
+      transform: translateY(-1px);
+    }
+    .gidd-btn:active:not(:disabled) {
+      transform: translateY(3px);
+      box-shadow: 0 1px 0 #1e6b94, 0 3px 6px rgba(0, 0, 0, 0.4);
+    }
+    .gidd-btn:disabled {
+      opacity: 0.38;
+      cursor: not-allowed;
+      filter: grayscale(0.4);
+    }
+
+    .gidd-btn-emerald {
+      background: linear-gradient(180deg, #22c55e 0%, #16a34a 100%);
+      border: 1px solid rgba(134, 239, 172, 0.35);
+      box-shadow: 0 4px 0 #14532d, 0 8px 16px rgba(0, 0, 0, 0.45);
+    }
+    .gidd-btn-emerald:active:not(:disabled) {
+      box-shadow: 0 1px 0 #14532d;
+    }
+
+    .gidd-btn-amber {
+      background: linear-gradient(180deg, #f59e0b 0%, #d97706 100%);
+      border: 1px solid rgba(253, 224, 71, 0.35);
+      box-shadow: 0 4px 0 #92400e, 0 8px 16px rgba(0, 0, 0, 0.45);
+    }
+    .gidd-btn-amber:active:not(:disabled) {
+      box-shadow: 0 1px 0 #92400e;
+    }
+
+    .gidd-btn-rose {
+      background: linear-gradient(180deg, #f43f5e 0%, #e11d48 100%);
+      border: 1px solid rgba(253, 164, 175, 0.35);
+      box-shadow: 0 4px 0 #881337, 0 8px 16px rgba(0, 0, 0, 0.45);
+    }
+    .gidd-btn-rose:active:not(:disabled) {
+      box-shadow: 0 1px 0 #881337;
+    }
+
+    .gidd-btn-dark {
+      background: rgba(26, 32, 44, 0.88);
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+      backdrop-filter: blur(8px);
+      transition: all 0.15s ease;
+    }
+    .gidd-btn-dark:hover {
+      background: rgba(38, 47, 64, 0.95);
+      border-color: rgba(56, 189, 248, 0.45);
+    }
+
+    .glass-panel {
+      background: rgba(21, 26, 35, 0.88);
+      border: 1px solid rgba(148, 163, 184, 0.16);
+      backdrop-filter: blur(12px);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+    }
+
+    /* Active Turn Pulse Border */
+    @keyframes activeTurnPulse {
+      0%, 100% { box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.75), 0 0 20px rgba(56, 189, 248, 0.35); }
+      50% { box-shadow: 0 0 0 3px rgba(56, 189, 248, 1), 0 0 28px rgba(56, 189, 248, 0.6); }
+    }
+    .active-player-card {
+      animation: activeTurnPulse 2s infinite;
+    }
+
+    /* Floating Toast Notification */
+    @keyframes popIn {
+      0% { opacity: 0; transform: translateY(-14px) scale(0.95); }
+      100% { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    .toast-anim {
+      animation: popIn 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+
+    /* HUD pointer-events management */
+    .hud-layer {
+      position: fixed;
+      inset: 0;
+      z-index: 10;
+      pointer-events: none;
+    }
+    .hud-interactive {
+      pointer-events: auto;
+    }
+  </style>
 </head>
-
 <body>
-	<div id="popupbackground"></div>
-	<div id="popupwrap">
-		<div id="popup">
-			<div style="position: relative;">
-				<!-- <img id="popupclose" src="Images/close.png" title="Close" alt="x" onclick="hide('popupbackground'); hide('popupwrap');" /> -->
-				<div id="popuptext"></div>
-				<div id="popupdrag"></div>
-			</div>
-		</div>
-	</div>
 
-	<div id="statsbackground"></div>
-	<div id="statswrap">
-		<div id="stats">
-			<div style="position: relative;">
-				<img id="statsclose" src="images/close.png" title="Close" alt="x" />
-				<div id="statstext"></div>
-				<div id="statsdrag"></div>
-			</div>
-		</div>
-	</div>
+  <!-- 3D Isometric WebGL Canvas -->
+  <canvas id="game-canvas"></canvas>
 
-	<p id="noscript">
-		Note: This page will not function without JavaScript.
-	</p>
+  <!-- Floating Property Tooltip (Follows Hover) -->
+  <div id="tile-tooltip" class="fixed z-30 hidden pointer-events-none glass-panel rounded-xl p-3 w-60 text-xs transition-opacity duration-150">
+    <div id="tt-header" class="flex items-center justify-between pb-2 mb-2 border-b border-slate-700/70">
+      <div class="flex items-center gap-2">
+        <span id="tt-color-dot" class="w-3 h-3 rounded-full inline-block"></span>
+        <span id="tt-name" class="font-bold text-sm text-white">Delhi</span>
+      </div>
+      <span id="tt-price" class="font-extrabold text-sky-400">$60</span>
+    </div>
+    <div id="tt-body" class="space-y-1 text-slate-300"></div>
+  </div>
 
-	<div id="refresh">
-		Refresh this page to start a new game.
-	</div>
+  <!-- Central Event Banner / Toast -->
+  <div id="event-banner" class="fixed top-4 left-1/2 -translate-x-1/2 z-30 hidden pointer-events-none">
+    <div class="glass-panel px-5 py-2.5 rounded-full border border-sky-400/40 flex items-center gap-3 shadow-2xl toast-anim">
+      <span id="event-banner-icon" class="text-lg">🎲</span>
+      <span id="event-banner-text" class="text-sm font-bold tracking-wide text-white">Marvin rolled 8!</span>
+    </div>
+  </div>
 
-	<!-- <div id="enlarge"></div> -->
+  <!-- MAIN HUD OVERLAY (Matching Reference Screenshot Layout) -->
+  <div class="hud-layer flex flex-col justify-between p-3 sm:p-4">
 
-	<div id="deed">
-		<div id="deed-normal" style="display: none;">
-			<div id="deed-header">
-				<div style="margin: 5px; font-size: 11px;">T I T L E&nbsp;&nbsp;D E E D</div>
-				<div id="deed-name"></div>
-			</div>
-			<table id="deed-table">
-				<tr>
-					<td colspan="2">
-						RENT&nbsp;$<span id="deed-baserent">12</span>.
-					</td>
-				</tr>
-				<tr>
-					<td style="text-align: left;">With 1 House</td>
-					<td style="text-align: right;">$&nbsp;&nbsp;&nbsp;<span id="deed-rent1">60</span>.</td>
-				</tr>
-				<tr>
-					<td style="text-align: left;">With 2 Houses</td>
-					<td style="text-align: right;"><span id="deed-rent2">180</span>.</td>
-				</tr>
-				<tr>
-					<td style="text-align: left;">With 3 Houses</td>
-					<td style="text-align: right;"><span id="deed-rent3">500</span>.</td>
-				</tr>
-				<tr>
-					<td style="text-align: left;">With 4 Houses</td>
-					<td style="text-align: right;"><span id="deed-rent4">700</span>.</td>
-				</tr>
-				<tr>
-					<td colspan="2">
-						<div style="margin-bottom: 8px;">With HOTEL $<span id="deed-rent5">900</span>.</div>
-						<div>Mortgage Value $<span id="deed-mortgage">80</span>.</div>
-						<div>Houses cost $<span id="deed-houseprice">100</span>. each</div>
-						<div>Hotels, $<span id="deed-hotelprice">100</span>. plus 4 houses</div>
-						<div style="font-size: 9px; font-style: italic; margin-top: 5px;">If a player owns ALL the Lots of any Color-Group, the rent is Doubled on Unimproved Lots in that group.</div>
-					</td>
-				</tr>
-			</table>
-		</div>
+    <!-- TOP ROW: Logo + Camera/Room Controls (Left) | Player Cards Stack (Right) -->
+    <div class="flex items-start justify-between gap-2">
 
-		<div id="deed-mortgaged">
-			<div id="deed-mortgaged-name"></div>
-			<p>&bull;</p>
-			<div>MORTGAGED</div>
-			<div> for $<span id="deed-mortgaged-mortgage">80</span></div>
-			<p>&bull;</p>
-			<div style="font-style: italic; font-size: 13px; margin: 10px;">Card must be turned this side up if property is mortgaged</div>
-		</div>
+      <!-- Top-Left: Brand Logo + Reset Camera + P2P Room Pill -->
+      <div class="flex flex-col gap-2 hud-interactive">
+        <div class="flex items-center gap-2.5">
+          <!-- Custom SVG Logo inspired by gidd.io -->
+          <div class="flex items-center gap-2 select-none">
+            <div class="w-10 h-10 rounded-2xl bg-gradient-to-br from-sky-400 to-blue-600 flex items-center justify-center shadow-lg border border-sky-300/40">
+              <svg class="w-6 h-6 text-white" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M12 2C7.58 2 4 5.58 4 10c0 2.85 1.5 5.35 3.75 6.77V20a2 2 0 002 2h4.5a2 2 0 002-2v-3.23C18.5 15.35 20 12.85 20 10c0-4.42-3.58-8-8-8zm-2 9.5a1.5 1.5 0 110-3 1.5 1.5 0 010 3zm4 0a1.5 1.5 0 110-3 1.5 1.5 0 010 3z"/>
+              </svg>
+            </div>
+            <div class="leading-none">
+              <span class="brand-font text-2xl sm:text-3xl font-bold tracking-tight text-sky-400 drop-shadow">gidd<span class="text-white">.poly</span></span>
+              <span class="block text-[10px] font-semibold uppercase tracking-widest text-slate-400">3D Isometric P2P</span>
+            </div>
+          </div>
+        </div>
 
-		<div id="deed-special">
-			<div id="deed-special-name"></div>
-			<div id="deed-special-text"></div>
-			<div id="deed-special-footer">
-				Mortgage Value
-				<span style="float: right;">$<span id="deed-special-mortgage">100</span>.</span>
-			</div>
-		</div>
-	</div>
+        <div class="flex flex-wrap items-center gap-2">
+          <button id="btn-reset-cam" class="gidd-btn-dark px-3 py-2 rounded-lg text-xs font-semibold text-slate-200 flex items-center gap-1.5">
+            <svg class="w-4 h-4 text-sky-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4"/>
+            </svg>
+            Reset camera
+          </button>
 
-	<table id="board">
-		<tr>
-			<td class="cell board-corner" id="cell20"></td>
-			<td class="cell board-top" id="cell21"></td>
-			<td class="cell board-top" id="cell22"></td>
-			<td class="cell board-top" id="cell23"></td>
-			<td class="cell board-top" id="cell24"></td>
-			<td class="cell board-top" id="cell25"></td>
-			<td class="cell board-top" id="cell26"></td>
-			<td class="cell board-top" id="cell27"></td>
-			<td class="cell board-top" id="cell28"></td>
-			<td class="cell board-top" id="cell29"></td>
-			<td class="cell board-corner" id="cell30"></td>
-		</tr><tr>
-			<td class="cell board-left" id="cell19"></td>
-			<td colspan="9" class="board-center"></td>
-			<td class="cell board-right" id="cell31"></td>
-		</tr><tr>
-			<td class="cell board-left" id="cell18"></td>
-			<td colspan="9" class="board-center"></td>
-			<td class="cell board-right" id="cell32"></td>
-		</tr><tr>
-			<td class="cell board-left" id="cell17"></td>
-			<td colspan="9" class="board-center"></td>
-			<td class="cell board-right" id="cell33"></td>
-		</tr><tr>
-			<td class="cell board-left" id="cell16"></td>
-			<td colspan="9" class="board-center"></td>
-			<td class="cell board-right" id="cell34"></td>
-		</tr><tr>
-			<td class="cell board-left" id="cell15"></td>
-			<td colspan="9" class="board-center"></td>
-			<td class="cell board-right" id="cell35"></td>
-		</tr><tr>
-			<td class="cell board-left" id="cell14"></td>
-			<td colspan="9" class="board-center"></td>
-			<td class="cell board-right" id="cell36"></td>
-		</tr><tr>
-			<td class="cell board-left" id="cell13"></td>
-			<td colspan="9" class="board-center"></td>
-			<td class="cell board-right" id="cell37"></td>
-		</tr><tr>
-			<td class="cell board-left" id="cell12"></td>
-			<td colspan="9" class="board-center"></td>
-			<td class="cell board-right" id="cell38"></td>
-		</tr><tr>
-			<td class="cell board-left" id="cell11"></td>
-			<td colspan="9" class="board-center">
-				<div id="jail"></div>
-			</td>
-			<td class="cell board-right" id="cell39"></td>
-		</tr><tr>
-			<td class="cell board-corner" id="cell10"></td>
-			<td class="cell board-bottom" id="cell9"></td>
-			<td class="cell board-bottom" id="cell8"></td>
-			<td class="cell board-bottom" id="cell7"></td>
-			<td class="cell board-bottom" id="cell6"></td>
-			<td class="cell board-bottom" id="cell5"></td>
-			<td class="cell board-bottom" id="cell4"></td>
-			<td class="cell board-bottom" id="cell3"></td>
-			<td class="cell board-bottom" id="cell2"></td>
-			<td class="cell board-bottom" id="cell1"></td>
-			<td class="cell board-corner" id="cell0"></td>
-		</tr>
-	</table>
+          <button id="btn-room-badge" class="gidd-btn-dark px-3 py-2 rounded-lg text-xs font-semibold text-slate-200 flex items-center gap-2" title="Click to copy invite link or open Lobby">
+            <span id="conn-dot" class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+            <span id="room-code-display">LOCAL</span>
+            <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"/>
+            </svg>
+          </button>
+        </div>
+      </div>
 
-	<div id="moneybarwrap">
-		<div id="moneybar">
-			<table>
-				<tr id="moneybarrow1" class="money-bar-row">
-					<td class="moneybararrowcell"><img src="images/arrow.png" id="p1arrow" class="money-bar-arrow" alt=">"/></td>
-					<td id="p1moneybar" class="moneybarcell">
-						<div><span id="p1moneyname" >Player 1</span>:</div>
-						<div>$<span id="p1money">1500</span></div>
-					</td>
-				</tr>
-				<tr id="moneybarrow2" class="money-bar-row">
-					<td class="moneybararrowcell"><img src="images/arrow.png" id="p2arrow" class="money-bar-arrow" alt=">" /></td>
-					<td id="p2moneybar" class="moneybarcell">
-						<div><span id="p2moneyname" >Player 2</span>:</div>
-						<div>$<span id="p2money">1500</span></div>
-					</td>
-				</tr>
-				<tr id="moneybarrow3" class="money-bar-row">
-					<td class="moneybararrowcell"><img src="images/arrow.png" id="p3arrow" class="money-bar-arrow" alt=">" /></td>
-					<td id="p3moneybar" class="moneybarcell">
-						<div><span id="p3moneyname" >Player 3</span>:</div>
-						<div>$<span id="p3money">1500</span></div>
-					</td>
-				</tr>
-				<tr id="moneybarrow4" class="money-bar-row">
-					<td class="moneybararrowcell"><img src="images/arrow.png" id="p4arrow" class="money-bar-arrow" alt=">" /></td>
-					<td id="p4moneybar" class="moneybarcell">
-						<div><span id="p4moneyname" >Player 4</span>:</div>
-						<div>$<span id="p4money">1500</span></div>
-					</td>
-				</tr>
-				<tr id="moneybarrow5" class="money-bar-row">
-					<td class="moneybararrowcell"><img src="images/arrow.png" id="p5arrow" class="money-bar-arrow" alt=">" /></td>
-					<td id="p5moneybar" class="moneybarcell">
-						<div><span id="p5moneyname" >Player 5</span>:</div>
-						<div>$<span id="p5money">1500</span></div>
-					</td>
-				</tr>
-				<tr id="moneybarrow6" class="money-bar-row">
-					<td class="moneybararrowcell"><img src="images/arrow.png" id="p6arrow" class="money-bar-arrow" alt=">" /></td>
-					<td id="p6moneybar" class="moneybarcell">
-						<div><span id="p6moneyname" >Player 6</span>:</div>
-						<div>$<span id="p6money">1500</span></div>
-					</td>
-				</tr>
-				<tr id="moneybarrow7" class="money-bar-row">
-					<td class="moneybararrowcell"><img src="images/arrow.png" id="p7arrow" class="money-bar-arrow" alt=">" /></td>
-					<td id="p7moneybar" class="moneybarcell">
-						<div><span id="p7moneyname" >Player 7</span>:</div>
-						<div>$<span id="p7money">1500</span></div>
-					</td>
-				</tr>
-				<tr id="moneybarrow8" class="money-bar-row">
-					<td class="moneybararrowcell"><img src="images/arrow.png" id="p8arrow" class="money-bar-arrow" alt=">" /></td>
-					<td id="p8moneybar" class="moneybarcell">
-						<div><span id="p8moneyname" >Player 8</span>:</div>
-						<div>$<span id="p8money">1500</span></div>
-					</td>
-				</tr>
-				<tr id="moneybarrowbutton">
-					<td class="moneybararrowcell">&nbsp;</td>
-					<td style="border: none;">
-						<input type="button" id="viewstats" value="View stats" title="View a pop-up window that shows a list of each player's properties." />
-					</td>
-				</tr>
-			</table>
-		</div>
-	</div>
+      <!-- Top-Right: Player Cards Stack (Matches Reference Screenshot) -->
+      <div id="players-hud-list" class="flex flex-col gap-2.5 max-h-[54vh] overflow-y-auto pr-0.5 hud-interactive">
+        <!-- Dynamically populated player cards -->
+      </div>
+    </div>
 
-	<div id="setup">
-		<div style="margin-bottom: 20px;">
-			Select number of players.
-			<select id="playernumber" title="Select the number of players for the game.">
-				<option>2</option>
-				<option>3</option>
-				<option selected="selected">4</option>
-				<option>5</option>
-				<option>6</option>
-				<option>7</option>
-				<option>8</option>
-			</select>
-		</div>
+    <!-- BOTTOM ROW: Action Deck (Left) | Utility Controls (Center) | Trades & History/Chat (Right) -->
+    <div class="flex flex-col lg:flex-row items-stretch lg:items-end justify-between gap-3">
 
-		<div id="player1input" class="player-input">
-			Player 1: <input type="text" id="player1name" title="Player name" maxlength="16" value="Player 1" />
-			<select id="player1color" title="Player color">
-				<option style="color: aqua;">Aqua</option>
-				<option style="color: black;">Black</option>
-				<option style="color: blue;">Blue</option>
-				<option style="color: fuchsia;">Fuchsia</option>
-				<option style="color: gray;">Gray</option>
-				<option style="color: green;">Green</option>
-				<option style="color: lime;">Lime</option>
-				<option style="color: maroon;">Maroon</option>
-				<option style="color: navy;">Navy</option>
-				<option style="color: olive;">Olive</option>
-				<option style="color: orange;">Orange</option>
-				<option style="color: purple;">Purple</option>
-				<option style="color: red;">Red</option>
-				<option style="color: silver;">Silver</option>
-				<option style="color: teal;">Teal</option>
-				<option selected="selected" style="color: yellow;">Yellow</option>
-			</select>
-			<select id="player1ai" title="Choose whether this player is controled by a human or by the computer." onclick="document.getElementById('player1name').disabled = this.value !== '0';">
-				<option value="0" selected="selected">Human</option>
-				<option value="1">AI (Test)</option>
-			</select>
-		</div>
+      <!-- Bottom-Left: Tactile Action Buttons Grid -->
+      <div class="hud-interactive flex flex-col gap-2 w-full sm:w-auto sm:min-w-[330px]">
+        <!-- Contextual Primary Prompt -->
+        <div id="turn-status-pill" class="glass-panel px-3 py-1.5 rounded-lg text-xs font-semibold text-sky-300 flex items-center justify-between">
+          <span id="turn-status-text">Waiting for game start...</span>
+          <span id="dice-result-badge" class="hidden px-2 py-0.5 rounded bg-slate-800 text-amber-300 font-extrabold">🎲 0</span>
+        </div>
 
-		<div id="player2input" class="player-input">
-			Player 2: <input type="text" id="player2name" title="Player name" maxlength="16" value="Player 2" />
-			<select id="player2color" title="Player color">
-				<option style="color: aqua;">Aqua</option>
-				<option style="color: black;">Black</option>
-				<option selected="selected" style="color: blue;">Blue</option>
-				<option style="color: fuchsia;">Fuchsia</option>
-				<option style="color: gray;">Gray</option>
-				<option style="color: green;">Green</option>
-				<option style="color: lime;">Lime</option>
-				<option style="color: maroon;">Maroon</option>
-				<option style="color: navy;">Navy</option>
-				<option style="color: olive;">Olive</option>
-				<option style="color: orange;">Orange</option>
-				<option style="color: purple;">Purple</option>
-				<option style="color: red;">Red</option>
-				<option style="color: silver;">Silver</option>
-				<option style="color: teal;">Teal</option>
-				<option style="color: yellow;">Yellow</option>
-			</select>
-			<select id="player2ai" title="Choose whether this player is controled by a human or by the computer." onclick="document.getElementById('player2name').disabled = this.value !== '0';">
-				<option value="0" selected="selected">Human</option>
-				<option value="1">AI (Test)</option>
-			</select>
-		</div>
+        <div class="grid grid-cols-2 gap-2">
+          <button id="btn-manage" class="gidd-btn py-2.5 px-3 rounded-lg text-xs sm:text-sm flex items-center justify-center gap-1.5">
+            <span>🏢</span> Properties / Build
+          </button>
+          <button id="btn-trade-open" class="gidd-btn py-2.5 px-3 rounded-lg text-xs sm:text-sm flex items-center justify-center gap-1.5">
+            <span>🤝</span> Trade
+          </button>
+          <button id="btn-buy-prop" class="gidd-btn gidd-btn-emerald py-2.5 px-3 rounded-lg text-xs sm:text-sm flex items-center justify-center gap-1.5 hidden">
+            <span>🏷️</span> <span id="btn-buy-text">Buy ($0)</span>
+          </button>
+          <button id="btn-auction-prop" class="gidd-btn gidd-btn-amber py-2.5 px-3 rounded-lg text-xs sm:text-sm flex items-center justify-center gap-1.5 hidden">
+            <span>🔨</span> Start Auction
+          </button>
+          <button id="btn-pardon" class="gidd-btn py-2.5 px-3 rounded-lg text-xs sm:text-sm flex items-center justify-center gap-1.5" disabled>
+            <span>🪪</span> Use pardon card
+          </button>
+          <button id="btn-pay-bail" class="gidd-btn gidd-btn-amber py-2.5 px-3 rounded-lg text-xs sm:text-sm flex items-center justify-center gap-1.5 hidden">
+            <span>🔓</span> Pay Bail ($50)
+          </button>
+          <button id="btn-roll-dice" class="gidd-btn py-3 px-3 rounded-lg text-xs sm:text-sm flex items-center justify-center gap-1.5 col-span-1">
+            <span>🎲</span> Roll dice
+          </button>
+          <button id="btn-end-turn" class="gidd-btn gidd-btn-rose py-3 px-3 rounded-lg text-xs sm:text-sm flex items-center justify-center gap-1.5 hidden">
+            <span>⏭️</span> End Turn
+          </button>
+        </div>
+      </div>
 
-		<div id="player3input" class="player-input">
-			Player 3: <input type="text" id="player3name" title="Player name" maxlength="16" value="Player 3" />
-			<select id="player3color" title="Player color">
-				<option style="color: aqua;">Aqua</option>
-				<option style="color: black;">Black</option>
-				<option style="color: blue;">Blue</option>
-				<option style="color: fuchsia;">Fuchsia</option>
-				<option style="color: gray;">Gray</option>
-				<option style="color: green;">Green</option>
-				<option style="color: lime;">Lime</option>
-				<option style="color: maroon;">Maroon</option>
-				<option style="color: navy;">Navy</option>
-				<option style="color: olive;">Olive</option>
-				<option style="color: orange;">Orange</option>
-				<option style="color: purple;">Purple</option>
-				<option selected="selected" style="color: red;">Red</option>
-				<option style="color: silver;">Silver</option>
-				<option style="color: teal;">Teal</option>
-				<option style="color: yellow;">Yellow</option>
-			</select>
-			<select id="player3ai" title="Choose whether this player is controled by a human or by the computer." onclick="document.getElementById('player3name').disabled = this.value !== '0';">
-				<option value="0" selected="selected">Human</option>
-				<option value="1">AI (Test)</option>
-			</select>
-		</div>
+      <!-- Bottom-Center: Fullscreen & Client/Sound Settings -->
+      <div class="hud-interactive flex items-center justify-center gap-2 self-center">
+        <button id="btn-fullscreen" class="gidd-btn-dark px-4 py-2.5 rounded-lg text-xs font-semibold text-slate-200 flex items-center gap-2">
+          <svg class="w-4 h-4 text-slate-300" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4"/>
+          </svg>
+          Fullscreen
+        </button>
+        <button id="btn-settings" class="gidd-btn-dark px-4 py-2.5 rounded-lg text-xs font-semibold text-slate-200 flex items-center gap-2">
+          <svg class="w-4 h-4 text-sky-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/>
+            <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/>
+          </svg>
+          Client/Sound Settings
+        </button>
+      </div>
 
-		<div id="player4input" class="player-input">
-			Player 4: <input type="text" id="player4name" title="Player name" maxlength="16" value="Player 4" />
-			<select id="player4color" title="Player color">
-				<option style="color: aqua;">Aqua</option>
-				<option style="color: black;">Black</option>
-				<option style="color: blue;">Blue</option>
-				<option style="color: fuchsia;">Fuchsia</option>
-				<option style="color: gray;">Gray</option>
-				<option style="color: green;">Green</option>
-				<option selected="selected" style="color: lime;">Lime</option>
-				<option style="color: maroon;">Maroon</option>
-				<option style="color: navy;">Navy</option>
-				<option style="color: olive;">Olive</option>
-				<option style="color: orange;">Orange</option>
-				<option style="color: purple;">Purple</option>
-				<option style="color: red;">Red</option>
-				<option style="color: silver;">Silver</option>
-				<option style="color: teal;">Teal</option>
-				<option style="color: yellow;">Yellow</option>
-			</select>
-			<select id="player4ai" title="Choose whether this player is controled by a human or by the computer." onclick="document.getElementById('player4name').disabled = this.value !== '0';">
-				<option value="0" selected="selected">Human</option>
-				<option value="1">AI (Test)</option>
-			</select>
-		</div>
+      <!-- Bottom-Right: Trades / History & Live Chat Box (Matches Reference Screenshot) -->
+      <div class="hud-interactive glass-panel rounded-xl w-full lg:w-96 overflow-hidden flex flex-col">
+        <div class="flex items-center justify-between px-3 py-1.5 bg-slate-900/70 border-b border-slate-700/60">
+          <div class="flex items-center gap-3 text-xs font-bold">
+            <button id="tab-history" class="text-sky-400 border-b-2 border-sky-400 pb-0.5">History & Chat</button>
+            <button id="tab-trades" class="text-slate-400 hover:text-slate-200 pb-0.5 flex items-center gap-1">
+              Trades <span id="trade-badge" class="hidden px-1.5 py-0.2 bg-rose-500 text-white rounded-full text-[10px]">0</span>
+            </button>
+          </div>
+          <span class="text-[10px] text-slate-400 font-medium">P2P Sync Active</span>
+        </div>
 
-		<div id="player5input" class="player-input">
-			Player 5: <input type="text" id="player5name" title="Player name" maxlength="16" value="Player 5" />
-			<select id="player5color" title="Player color">
-				<option style="color: aqua;">Aqua</option>
-				<option style="color: black;">Black</option>
-				<option style="color: blue;">Blue</option>
-				<option style="color: fuchsia;">Fuchsia</option>
-				<option style="color: gray;">Gray</option>
-				<option selected="selected" style="color: green;">Green</option>
-				<option style="color: lime;">Lime</option>
-				<option style="color: maroon;">Maroon</option>
-				<option style="color: navy;">Navy</option>
-				<option style="color: olive;">Olive</option>
-				<option style="color: orange;">Orange</option>
-				<option style="color: purple;">Purple</option>
-				<option style="color: red;">Red</option>
-				<option style="color: silver;">Silver</option>
-				<option style="color: teal;">Teal</option>
-				<option style="color: yellow;">Yellow</option>
-			</select>
-			<select id="player5ai" title="Choose whether this player is controled by a human or by the computer." onclick="document.getElementById('player5name').disabled = this.value !== '0';">
-				<option value="0" selected="selected">Human</option>
-				<option value="1">AI (Test)</option>
-			</select>
-		</div>
+        <!-- History & Chat Feed -->
+        <div id="panel-history" class="flex flex-col h-36 sm:h-40">
+          <div id="chat-log" class="flex-1 overflow-y-auto p-2.5 space-y-1.5 text-xs">
+            <!-- Messages populated via JS -->
+          </div>
+          <form id="chat-form" class="flex items-center border-t border-slate-700/60 bg-slate-900/50 px-2 py-1.5 gap-1.5">
+            <input id="chat-input" type="text" placeholder="Type message to players..." maxlength="140"
+              class="flex-1 bg-transparent text-xs text-white placeholder-slate-500 focus:outline-none" />
+            <button type="button" id="btn-quick-emoji" class="text-sm hover:scale-110 transition" title="Send GG">😄</button>
+            <button type="submit" class="px-2.5 py-1 rounded bg-sky-500/20 text-sky-400 hover:bg-sky-500/30 text-xs font-bold">Send</button>
+          </form>
+        </div>
 
-		<div id="player6input" class="player-input">
-			Player 6: <input type="text" id="player6name" title="Player name" maxlength="16" value="Player 6" />
-			<select id="player6color" title="Player color">
-				<option selected="selected" style="color: aqua;">Aqua</option>
-				<option style="color: black;">Black</option>
-				<option style="color: blue;">Blue</option>
-				<option style="color: fuchsia;">Fuchsia</option>
-				<option style="color: gray;">Gray</option>
-				<option style="color: green;">Green</option>
-				<option style="color: lime;">Lime</option>
-				<option style="color: maroon;">Maroon</option>
-				<option style="color: navy;">Navy</option>
-				<option style="color: olive;">Olive</option>
-				<option style="color: orange;">Orange</option>
-				<option style="color: purple;">Purple</option>
-				<option style="color: red;">Red</option>
-				<option style="color: silver;">Silver</option>
-				<option style="color: teal;">Teal</option>
-				<option style="color: yellow;">Yellow</option>
-			</select>
-			<select id="player6ai" title="Choose whether this player is controled by a human or by the computer." onclick="document.getElementById('player6name').disabled = this.value !== '0';">
-				<option value="0" selected="selected">Human</option>
-				<option value="1">AI (Test)</option>
-			</select>
-		</div>
+        <!-- Incoming Trades Panel -->
+        <div id="panel-trades" class="hidden h-36 sm:h-40 overflow-y-auto p-2.5 space-y-2 text-xs">
+          <div id="active-trades-list" class="space-y-2">
+            <p class="text-slate-400 text-center py-6">No active trade offers.</p>
+          </div>
+        </div>
+      </div>
 
-		<div id="player7input" class="player-input">
-			Player 7: <input type="text" id="player7name" title="Player name" maxlength="16" value="Player 7" />
-			<select id="player7color" title="Player color">
-				<option style="color: aqua;">Aqua</option>
-				<option style="color: black;">Black</option>
-				<option style="color: blue;">Blue</option>
-				<option style="color: fuchsia;">Fuchsia</option>
-				<option style="color: gray;">Gray</option>
-				<option style="color: green;">Green</option>
-				<option style="color: lime;">Lime</option>
-				<option style="color: maroon;">Maroon</option>
-				<option style="color: navy;">Navy</option>
-				<option style="color: olive;">Olive</option>
-				<option selected="selected" style="color: orange;">Orange</option>
-				<option style="color: purple;">Purple</option>
-				<option style="color: red;">Red</option>
-				<option style="color: silver;">Silver</option>
-				<option style="color: teal;">Teal</option>
-				<option style="color: yellow;">Yellow</option>
-			</select>
-			<select id="player7ai" title="Choose whether this player is controled by a human or by the computer." onclick="document.getElementById('player7name').disabled = this.value !== '0';">
-				<option value="0" selected="selected">Human</option>
-				<option value="1">AI (Test)</option>
-			</select>
-		</div>
+    </div>
+  </div>
 
-		<div id="player8input" class="player-input">
-			Player 8: <input type="text" id="player8name" title="Player name" maxlength="16" value="Player 8" />
-			<select id="player8color" title="Player color">
-				<option style="color: aqua;">Aqua</option>
-				<option style="color: black;">Black</option>
-				<option style="color: blue;">Blue</option>
-				<option style="color: fuchsia;">Fuchsia</option>
-				<option style="color: gray;">Gray</option>
-				<option style="color: green;">Green</option>
-				<option style="color: lime;">Lime</option>
-				<option style="color: maroon;">Maroon</option>
-				<option style="color: navy;">Navy</option>
-				<option style="color: olive;">Olive</option>
-				<option style="color: orange;">Orange</option>
-				<option selected="selected" style="color: purple;">Purple</option>
-				<option style="color: red;">Red</option>
-				<option style="color: silver;">Silver</option>
-				<option style="color: teal;">Teal</option>
-				<option style="color: yellow;">Yellow</option>
-			</select>
-			<select id="player8ai" title="Choose whether this player is controled by a human or by the computer." onclick="document.getElementById('player8name').disabled = this.value !== '0';">
-				<option value="0" selected="selected">Human</option>
-				<option value="1">AI (Test)</option>
-			</select>
-		</div>
+  <!-- ===================================================================== -->
+  <!-- MODAL 1: SERVERLESS P2P MULTIPLAYER & SOLO LOBBY                      -->
+  <!-- ===================================================================== -->
+  <div id="lobby-modal" class="fixed inset-0 z-40 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4">
+    <div class="glass-panel rounded-2xl max-w-2xl w-full border border-slate-700/80 overflow-hidden shadow-2xl">
+      <!-- Header -->
+      <div class="p-5 bg-gradient-to-r from-slate-900 via-slate-800 to-slate-900 border-b border-slate-700/70 flex items-center justify-between">
+        <div class="flex items-center gap-3">
+          <div class="w-11 h-11 rounded-2xl bg-gradient-to-br from-sky-400 to-blue-600 flex items-center justify-center shadow-lg">
+            <span class="text-2xl">🏙️</span>
+          </div>
+          <div>
+            <h1 class="brand-font text-2xl font-bold text-white tracking-tight">gidd<span class="text-sky-400">.poly</span> 3D Lobby</h1>
+            <p class="text-xs text-slate-400">Serverless WebRTC P2P • Same-Network & GitHub Pages Ready</p>
+          </div>
+        </div>
+        <span class="px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-[11px] font-bold">
+          NO SERVER NEEDED
+        </span>
+      </div>
 
-		<div style="margin: 20px 0px;">
-			<input type="button" value="Start Game" onclick="setup();" title="Begin playing." />
-		</div>
+      <div class="p-5 space-y-5 max-h-[82vh] overflow-y-auto">
+        <!-- Player Profile Customization -->
+        <div class="bg-slate-900/60 p-4 rounded-xl border border-slate-800 space-y-3">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold uppercase tracking-wider text-slate-400">Your Profile & 3D Token</span>
+            <span id="peer-status-label" class="text-xs font-semibold text-sky-400">Ready to connect</span>
+          </div>
 
-		<div id="noF5">Note: Refreshing this page or navigating away from it may end your game without warning.</div>
-	</div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label class="block text-[11px] text-slate-400 mb-1">Display Name</label>
+              <input id="input-player-name" type="text" maxlength="14" value="Marvin"
+                class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm font-semibold text-white focus:outline-none focus:border-sky-400" />
+            </div>
+            <div>
+              <label class="block text-[11px] text-slate-400 mb-1">Token Color</label>
+              <div id="color-picker-row" class="flex items-center gap-2 h-9">
+                <!-- Color swatches injected via JS -->
+              </div>
+            </div>
+            <div>
+              <label class="block text-[11px] text-slate-400 mb-1">3D Piece Shape</label>
+              <select id="select-token-shape" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm font-semibold text-white focus:outline-none focus:border-sky-400">
+                <option value="pawn">♟️ Classic Crown Pawn</option>
+                <option value="car">🏎️ Cyber Roadster</option>
+                <option value="tower">🗼 Skyline Tower</option>
+                <option value="gem">💎 Diamond Octahedron</option>
+              </select>
+            </div>
+          </div>
+        </div>
 
-	<div id="control">
-		<table>
-			<tr>
-				<td style="text-align: left; vertical-align: top; border: none;">
-					<div id="menu">
-						<table id="menutable" cellspacing="0">
-							<tr>
-								<td class="menu-item" id="buy-menu-item">
+        <!-- Connection Mode Tabs -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <!-- Host Room Card -->
+          <div class="bg-slate-900/70 p-4 rounded-xl border border-sky-500/30 flex flex-col justify-between gap-3">
+            <div>
+              <div class="flex items-center justify-between mb-1">
+                <h3 class="font-bold text-white text-sm">🌐 Host Online / LAN Room</h3>
+                <span class="text-[10px] px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 font-bold">P2P HOST</span>
+              </div>
+              <p class="text-xs text-slate-400">Share your Room Code or Invite Link with friends on the same Wi-Fi or anywhere online.</p>
+            </div>
+            <div class="space-y-2">
+              <div class="flex items-center gap-2">
+                <input id="host-room-code" type="text" readonly value="Generating..."
+                  class="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono font-bold text-sky-400" />
+                <button id="btn-copy-invite" class="gidd-btn-dark px-3 py-2 rounded-lg text-xs font-bold text-white">Copy Link</button>
+              </div>
+              <button id="btn-host-init" class="w-full gidd-btn py-2 rounded-lg text-xs font-bold">Create / Refresh Host Room</button>
+            </div>
+          </div>
 
-									<a href="javascript:void(0);" title="View alerts and buy the property you landed on.">Buy</a>
-								</td>
-								<td class="menu-item" id="manage-menu-item">
-
-									<a href="javascript:void(0);" title="View, mortgage, and improve your property. ">Manage</a>
-								</td>
-								<td class="menu-item" id="trade-menu-item">
-
-									<a href="javascript:void(0);" title="Exchange property with other players.">Trade</a>
-								</td>
-							</tr>
-						</table>
-					</div>
-
-					<div id="buy">
-						<div id="alert"></div>
-						<div id="landed"></div>
-					</div>
-
-					<div id="manage">
-						<div id="option">
-							<div id="buildings" title="Available buildings"></div>
-							<input type="button" value="Buy house" id="buyhousebutton"/>
-							<input type="button" value="Mortgage" id="mortgagebutton" />
-							<input type="button" value="Sell house" id="sellhousebutton"/>
-						</div>
-						<div id="owned"></div>
-					</div>
-				</td>
-				<td style="vertical-align: top; border: none;">
-					<div id="quickstats" style="">
-							<div><span id="pname" >Player 1</span>:</div>
-							<div><span id="pmoney">$1500</span></div>
-					</div>
-					<div>
-						<div id="die0" title="Die" class="die die-no-img"></div>
-						<div id="die1" title="Die" class="die die-no-img"></div>
-					</div>
-
-				</td>
-			</tr><tr>
-				<td colspan="2" style="border: none">
-					<div style="padding-top: 8px;">
-						<input type="button" id="nextbutton" title="Roll the dice and move your token accordingly." value="Roll Dice"/>
-						<input type="button" id="resignbutton" title="If you cannot pay your debt then you must resign from the game." value="Resign" onclick="game.resign();" />
-					</div>
-				</td>
-			</tr>
-		</table>
-	</div>
-
-	<div id="trade">
-		<table style="border-spacing: 3px;">
-			<tr>
-				<td class="trade-cell">
-					<div id="trade-leftp-name"></div>
-				</td>
-				<td class="trade-cell">
-					<div id="trade-rightp-name"></div>
-				</td>
-			</tr>
-			<tr>
-				<td class="trade-cell">
-					$&nbsp;<input id="trade-leftp-money" value="0" title="Enter amount to exchange with the other player." />
-				</td>
-				<td class="trade-cell">
-					$&nbsp;<input id="trade-rightp-money" value="0" title="Enter amount to exchange with the other player." />
-				</td>
-			</tr>
-			<tr>
-				<td id="trade-leftp-property" class="trade-cell"></td>
-				<td id="trade-rightp-property" class="trade-cell"></td>
-			</tr>
-			<tr>
-				<td colspan="2" class="trade-cell">
-					<input type="button" id="proposetradebutton" value="Propose Trade" onclick="game.proposeTrade();" title="Exchange the money and properties that are checked above." />
-					<input type="button" id="canceltradebutton" value="Cancel Trade" onclick='game.cancelTrade();' title="Cancel the trade." />
-					<input type="button" id="accepttradebutton" value="Accept Trade" onclick="game.acceptTrade();" title="Accept the proposed trade." />
-					<input type="button" id="rejecttradebutton" value="Reject Trade" onclick='game.cancelTrade();' title="Reject the proposed trade." />
-				</td>
-			</tr>
-		</table>
-	</div>
-
-</body>
-</html>
+          <!-- Join Room Card -->
+          <div class="bg-slate-900/70 p-4 rounded-xl border border-slate-700/80 flex flex-col justify-between gap-3">
+            <div>
+              <div class="flex items-center justify-between mb-
