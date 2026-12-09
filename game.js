@@ -886,8 +886,9 @@ class GiddMonopolyGame {
     const tile = window.BOARD_TILES[tileId];
     const prop = this.state.properties[tileId];
 
-    if (!this.state.started || this.state.gameOver || !active || active.id !== playerId || this.state.isMoving || this.state.auction) {
-      return { ok: false, reason: 'Your turn only' };
+    const isTurnOrDebt = (active && active.id === playerId) || (player && player.cash < 0);
+    if (!this.state.started || this.state.gameOver || !isTurnOrDebt || this.state.isMoving || this.state.auction) {
+      return { ok: false, reason: 'Your turn or in debt only' };
     }
     if (!player || !tile || !prop || prop.ownerId !== playerId || prop.houses <= 0) {
       return { ok: false, reason: 'No buildings' };
@@ -915,14 +916,16 @@ class GiddMonopolyGame {
     const tile = window.BOARD_TILES[tileId];
     const prop = this.state.properties[tileId];
 
-    if (!this.state.started || this.state.gameOver || !active || active.id !== playerId || this.state.isMoving || this.state.auction) {
-      return { ok: false, reason: 'Your turn only' };
-    }
-    if (!player || !tile || !prop || prop.ownerId !== playerId) {
-      return { ok: false, reason: 'Not owner' };
+    const isTurn = active && active.id === playerId;
+    const inDebt = player && player.cash < 0;
+    if (!this.state.started || this.state.gameOver || !player || !tile || !prop || prop.ownerId !== playerId || this.state.isMoving || this.state.auction) {
+      return { ok: false, reason: !player || !prop || prop.ownerId !== playerId ? 'Not owner' : 'Your turn only' };
     }
 
     if (!prop.mortgaged) {
+      if (!isTurn && !inDebt) {
+        return { ok: false, reason: 'Your turn or below $0 only' };
+      }
       if (tile.group) {
         const groupTiles = this.getGroupTiles(tile.group);
         if (groupTiles.some((gt) => (this.state.properties[gt.id]?.houses || 0) > 0)) {
@@ -933,6 +936,9 @@ class GiddMonopolyGame {
       }
       return { ok: true, reason: '' };
     } else {
+      if (!isTurn) {
+        return { ok: false, reason: 'Your turn only' };
+      }
       const unmortgageCost = Math.floor(Math.floor(tile.price * 0.5) * 1.1);
       if (player.cash < unmortgageCost) {
         return { ok: false, reason: `Need $${unmortgageCost}` };
@@ -1836,7 +1842,7 @@ class GiddMonopolyGame {
         : '⌛ End turn';
 
       box.innerHTML = `
-        <button id="act-props" class="gidd-action-btn" ${!isMyTurn ? 'disabled' : ''}>🏠 Properties</button>
+        <button id="act-props" class="gidd-action-btn">🏠 Properties</button>
         <button id="act-auction" class="gidd-action-btn" ${!canOwnAuction ? 'disabled' : ''}>🔒 Own Auction</button>
         <button id="act-end" class="gidd-action-btn" ${!isMyTurn || inDebt ? 'disabled' : ''}>${endLabel}</button>
       `;
@@ -1844,12 +1850,12 @@ class GiddMonopolyGame {
       box.innerHTML = `
         <button id="act-bailout" class="gidd-action-btn" ${!isMyTurn || ctrl.cash < 50 ? 'disabled' : ''}>💳 Buy out for $50</button>
         <button id="act-pardon" class="gidd-action-btn dark-variant" ${!isMyTurn || ctrl.pardonCards <= 0 ? 'disabled' : ''}>🎫 Use pardon card</button>
-        <button id="act-props" class="gidd-action-btn" ${!isMyTurn ? 'disabled' : ''}>🏠 Properties</button>
+        <button id="act-props" class="gidd-action-btn">🏠 Properties</button>
         <button id="act-roll" class="gidd-action-btn" ${!isMyTurn ? 'disabled' : ''}>🎲 Roll dice</button>
       `;
     } else {
       box.innerHTML = `
-        <button id="act-props" class="gidd-action-btn" ${!isMyTurn ? 'disabled' : ''}>🏠 Properties</button>
+        <button id="act-props" class="gidd-action-btn">🏠 Properties</button>
         <button id="act-auction" class="gidd-action-btn" ${!canOwnAuction ? 'disabled' : ''}>🔒 Own Auction</button>
         <button id="act-roll" class="gidd-action-btn" ${!isMyTurn ? 'disabled' : ''}>🎲 Roll dice</button>
       `;
@@ -2272,9 +2278,12 @@ class GiddMonopolyGame {
     const ctrl = this.getControlledPlayer();
     if (!ctrl) return;
 
+    const active = this.getActivePlayer();
+    const isMyTurn = active && active.id === ctrl.id;
     const cashEl = document.getElementById('manage-player-cash');
     if (cashEl) {
-      cashEl.textContent = this.fmtCash(ctrl.cash);
+      const modeTag = isMyTurn ? '' : ctrl.cash < 0 ? ' • Debt Mode' : ' • View Only';
+      cashEl.textContent = `${this.fmtCash(ctrl.cash)}${modeTag}`;
       cashEl.style.color = ctrl.cash < 0 ? '#f87171' : '#4ade80';
     }
 
