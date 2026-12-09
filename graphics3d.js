@@ -1,12 +1,12 @@
-// Exact gidd.io 3D Isometric Board Renderer
-// Features: 40-tile 11x11 perimeter, character watermark in center pit,
-// glowing colored rent/price bars on inner edges, 3D houses & skyscrapers,
-// blue 3D dice, cursor-targeted zoom anywhere, and full-board Reset Camera.
+// Exact Classic Monopoly 3D Board Renderer
+// Matches the authentic Hasbro/Classic Monopoly board layout, corners, center artwork,
+// colored property bands, crisp black grid borders, single-direction readable text,
+// 3D green houses & red hotels, 3D dice, and full touchscreen pinch-to-zoom & pan.
 class BoardRenderer3D {
   constructor(container) {
     this.container = container;
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(34, window.innerWidth / window.innerHeight, 0.1, 250);
+    this.camera = new THREE.PerspectiveCamera(34, window.innerWidth / window.innerHeight, 0.1, 260);
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -14,8 +14,8 @@ class BoardRenderer3D {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     container.appendChild(this.renderer.domElement);
 
-    this.camSpherical = { radius: 31, theta: Math.PI * 0.25, phi: 0.76 };
-    this.camTarget = new THREE.Vector3(-0.6, 0, 0);
+    this.camSpherical = { radius: 31, theta: Math.PI * 0.5, phi: 0.52 };
+    this.camTarget = new THREE.Vector3(0, 0, 0);
     this.goalSpherical = null;
     this.goalTarget = null;
 
@@ -23,7 +23,7 @@ class BoardRenderer3D {
     this.isPanning = false;
     this.prevMouse = { x: 0, y: 0 };
     this.boardPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.35);
-    this.touchOneFingerMode = 'pan'; // 'pan' or 'rotate'
+    this.touchOneFingerMode = 'pan';
     this.panVelocity = new THREE.Vector2(0, 0);
     this.rotVelocity = { theta: 0, phi: 0 };
 
@@ -48,11 +48,11 @@ class BoardRenderer3D {
   }
 
   initLights() {
-    const ambient = new THREE.AmbientLight(0xe2e8f0, 0.86);
+    const ambient = new THREE.AmbientLight(0xffffff, 0.88);
     this.scene.add(ambient);
 
-    const dirLight = new THREE.DirectionalLight(0xffffff, 0.9);
-    dirLight.position.set(12, 28, 14);
+    const dirLight = new THREE.DirectionalLight(0xffffff, 0.65);
+    dirLight.position.set(10, 28, 12);
     dirLight.castShadow = true;
     dirLight.shadow.mapSize.width = 2048;
     dirLight.shadow.mapSize.height = 2048;
@@ -64,116 +64,505 @@ class BoardRenderer3D {
     this.scene.add(dirLight);
   }
 
-  getGridPosition(index) {
-    // 11x11 perimeter: 40 tiles (10 steps per side)
-    const step = 1.54;
-    const half = 5 * step;
-    if (index < 10) {
-      return { x: -half + index * step, z: -half, side: 0 };
-    } else if (index < 20) {
-      const k = index - 10;
-      return { x: half, z: -half + k * step, side: 1 };
-    } else if (index < 30) {
-      const k = index - 20;
-      return { x: half - k * step, z: half, side: 2 };
-    } else {
-      const k = index - 30;
-      return { x: -half, z: half - k * step, side: 3 };
+  // Authentic Classic Board Geometry:
+  // Corner squares are C x C (2.36 x 2.36), Edge properties are W x C (1.44 x 2.36)
+  // Total board outer span = 2.36 + 9 * 1.44 + 2.36 = 17.68 units
+  getTileLayout(index) {
+    const C = 2.36;
+    const W = 1.44;
+    const innerSpan = 9 * W; // 12.96
+    const halfInner = innerSpan * 0.5; // 6.48
+    const cornerCenter = halfInner + C * 0.5; // 7.66
+
+    // 0: Bottom-Right Corner (GO)
+    if (index === 0) return { x: cornerCenter, z: cornerCenter, w: C, d: C, side: 0, isCorner: true };
+    // 1..9: Bottom Row (Right to Left)
+    if (index >= 1 && index <= 9) {
+      const k = index - 1;
+      return { x: halfInner - (k + 0.5) * W, z: cornerCenter, w: W, d: C, side: 0, isCorner: false };
     }
+    // 10: Bottom-Left Corner (IN JAIL / JUST VISITING)
+    if (index === 10) return { x: -cornerCenter, z: cornerCenter, w: C, d: C, side: 1, isCorner: true };
+    // 11..19: Left Row (Bottom to Top)
+    if (index >= 11 && index <= 19) {
+      const k = index - 11;
+      return { x: -cornerCenter, z: halfInner - (k + 0.5) * W, w: C, d: W, side: 1, isCorner: false };
+    }
+    // 20: Top-Left Corner (FREE PARKING)
+    if (index === 20) return { x: -cornerCenter, z: -cornerCenter, w: C, d: C, side: 2, isCorner: true };
+    // 21..29: Top Row (Left to Right)
+    if (index >= 21 && index <= 29) {
+      const k = index - 21;
+      return { x: -halfInner + (k + 0.5) * W, z: -cornerCenter, w: W, d: C, side: 2, isCorner: false };
+    }
+    // 30: Top-Right Corner (GO TO JAIL)
+    if (index === 30) return { x: cornerCenter, z: -cornerCenter, w: C, d: C, side: 3, isCorner: true };
+    // 31..39: Right Row (Top to Bottom)
+    const k = index - 31;
+    return { x: cornerCenter, z: -halfInner + (k + 0.5) * W, w: C, d: W, side: 3, isCorner: false };
   }
 
-  createCenterWatermark() {
+  // Classic Pastel Mint-Cream Center Board with Diagonal Red MONOPOLY Banner,
+  // Mascot Figure, Blue Community Chest Card Box, and Orange Chance Card Box
+  createCenterBoardTexture() {
     const c = document.createElement('canvas');
-    c.width = 512;
-    c.height = 512;
+    c.width = 1024;
+    c.height = 1024;
     const ctx = c.getContext('2d');
-    ctx.fillStyle = '#181c26';
-    ctx.fillRect(0, 0, 512, 512);
 
-    // Subtle gidd.io bespectacled character silhouette in center pit
+    // Classic Monopoly mint-cream surface (#cde6d0)
+    ctx.fillStyle = '#cde6d0';
+    ctx.fillRect(0, 0, 1024, 1024);
+
+    // Subtle fold crease lines across center
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.08)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(512, 0);
+    ctx.lineTo(512, 1024);
+    ctx.moveTo(0, 512);
+    ctx.lineTo(1024, 512);
+    ctx.stroke();
+
+    // Outer crisp black frame of the center pit
+    ctx.strokeStyle = '#111827';
+    ctx.lineWidth = 8;
+    ctx.strokeRect(4, 4, 1016, 1016);
+
+    // 1. Top-Left Diagonal Blue COMMUNITY CHEST Card Deck Slot
     ctx.save();
-    ctx.translate(256, 265);
-    ctx.rotate(-Math.PI * 0.25);
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.045)';
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.03)';
-    ctx.lineWidth = 10;
+    ctx.translate(230, 235);
+    ctx.rotate(-Math.PI / 4);
+    ctx.strokeStyle = '#1d4ed8';
+    ctx.lineWidth = 5;
+    ctx.setLineDash([10, 6]);
+    ctx.strokeRect(-125, -82, 250, 164);
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#60a5fa';
+    ctx.fillRect(-112, -70, 224, 140);
+    ctx.strokeStyle = '#1e3a8a';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(-112, -70, 224, 140);
+    // Treasure chest illustration
+    ctx.fillStyle = '#1d4ed8';
+    ctx.fillRect(-40, -18, 80, 46);
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(-10, -4, 20, 14);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '800 18px Inter, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('COMMUNITY CHEST', 0, 52);
+    ctx.restore();
 
-    // Head & Hair
+    // 2. Bottom-Right Diagonal Orange CHANCE Card Deck Slot
+    ctx.save();
+    ctx.translate(785, 780);
+    ctx.rotate(-Math.PI / 4);
+    ctx.strokeStyle = '#c2410c';
+    ctx.lineWidth = 5;
+    ctx.setLineDash([10, 6]);
+    ctx.strokeRect(-125, -82, 250, 164);
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#f97316';
+    ctx.fillRect(-112, -70, 224, 140);
+    ctx.strokeStyle = '#7c2d12';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(-112, -70, 224, 140);
+    // Bold '?' symbol
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 88px Georgia, serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('?', 0, 4);
+    ctx.restore();
+
+    // 3. Center Diagonal Classic Red MONOPOLY Banner + Mascot
+    ctx.save();
+    ctx.translate(512, 512);
+    ctx.rotate(-Math.PI / 4);
+
+    // Mascot peeking above the banner
+    ctx.fillStyle = '#fde68a';
     ctx.beginPath();
-    ctx.arc(0, -25, 86, 0, Math.PI * 2);
+    ctx.arc(-62, -108, 34, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#111827';
+    ctx.lineWidth = 4;
+    ctx.stroke();
+
+    // Top Hat
+    ctx.fillStyle = '#111827';
+    ctx.fillRect(-102, -142, 80, 12);
+    ctx.fillRect(-88, -182, 52, 42);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(-88, -148, 52, 6);
+
+    // White mustache
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.ellipse(-62, -96, 22, 9, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
-    // Glasses
-    ctx.strokeRect(-65, -45, 52, 36);
-    ctx.strokeRect(13, -45, 52, 36);
-    ctx.beginPath();
-    ctx.moveTo(-13, -28);
-    ctx.lineTo(13, -28);
-    ctx.stroke();
+    // Tagline above red banner
+    ctx.fillStyle = '#111827';
+    ctx.font = 'italic 700 18px Georgia, serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('The Fast-Dealing Property Trading Game', 35, -78);
 
-    // Suit shoulders & tie
-    ctx.beginPath();
-    ctx.ellipse(0, 120, 120, 68, 0, Math.PI, 0);
-    ctx.fill();
-    ctx.stroke();
+    // Iconic Red Banner Box with White Outer Trim & Drop Shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.22)';
+    ctx.fillRect(-314, -56, 640, 128);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(-322, -64, 644, 128);
+    ctx.fillStyle = '#dc2626';
+    ctx.fillRect(-312, -54, 624, 108);
+    ctx.strokeStyle = '#111827';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(-312, -54, 624, 108);
+
+    // Bold White MONOPOLY Wordmark
+    ctx.fillStyle = '#ffffff';
+    ctx.shadowColor = '#111827';
+    ctx.shadowOffsetX = 4;
+    ctx.shadowOffsetY = 4;
+    ctx.font = '900 84px Inter, Arial Black, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('MONOPOLY', 0, 2);
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = 0;
     ctx.restore();
 
     const tex = new THREE.CanvasTexture(c);
+    tex.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
     return tex;
   }
 
-  createTileTexture(tile, ownerColor = null, currentRentOrPrice = null) {
-    const canvas = document.createElement('canvas');
-    canvas.width = 512;
-    canvas.height = 512;
-    const ctx = canvas.getContext('2d');
+  // Draws each of the 4 classic corner tiles accurately
+  drawCornerCanvas(ctx, tile, W, H) {
+    ctx.fillStyle = '#cde6d0';
+    ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = '#111827';
+    ctx.lineWidth = 14;
+    ctx.strokeRect(7, 7, W - 14, H - 14);
 
-    ctx.fillStyle = '#1b202c';
-    ctx.fillRect(0, 0, 512, 512);
-
-    ctx.strokeStyle = 'rgba(255,255,255,0.16)';
-    ctx.lineWidth = 8;
-    ctx.strokeRect(4, 4, 504, 504);
-
-    // Flag / Icon
-    ctx.font = '104px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(tile.flag || '🏙️', 256, 126);
 
-    // High-contrast crisp city/tile name
-    ctx.fillStyle = '#ffffff';
+    if (tile.id === 0) {
+      // Bottom-Right Corner: GO + Red Arrow
+      ctx.fillStyle = '#111827';
+      ctx.font = '800 28px Inter, sans-serif';
+      ctx.fillText('COLLECT', W * 0.5, 68);
+      ctx.fillText('$200 SALARY', W * 0.5, 102);
+      ctx.fillText('AS YOU PASS', W * 0.5, 136);
+
+      ctx.fillStyle = '#dc2626';
+      ctx.strokeStyle = '#111827';
+      ctx.lineWidth = 6;
+      ctx.font = '900 156px Inter, Arial Black, sans-serif';
+      ctx.fillText('GO', W * 0.5, 275);
+      ctx.strokeText('GO', W * 0.5, 275);
+
+      // Classic Red Left-Pointing Arrow at bottom
+      ctx.fillStyle = '#dc2626';
+      ctx.beginPath();
+      ctx.moveTo(75, 425);
+      ctx.lineTo(165, 385);
+      ctx.lineTo(165, 408);
+      ctx.lineTo(430, 408);
+      ctx.lineTo(430, 442);
+      ctx.lineTo(165, 442);
+      ctx.lineTo(165, 465);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    } else if (tile.id === 10) {
+      // Bottom-Left Corner: JUST VISITING outer L-rim + Orange IN JAIL Square
+      ctx.fillStyle = '#111827';
+      ctx.font = '900 44px Inter, sans-serif';
+      ctx.fillText('JUST', 72, 210);
+      ctx.fillText('VISITING', 295, 456);
+
+      // Orange Jail Box in top-right quadrant of the corner
+      const jx = 136, jy = 16, jw = 360, jh = 360;
+      ctx.fillStyle = '#ea580c';
+      ctx.fillRect(jx, jy, jw, jh);
+      ctx.strokeStyle = '#111827';
+      ctx.lineWidth = 10;
+      ctx.strokeRect(jx, jy, jw, jh);
+
+      // White tilted prison window with iron bars
+      ctx.save();
+      ctx.translate(jx + jw * 0.5, jy + jh * 0.5);
+      ctx.rotate(-Math.PI / 4);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(-95, -95, 190, 190);
+      ctx.strokeStyle = '#111827';
+      ctx.lineWidth = 8;
+      ctx.strokeRect(-95, -95, 190, 190);
+      for (let b = -60; b <= 60; b += 30) {
+        ctx.beginPath();
+        ctx.moveTo(b, -95);
+        ctx.lineTo(b, 95);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      ctx.fillStyle = '#111827';
+      ctx.font = '900 36px Inter, sans-serif';
+      ctx.fillText('IN', jx + 64, jy + 312);
+      ctx.fillText('JAIL', jx + 286, jy + 312);
+    } else if (tile.id === 20) {
+      // Top-Left Corner: FREE PARKING + Red Classic Car
+      ctx.fillStyle = '#111827';
+      ctx.font = '900 50px Inter, sans-serif';
+      ctx.fillText('FREE', W * 0.5, 86);
+      ctx.fillText('PARKING', W * 0.5, 426);
+
+      // Classic Red Coupe Illustration
+      ctx.save();
+      ctx.translate(W * 0.5, H * 0.51);
+      ctx.fillStyle = '#dc2626';
+      ctx.strokeStyle = '#111827';
+      ctx.lineWidth = 8;
+      // Car body
+      ctx.beginPath();
+      ctx.roundRect(-125, -18, 250, 74, 18);
+      ctx.fill();
+      ctx.stroke();
+      // Cabin roof
+      ctx.beginPath();
+      ctx.roundRect(-78, -68, 156, 62, 16);
+      ctx.fill();
+      ctx.stroke();
+      // Windshield
+      ctx.fillStyle = '#e0f2fe';
+      ctx.fillRect(-60, -54, 52, 34);
+      ctx.fillRect(8, -54, 52, 34);
+      // Wheels
+      ctx.fillStyle = '#111827';
+      ctx.beginPath();
+      ctx.arc(-72, 62, 28, 0, Math.PI * 2);
+      ctx.arc(72, 62, 28, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(-72, 62, 11, 0, Math.PI * 2);
+      ctx.arc(72, 62, 11, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    } else if (tile.id === 30) {
+      // Top-Right Corner: GO TO JAIL + Police Officer
+      ctx.fillStyle = '#111827';
+      ctx.font = '900 48px Inter, sans-serif';
+      ctx.fillText('GO TO', W * 0.5, 84);
+      ctx.fillText('JAIL', W * 0.5, 428);
+
+      // Officer Figure
+      ctx.save();
+      ctx.translate(W * 0.5, H * 0.5);
+      // Blue uniform coat
+      ctx.fillStyle = '#1d4ed8';
+      ctx.strokeStyle = '#111827';
+      ctx.lineWidth = 8;
+      ctx.beginPath();
+      ctx.roundRect(-76, -15, 152, 115, 22);
+      ctx.fill();
+      ctx.stroke();
+      // Face
+      ctx.fillStyle = '#fde68a';
+      ctx.beginPath();
+      ctx.arc(0, -48, 42, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Police Cap
+      ctx.fillStyle = '#1e3a8a';
+      ctx.beginPath();
+      ctx.ellipse(0, -82, 54, 22, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#facc15';
+      ctx.beginPath();
+      ctx.arc(0, -82, 10, 0, Math.PI * 2);
+      ctx.fill();
+      // Pointing arm
+      ctx.fillStyle = '#fde68a';
+      ctx.beginPath();
+      ctx.arc(-102, -16, 20, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  // Draws classic street / railroad / utility / chance / chest / tax tiles
+  // with top color band, crisp black border, and single-direction upright text
+  createTileTexture(tile, layout, ownerColor = null, currentRentOrPrice = null) {
+    const W = layout.isCorner ? 512 : 360;
+    const H = 512;
+    const canvas = document.createElement('canvas');
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext('2d');
+
+    if (layout.isCorner) {
+      this.drawCornerCanvas(ctx, tile, W, H);
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
+      return tex;
+    }
+
+    // Classic Monopoly mint-cream tile background (#cde6d0)
+    ctx.fillStyle = '#cde6d0';
+    ctx.fillRect(0, 0, W, H);
+
+    // Crisp black border
+    ctx.strokeStyle = '#111827';
+    ctx.lineWidth = 10;
+    ctx.strokeRect(5, 5, W - 10, H - 10);
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    // Top Colored Property Band (for street properties)
+    if (tile.type === 'property') {
+      ctx.fillStyle = tile.color;
+      ctx.fillRect(10, 10, W - 20, 104);
+      ctx.strokeStyle = '#111827';
+      ctx.lineWidth = 8;
+      ctx.beginPath();
+      ctx.moveTo(5, 114);
+      ctx.lineTo(W - 5, 114);
+      ctx.stroke();
+    }
+
+    // Street / Tile Name (Multi-line wrapped for maximum legibility at full-board zoom)
+    ctx.fillStyle = '#111827';
+    const nameYStart = tile.type === 'property' ? 168 : 76;
     const words = tile.name.split(' ');
-    if (tile.name.length > 10 && words.length > 1) {
-      ctx.font = '800 50px Inter, system-ui, sans-serif';
-      const mid = Math.ceil(words.length / 2);
-      ctx.fillText(words.slice(0, mid).join(' '), 256, 246, 470);
-      ctx.fillText(words.slice(mid).join(' '), 256, 304, 470);
+    ctx.font = '800 34px Inter, Arial, sans-serif';
+    if (words.length === 1) {
+      ctx.fillText(tile.name, W * 0.5, nameYStart + 18, W - 32);
+    } else if (words.length === 2) {
+      ctx.fillText(words[0], W * 0.5, nameYStart, W - 32);
+      ctx.fillText(words[1], W * 0.5, nameYStart + 40, W - 32);
     } else {
-      const fSize = tile.name.length > 8 ? 54 : 64;
-      ctx.font = `800 ${fSize}px Inter, system-ui, sans-serif`;
-      ctx.fillText(tile.name, 256, 274, 470);
+      ctx.font = '800 30px Inter, Arial, sans-serif';
+      ctx.fillText(words[0], W * 0.5, nameYStart - 8, W - 32);
+      ctx.fillText(words[1], W * 0.5, nameYStart + 26, W - 32);
+      ctx.fillText(words.slice(2).join(' '), W * 0.5, nameYStart + 60, W - 32);
     }
 
-    // Bottom colored ownership/price bar (matches gidd.io glowing green/yellow/red edge bars)
-    const barColor = ownerColor || (tile.price ? '#283042' : 'transparent');
-    if (barColor !== 'transparent') {
-      ctx.fillStyle = barColor;
-      ctx.fillRect(14, 396, 484, 96);
+    // Custom Classic Artwork for Non-Street Tiles
+    if (tile.type === 'railroad') {
+      // Classic Steam Locomotive Silhouette
+      ctx.fillStyle = '#111827';
+      ctx.fillRect(88, 232, 184, 72);
+      ctx.fillRect(198, 184, 74, 52);
+      ctx.fillRect(108, 182, 30, 52);
+      ctx.beginPath();
+      ctx.moveTo(88, 304);
+      ctx.lineTo(62, 332);
+      ctx.lineTo(106, 332);
+      ctx.closePath();
+      ctx.fill();
+      [115, 165, 215, 255].forEach((wx) => {
+        ctx.beginPath();
+        ctx.arc(wx, 318, 18, 0, Math.PI * 2);
+        ctx.fill();
+      });
+    } else if (tile.type === 'utility' && tile.id === 12) {
+      // Electric Company Glowing Lightbulb
+      ctx.fillStyle = '#facc15';
+      ctx.strokeStyle = '#111827';
+      ctx.lineWidth = 7;
+      ctx.beginPath();
+      ctx.arc(W * 0.5, 245, 58, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#64748b';
+      ctx.fillRect(W * 0.5 - 26, 296, 52, 34);
+      ctx.strokeRect(W * 0.5 - 26, 296, 52, 34);
+    } else if (tile.type === 'utility' && tile.id === 28) {
+      // Water Works Faucet
+      ctx.fillStyle = '#94a3b8';
+      ctx.strokeStyle = '#111827';
+      ctx.lineWidth = 7;
+      ctx.fillRect(96, 236, 168, 32);
+      ctx.strokeRect(96, 236, 168, 32);
+      ctx.fillRect(164, 192, 32, 46);
+      ctx.fillRect(128, 184, 104, 18);
+      ctx.fillRect(232, 268, 32, 34);
+      ctx.fillStyle = '#38bdf8';
+      ctx.beginPath();
+      ctx.arc(248, 326, 14, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (tile.type === 'chance') {
+      // Classic Giant '?' Question Mark (Pink on bottom, Blue on top, Orange on right)
+      ctx.fillStyle = tile.color;
+      ctx.strokeStyle = '#111827';
+      ctx.lineWidth = 8;
+      ctx.font = '900 240px Georgia, serif';
+      ctx.fillText('?', W * 0.5, 315);
+      ctx.strokeText('?', W * 0.5, 315);
+    } else if (tile.type === 'chest') {
+      // Blue Community Chest overflowing with coins
+      ctx.fillStyle = '#2563eb';
+      ctx.strokeStyle = '#111827';
+      ctx.lineWidth = 7;
+      ctx.fillRect(96, 242, 168, 92);
+      ctx.strokeRect(96, 242, 168, 92);
+      ctx.fillStyle = '#facc15';
+      ctx.beginPath();
+      ctx.ellipse(W * 0.5, 240, 74, 24, 0, Math.PI, 0);
+      ctx.fill();
+      ctx.stroke();
+    } else if (tile.type === 'tax' && tile.id === 38) {
+      // Luxury Tax Diamond Ring
+      ctx.strokeStyle = '#eab308';
+      ctx.lineWidth = 14;
+      ctx.beginPath();
+      ctx.arc(W * 0.5, 275, 48, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = '#38bdf8';
+      ctx.strokeStyle = '#111827';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.moveTo(W * 0.5, 182);
+      ctx.lineTo(W * 0.5 + 34, 212);
+      ctx.lineTo(W * 0.5, 236);
+      ctx.lineTo(W * 0.5 - 34, 212);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
     }
 
-    const bottomVal =
+    // Ownership Highlight Strip at bottom if bought by a player
+    if (ownerColor) {
+      ctx.fillStyle = ownerColor;
+      ctx.fillRect(10, 412, W - 20, 90);
+      ctx.strokeStyle = '#111827';
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.moveTo(5, 412);
+      ctx.lineTo(W - 5, 412);
+      ctx.stroke();
+    }
+
+    // Price or Current Rent at bottom
+    const bottomTxt =
       currentRentOrPrice !== null
         ? `$${currentRentOrPrice}`
         : tile.price
         ? `$${tile.price}`
         : tile.sub || '';
 
-    if (bottomVal) {
-      ctx.fillStyle = ownerColor ? '#0f172a' : '#cbd5e1';
-      ctx.font = '800 54px Inter, system-ui, sans-serif';
-      ctx.fillText(bottomVal, 256, 446, 460);
+    if (bottomTxt && tile.type !== 'chance' && tile.type !== 'chest') {
+      ctx.fillStyle = ownerColor ? '#ffffff' : '#111827';
+      ctx.font = '800 38px Inter, Arial, sans-serif';
+      ctx.fillText(bottomTxt, W * 0.5, 458, W - 24);
     }
 
     const tex = new THREE.CanvasTexture(canvas);
@@ -184,49 +573,49 @@ class BoardRenderer3D {
   }
 
   buildBoard() {
-    const centerGeo = new THREE.BoxGeometry(17.2, 0.45, 17.2);
-    const centerMat = new THREE.MeshStandardMaterial({ color: 0x181c26, roughness: 0.75 });
-    const centerBase = new THREE.Mesh(centerGeo, centerMat);
-    centerBase.position.y = -0.15;
-    centerBase.receiveShadow = true;
-    this.scene.add(centerBase);
-
-    const emblemPlane = new THREE.Mesh(
-      new THREE.PlaneGeometry(13.8, 13.8),
-      new THREE.MeshBasicMaterial({ map: this.createCenterWatermark() })
+    // Classic Monopoly Dark Outer Rim Frame
+    const outerBoard = new THREE.Mesh(
+      new THREE.BoxGeometry(18.1, 0.42, 18.1),
+      new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.65 })
     );
-    emblemPlane.rotation.x = -Math.PI / 2;
-    emblemPlane.position.y = 0.08;
-    this.scene.add(emblemPlane);
+    outerBoard.position.y = -0.14;
+    outerBoard.receiveShadow = true;
+    this.scene.add(outerBoard);
 
+    // Center Mint-Cream Pit (12.96 x 12.96)
+    const centerPlane = new THREE.Mesh(
+      new THREE.PlaneGeometry(12.96, 12.96),
+      new THREE.MeshBasicMaterial({ map: this.createCenterBoardTexture() })
+    );
+    centerPlane.rotation.x = -Math.PI / 2;
+    centerPlane.position.y = 0.375;
+    this.scene.add(centerPlane);
+
+    // 40 Perimeter Tiles (Rectangular side tiles + Square corners)
     window.BOARD_TILES.forEach((tile, idx) => {
-      const pos = this.getGridPosition(idx);
-      this.tileCoords.push(pos);
+      const layout = this.getTileLayout(idx);
+      this.tileCoords.push(layout);
 
-      const isCorner = idx % 10 === 0;
-      const size = isCorner ? 1.76 : 1.48;
-      const geo = new THREE.BoxGeometry(size, 0.55, size);
-      const topTex = this.createTileTexture(tile);
-      const sideMat = new THREE.MeshStandardMaterial({ color: 0x1c212e, roughness: 0.6 });
-      const topMat = new THREE.MeshStandardMaterial({ map: topTex, roughness: 0.4 });
+      // Keep top-to-bottom upright reading orientation for every tile on the board
+      // Side tiles on Left & Right use width=W, depth=C rotated 90deg so their color band stays on the inner edge
+      // while text on the texture stays oriented in one unified reading direction!
+      const geo = new THREE.BoxGeometry(layout.w - 0.02, 0.54, layout.d - 0.02);
+      const topTex = this.createTileTexture(tile, layout);
+      const sideMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.6 });
+      const topMat = new THREE.MeshStandardMaterial({ map: topTex, roughness: 0.45 });
 
       const mesh = new THREE.Mesh(geo, [sideMat, sideMat, topMat, sideMat, sideMat, sideMat]);
-      mesh.position.set(pos.x, 0.1, pos.z);
+      mesh.position.set(layout.x, 0.1, layout.z);
       mesh.receiveShadow = true;
       mesh.castShadow = true;
-      mesh.userData = { tileIndex: idx, topMat };
-
-      // Orient all 40 tiles in one single uniform direction facing the viewer's camera
-      // so every property name, flag, and price bar reads upright without tilting your head
-      const uniformRot = Math.PI * 0.25;
-      mesh.rotation.y = uniformRot;
+      mesh.userData = { tileIndex: idx, layout, topMat };
 
       this.scene.add(mesh);
       this.tileMeshes.push(mesh);
 
+      // Container for 3D Green Houses & Red Hotels on the tile's color band
       const bGroup = new THREE.Group();
-      bGroup.position.set(pos.x, 0.38, pos.z);
-      bGroup.rotation.y = uniformRot;
+      bGroup.position.set(layout.x, 0.38, layout.z);
       this.scene.add(bGroup);
       this.buildingGroups.push(bGroup);
     });
@@ -236,6 +625,7 @@ class BoardRenderer3D {
     window.BOARD_TILES.forEach((tile, idx) => {
       const state = propertiesState[idx];
       const mesh = this.tileMeshes[idx];
+      const layout = this.tileCoords[idx];
       const bGroup = this.buildingGroups[idx];
 
       while (bGroup.children.length > 0) bGroup.remove(bGroup.children[0]);
@@ -245,44 +635,45 @@ class BoardRenderer3D {
       if (state && state.ownerId) {
         const owner = players.find((p) => p.id === state.ownerId);
         if (owner) {
-          ownerColor = state.mortgaged ? '#475569' : owner.color;
+          ownerColor = state.mortgaged ? '#64748b' : owner.color;
           displayAmt = getRentFn ? getRentFn(tile, state) : tile.price;
         }
       }
 
-      if (mesh && mesh.userData.topMat) {
+      if (mesh && mesh.userData.topMat && !layout.isCorner) {
         const key = `${ownerColor || 'none'}-${displayAmt || 'base'}`;
         if (mesh.userData.lastTexKey !== key) {
           mesh.userData.lastTexKey = key;
-          mesh.userData.topMat.map = this.createTileTexture(tile, ownerColor, displayAmt);
+          mesh.userData.topMat.map = this.createTileTexture(tile, layout, ownerColor, displayAmt);
           mesh.userData.topMat.needsUpdate = true;
         }
       }
 
       if (!state || !state.ownerId) return;
 
+      // 3D Green Houses & Red Hotel placed neatly on top of the property's color band
       if (state.houses > 0 && state.houses < 5) {
-        const houseMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.35 });
-        const roofMat = new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.4 });
+        const houseMat = new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.35 });
+        const roofMat = new THREE.MeshStandardMaterial({ color: 0x14532d, roughness: 0.4 });
         for (let h = 0; h < state.houses; h++) {
           const offset = (h - (state.houses - 1) / 2) * 0.28;
           const body = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.2, 0.22), houseMat);
-          body.position.set(offset, 0.1, -0.5);
+          body.position.set(offset, 0.1, -layout.d * 0.36);
           body.castShadow = true;
           const roof = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.15, 4), roofMat);
-          roof.position.set(offset, 0.27, -0.5);
+          roof.position.set(offset, 0.27, -layout.d * 0.36);
           roof.rotation.y = Math.PI * 0.25;
           bGroup.add(body, roof);
         }
       } else if (state.houses === 5) {
-        const towerMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.3, roughness: 0.25 });
-        const crownMat = new THREE.MeshStandardMaterial({ color: 0xef4444 });
-        const tower = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.88, 0.38), towerMat);
-        tower.position.set(0, 0.44, -0.5);
-        tower.castShadow = true;
-        const crown = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.2, 0.28), crownMat);
-        crown.position.set(0, 0.96, -0.5);
-        bGroup.add(tower, crown);
+        const hotelMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.3 });
+        const roofMat = new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.35 });
+        const body = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.34, 0.32), hotelMat);
+        body.position.set(0, 0.17, -layout.d * 0.36);
+        body.castShadow = true;
+        const roof = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.1, 0.36), roofMat);
+        roof.position.set(0, 0.38, -layout.d * 0.36);
+        bGroup.add(body, roof);
       }
     });
   }
@@ -299,13 +690,13 @@ class BoardRenderer3D {
       let token = this.tokenMeshes.get(p.id);
       if (!token) {
         token = new THREE.Group();
-        const mat = new THREE.MeshStandardMaterial({ color: p.color, metalness: 0.25, roughness: 0.25 });
-        const base = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.26, 0.16, 20), mat);
+        const mat = new THREE.MeshStandardMaterial({ color: p.color, metalness: 0.3, roughness: 0.25 });
+        const base = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.28, 0.16, 20), mat);
         base.position.y = 0.08;
-        const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.16, 0.38, 20), mat);
-        stem.position.y = 0.33;
-        const head = new THREE.Mesh(new THREE.SphereGeometry(0.16, 20, 20), mat);
-        head.position.y = 0.58;
+        const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.18, 0.4, 20), mat);
+        stem.position.y = 0.34;
+        const head = new THREE.Mesh(new THREE.SphereGeometry(0.17, 20, 20), mat);
+        head.position.y = 0.6;
         base.castShadow = stem.castShadow = head.castShadow = true;
         token.add(base, stem, head);
         this.scene.add(token);
@@ -315,7 +706,7 @@ class BoardRenderer3D {
       token.visible = !p.bankrupt;
       const coord = this.tileCoords[p.pos] || { x: 0, z: 0 };
       const angle = (idx / Math.max(players.length, 1)) * Math.PI * 2;
-      const spread = 0.28;
+      const spread = 0.32;
       const targetX = coord.x + Math.cos(angle) * spread;
       const targetZ = coord.z + Math.sin(angle) * spread;
 
@@ -329,18 +720,17 @@ class BoardRenderer3D {
   }
 
   createDieFaceTexture(num) {
-    // Deep blue/slate 3D dice matching gidd.io screenshot
     const c = document.createElement('canvas');
     c.width = 128;
     c.height = 128;
     const ctx = c.getContext('2d');
-    ctx.fillStyle = '#364166';
+    ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, 128, 128);
-    ctx.strokeStyle = '#252d4a';
+    ctx.strokeStyle = '#111827';
     ctx.lineWidth = 8;
     ctx.strokeRect(4, 4, 120, 120);
 
-    ctx.fillStyle = '#e2e8f0';
+    ctx.fillStyle = num === 1 ? '#dc2626' : '#111827';
     const pips = {
       1: [[64, 64]],
       2: [[36, 36], [92, 92]],
@@ -366,7 +756,7 @@ class BoardRenderer3D {
 
     for (let i = 0; i < 2; i++) {
       const die = new THREE.Mesh(geo, mats);
-      die.position.set(i === 0 ? -1.4 : 0.4, 0.56, -0.4);
+      die.position.set(i === 0 ? -1.1 : 1.1, 0.85, 2.2);
       die.castShadow = true;
       this.scene.add(die);
       this.diceMeshes.push(die);
@@ -394,19 +784,20 @@ class BoardRenderer3D {
   }
 
   computeFullBoardRadius() {
-    const boardSpan = 18.6;
+    const boardSpan = 18.8;
     const vFov = THREE.MathUtils.degToRad(this.camera.fov);
     const hFov = 2 * Math.atan(Math.tan(vFov / 2) * this.camera.aspect);
     const minFov = Math.min(vFov, hFov);
-    return Math.max(25, Math.min(44, (boardSpan * 0.62) / Math.tan(minFov / 2)));
+    return Math.max(26, Math.min(46, (boardSpan * 0.60) / Math.tan(minFov / 2)));
   }
 
   resetCamera(topDown = false, smooth = true) {
-    const targetPhi = topDown ? 0.06 : 0.75;
+    // theta = Math.PI * 0.5 aligns the board upright with GO in bottom-right,
+    // IN JAIL in bottom-left, FREE PARKING in top-left, GO TO JAIL in top-right!
+    const targetPhi = topDown ? 0.05 : 0.44;
     const targetRadius = this.computeFullBoardRadius();
-    const nextSpherical = { radius: targetRadius, theta: Math.PI * 0.25, phi: targetPhi };
-    // Shift slightly so board sits cleanly to the left of the right-hand HUD cards (matching gidd.io)
-    const nextTarget = new THREE.Vector3(1.1, 0, -1.1);
+    const nextSpherical = { radius: targetRadius, theta: Math.PI * 0.5, phi: targetPhi };
+    const nextTarget = new THREE.Vector3(0, 0, 0);
 
     if (smooth) {
       this.goalSpherical = nextSpherical;
@@ -449,7 +840,7 @@ class BoardRenderer3D {
     this.mouseNDC.y = -(clientY / window.innerHeight) * 2 + 1;
     const beforeHit = this.getCursorBoardIntersection();
 
-    this.camSpherical.radius = Math.max(6.5, Math.min(46, this.camSpherical.radius * scaleRatio));
+    this.camSpherical.radius = Math.max(6.5, Math.min(48, this.camSpherical.radius * scaleRatio));
     this.updateCamera();
 
     if (beforeHit && scaleRatio < 1) {
@@ -469,7 +860,6 @@ class BoardRenderer3D {
     dom.style.touchAction = 'none';
     dom.addEventListener('contextmenu', (e) => e.preventDefault());
 
-    // Mouse Controls
     dom.addEventListener('mousedown', (e) => {
       this.goalSpherical = null;
       this.goalTarget = null;
@@ -491,7 +881,7 @@ class BoardRenderer3D {
           0,
           Math.max(-10, Math.min(10, pt.z))
         );
-        this.goalSpherical = { radius: 10.5, theta: this.camSpherical.theta, phi: Math.min(this.camSpherical.phi, 0.72) };
+        this.goalSpherical = { radius: 10.5, theta: this.camSpherical.theta, phi: Math.min(this.camSpherical.phi, 0.55) };
       }
     });
 
@@ -510,7 +900,7 @@ class BoardRenderer3D {
 
       if (this.isDragging) {
         this.camSpherical.theta -= dx * 0.007;
-        this.camSpherical.phi = Math.max(0.06, Math.min(1.38, this.camSpherical.phi - dy * 0.007));
+        this.camSpherical.phi = Math.max(0.05, Math.min(1.38, this.camSpherical.phi - dy * 0.007));
         this.updateCamera();
       } else if (this.isPanning) {
         this.panByScreenDelta(dx, dy);
@@ -523,10 +913,7 @@ class BoardRenderer3D {
       this.zoomAtScreenPoint(e.clientX, e.clientY, zoomFactor);
     }, { passive: false });
 
-    // Touchscreen-First Gestures:
-    // - 1-finger drag pans (default) or orbits (toggleable) with smooth glide inertia
-    // - 2-finger pinch zooms smoothly toward midpoint + 2-finger drag pans/orbits
-    // - Single-tap inspects property deed; double-tap zooms straight onto tapped property
+    // Touchscreen Gestures: 1-finger pan/rotate + 2-finger pinch zoom + double-tap focus
     this.touchState = {
       prevDist: 0,
       prevMid: null,
@@ -581,7 +968,7 @@ class BoardRenderer3D {
           this.panVelocity.set(dx * 0.65, dy * 0.65);
         } else {
           this.camSpherical.theta -= dx * 0.008;
-          this.camSpherical.phi = Math.max(0.06, Math.min(1.38, this.camSpherical.phi - dy * 0.008));
+          this.camSpherical.phi = Math.max(0.05, Math.min(1.38, this.camSpherical.phi - dy * 0.008));
           this.rotVelocity.theta = -dx * 0.004;
           this.rotVelocity.phi = -dy * 0.004;
           this.updateCamera();
@@ -610,7 +997,6 @@ class BoardRenderer3D {
         this.touchState.prevDist = 0;
         this.touchState.prevMid = null;
       } else if (e.touches.length === 0) {
-        // Handle clean tap (inspect deed) and double-tap (zoom onto tile)
         if (!this.touchState.moved && this.touchState.startSingle) {
           const sx = this.touchState.startSingle.x;
           const sy = this.touchState.startSingle.y;
@@ -629,7 +1015,7 @@ class BoardRenderer3D {
               this.goalSpherical = {
                 radius: 10.5,
                 theta: this.camSpherical.theta,
-                phi: Math.min(this.camSpherical.phi, 0.72)
+                phi: Math.min(this.camSpherical.phi, 0.55)
               };
             }
           } else if (this.onTileHover) {
@@ -657,7 +1043,6 @@ class BoardRenderer3D {
   animate() {
     requestAnimationFrame(() => this.animate());
 
-    // Smooth touch glide momentum after lifting finger
     if (!this.touchState?.prevSingle && !this.isDragging && !this.isPanning) {
       if (this.panVelocity.lengthSq() > 0.02) {
         this.panByScreenDelta(this.panVelocity.x, this.panVelocity.y);
@@ -667,7 +1052,7 @@ class BoardRenderer3D {
       }
       if (Math.abs(this.rotVelocity.theta) > 0.0002 || Math.abs(this.rotVelocity.phi) > 0.0002) {
         this.camSpherical.theta += this.rotVelocity.theta;
-        this.camSpherical.phi = Math.max(0.06, Math.min(1.38, this.camSpherical.phi + this.rotVelocity.phi));
+        this.camSpherical.phi = Math.max(0.05, Math.min(1.38, this.camSpherical.phi + this.rotVelocity.phi));
         this.rotVelocity.theta *= 0.86;
         this.rotVelocity.phi *= 0.86;
         this.updateCamera();
@@ -715,10 +1100,10 @@ class BoardRenderer3D {
           die.rotation.x += 0.35;
           die.rotation.y += 0.28;
           die.rotation.z += 0.22;
-          die.position.y = 0.56 + Math.abs(Math.sin(t * Math.PI * 3)) * 2.1 * (1 - t);
+          die.position.y = 0.85 + Math.abs(Math.sin(t * Math.PI * 3)) * 2.1 * (1 - t);
         } else {
           die.rotation.set(tgt.x, 0, tgt.z);
-          die.position.y = 0.56;
+          die.position.y = 0.85;
         }
       });
       if (t >= 1) this.diceAnim = null;

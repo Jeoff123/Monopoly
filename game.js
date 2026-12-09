@@ -303,7 +303,7 @@ class GiddMonopolyGame {
   }
 
   sendToJail(player) {
-    player.pos = 9;
+    player.pos = 10;
     player.inJail = true;
     player.jailTurns = 0;
     this.state.doublesCount = 0;
@@ -355,7 +355,7 @@ class GiddMonopolyGame {
       this.sendToJail(player);
       this.state.hasRolled = true;
       this.addHistory(player.color, `${player.name} was sent to Jail`);
-    } else if (tile.type === 'wheel' || tile.type === 'birthday') {
+    } else if (tile.type === 'chance' || tile.type === 'chest' || tile.type === 'wheel' || tile.type === 'birthday') {
       this.triggerCardEvent(player, tile);
     }
 
@@ -423,7 +423,7 @@ class GiddMonopolyGame {
 
     if (!player.isBot && (player.id === this.localPeerId || player.id.startsWith('local-'))) {
       document.getElementById('card-title').textContent = card.title;
-      document.getElementById('card-emoji').textContent = tile.flag;
+      document.getElementById('card-emoji').textContent = tile.type === 'chest' ? '📦' : '❓';
       document.getElementById('card-text').textContent = card.text;
       document.getElementById('modal-card').classList.remove('hidden');
     }
@@ -902,7 +902,7 @@ class GiddMonopolyGame {
 
     const tile = window.BOARD_TILES[auc.tileId];
     const ctrl = this.getControlledPlayer();
-    document.getElementById('auc-prop-flag').textContent = tile.flag;
+    document.getElementById('auc-prop-flag').textContent = '';
     document.getElementById('auc-prop-title').textContent = tile.name;
     document.getElementById('auc-base-price').textContent = `$ ${tile.price}`;
     document.getElementById('auc-house-val').textContent = tile.houseCost ? `$ ${tile.houseCost}` : '-';
@@ -941,7 +941,7 @@ class GiddMonopolyGame {
   }
 
   openBuyModal(tile) {
-    document.getElementById('buy-flag').textContent = tile.flag;
+    document.getElementById('buy-flag').textContent = '🏠';
     document.getElementById('buy-name').textContent = tile.name;
     document.getElementById('buy-price').textContent = `$ ${tile.price}`;
     document.getElementById('buy-btn-amt').textContent = `$ ${tile.price}`;
@@ -1041,7 +1041,7 @@ class GiddMonopolyGame {
         card.className = 'trade-prop-card' + (selectedSet.has(tile.id) ? ' selected' : '');
         card.innerHTML = `
           <div class="tp-left">
-            <div class="tp-top"><span>${tile.flag}</span> <span>${tile.name}</span></div>
+            <div class="tp-top"><span style='display:inline-block;width:12px;height:12px;border-radius:2px;background:${tile.color}'></span> <span>${tile.name}</span></div>
             <div class="tp-houses">🏠 ${prop.houses}</div>
           </div>
           <div class="tp-price">$ ${tile.price}</div>
@@ -1147,7 +1147,7 @@ class GiddMonopolyGame {
       item.style.borderTop = `3px solid ${tile.color}`;
       item.innerHTML = `
         <div style="display:flex;justify-content:space-between;font-weight:700;font-size:0.85rem;">
-          <span>${tile.flag} ${tile.name}</span>
+          <span>${tile.name}</span>
           <span>${prop.mortgaged ? 'Mortgaged' : prop.houses === 5 ? '🏨 Hotel' : `🏠 ${prop.houses}`}</span>
         </div>
         <div style="display:flex;gap:6px;">
@@ -1202,7 +1202,7 @@ class GiddMonopolyGame {
       const prop = this.state.properties[idx];
       const owner = prop ? this.state.players.find((p) => p.id === prop.ownerId) : null;
 
-      document.getElementById('insp-flag').textContent = tile.flag;
+      document.getElementById('insp-flag').textContent = ''; document.getElementById('insp-color-bar').style.background = tile.color || '#1e293b';
       document.getElementById('insp-name').textContent = tile.name;
       document.getElementById('insp-price').textContent = `$ ${tile.price}`;
       document.getElementById('insp-house-cost').textContent = tile.houseCost ? `$ ${tile.houseCost}` : '-';
