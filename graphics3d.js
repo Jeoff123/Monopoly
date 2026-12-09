@@ -65,42 +65,43 @@ class BoardRenderer3D {
     this.scene.add(dirLight);
   }
 
-  // Authentic Classic Board Geometry:
-  // Corner squares are C x C (2.36 x 2.36), Edge properties are W x C (1.44 x 2.36)
-  // Total board outer span = 2.36 + 9 * 1.44 + 2.36 = 17.68 units
+  // Classic Board Geometry with Slimmer Left & Right Column Width:
+  // Top/Bottom rows have depth C = 2.36; Left/Right columns have reduced width C_side = 1.90
   getTileLayout(index) {
     const C = 2.36;
+    const C_side = 1.90;
     const W = 1.44;
     const innerSpan = 9 * W; // 12.96
     const halfInner = innerSpan * 0.5; // 6.48
-    const cornerCenter = halfInner + C * 0.5; // 7.66
+    const cornerZ = halfInner + C * 0.5; // 7.66
+    const cornerX = halfInner + C_side * 0.5; // 7.43
 
     // 0: Bottom-Right Corner (GO)
-    if (index === 0) return { x: cornerCenter, z: cornerCenter, w: C, d: C, side: 0, isCorner: true };
+    if (index === 0) return { x: cornerX, z: cornerZ, w: C_side, d: C, side: 0, isCorner: true };
     // 1..9: Bottom Row (Right to Left)
     if (index >= 1 && index <= 9) {
       const k = index - 1;
-      return { x: halfInner - (k + 0.5) * W, z: cornerCenter, w: W, d: C, side: 0, isCorner: false };
+      return { x: halfInner - (k + 0.5) * W, z: cornerZ, w: W, d: C, side: 0, isCorner: false };
     }
     // 10: Bottom-Left Corner (IN JAIL / JUST VISITING)
-    if (index === 10) return { x: -cornerCenter, z: cornerCenter, w: C, d: C, side: 1, isCorner: true };
-    // 11..19: Left Row (Bottom to Top)
+    if (index === 10) return { x: -cornerX, z: cornerZ, w: C_side, d: C, side: 1, isCorner: true };
+    // 11..19: Left Row (Bottom to Top) — reduced horizontal width
     if (index >= 11 && index <= 19) {
       const k = index - 11;
-      return { x: -cornerCenter, z: halfInner - (k + 0.5) * W, w: C, d: W, side: 1, isCorner: false };
+      return { x: -cornerX, z: halfInner - (k + 0.5) * W, w: C_side, d: W, side: 1, isCorner: false };
     }
     // 20: Top-Left Corner (FREE PARKING)
-    if (index === 20) return { x: -cornerCenter, z: -cornerCenter, w: C, d: C, side: 2, isCorner: true };
+    if (index === 20) return { x: -cornerX, z: -cornerZ, w: C_side, d: C, side: 2, isCorner: true };
     // 21..29: Top Row (Left to Right)
     if (index >= 21 && index <= 29) {
       const k = index - 21;
-      return { x: -halfInner + (k + 0.5) * W, z: -cornerCenter, w: W, d: C, side: 2, isCorner: false };
+      return { x: -halfInner + (k + 0.5) * W, z: -cornerZ, w: W, d: C, side: 2, isCorner: false };
     }
     // 30: Top-Right Corner (GO TO JAIL)
-    if (index === 30) return { x: cornerCenter, z: -cornerCenter, w: C, d: C, side: 3, isCorner: true };
-    // 31..39: Right Row (Top to Bottom)
+    if (index === 30) return { x: cornerX, z: -cornerZ, w: C_side, d: C, side: 3, isCorner: true };
+    // 31..39: Right Row (Top to Bottom) — reduced horizontal width
     const k = index - 31;
-    return { x: cornerCenter, z: -halfInner + (k + 0.5) * W, w: C, d: W, side: 3, isCorner: false };
+    return { x: cornerX, z: -halfInner + (k + 0.5) * W, w: C_side, d: W, side: 3, isCorner: false };
   }
 
   // Classic Pastel Mint-Cream Center Board with Diagonal Red MONOPOLY Banner,
@@ -488,7 +489,7 @@ class BoardRenderer3D {
   // so left and right column properties look crisp, well-proportioned, and never squished!
   createTileTexture(tile, layout, ownerColor = null, currentRentOrPrice = null) {
     const isSideCol = !layout.isCorner && (layout.side === 1 || layout.side === 3);
-    const W = layout.isCorner ? 512 : isSideCol ? 512 : 312;
+    const W = layout.isCorner ? 420 : isSideCol ? 412 : 312;
     const H = layout.isCorner ? 512 : isSideCol ? 312 : 512;
     const canvas = document.createElement('canvas');
     canvas.width = W;
@@ -524,7 +525,7 @@ class BoardRenderer3D {
     if (isSideCol) {
       // Landscape layout for Left (side 1) & Right (side 3) columns:
       // Color band sits along the inner board edge (right side for Left col, left side for Right col)
-      const bandW = 86;
+      const bandW = 70;
       const isLeftCol = layout.side === 1;
       const bandX = isLeftCol ? W - bandW - 8 : 8;
       const contentX = isLeftCol ? (W - bandW) * 0.5 : bandW + (W - bandW) * 0.5;
@@ -644,7 +645,7 @@ class BoardRenderer3D {
   buildBoard() {
     // Classic Monopoly Dark Outer Rim Frame
     const outerBoard = new THREE.Mesh(
-      new THREE.BoxGeometry(18.1, 0.42, 18.1),
+      new THREE.BoxGeometry(17.18, 0.42, 18.1),
       new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.65 })
     );
     outerBoard.position.y = -0.14;
