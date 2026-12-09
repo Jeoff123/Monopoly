@@ -610,9 +610,7 @@ class GiddMonopolyGame {
               this.startAuction(tile.id, 10, 6, null);
             }
           }, 550);
-        } else if (player.id === this.localPeerId || String(player.id).startsWith('local-')) {
-          this.openBuyModal(tile);
-        }
+
         return;
       } else if (prop.ownerId !== player.id && !prop.mortgaged) {
         const owner = this.state.players.find((p) => p.id === prop.ownerId);
@@ -1537,27 +1535,8 @@ class GiddMonopolyGame {
       this.renderManageModal();
     }
 
-    // Automatically open or close the Buy Property modal based on authoritative `state.pendingBuyTile`
-    const buyModal = document.getElementById('modal-buy');
-    const active = this.getActivePlayer();
-    const isMyPendingBuy =
-      this.state.started &&
-      !this.state.gameOver &&
-      !this.state.isMoving &&
-      !this.state.auction &&
-      this.state.pendingBuyTile !== null &&
-      active &&
-      !active.isBot &&
-      (active.id === this.localPeerId || String(active.id).startsWith('local-'));
-
-    if (isMyPendingBuy) {
-      const tile = window.BOARD_TILES[this.state.pendingBuyTile];
-      if (tile) {
-        this.openBuyModal(tile);
-      }
-    } else {
-      buyModal.classList.add('hidden');
-    }
+    // Keep modal-buy hidden; purchasing is handled directly via the inline 'Buy' HUD action button
+    document.getElementById('modal-buy')?.classList.add('hidden');
 
     const waitPill = document.getElementById('waiting-host-pill');
     const lobbyHidden = document.getElementById('modal-lobby').classList.contains('hidden');
@@ -1661,7 +1640,7 @@ class GiddMonopolyGame {
         ? `<button id="act-end" class="gidd-action-btn" ${inDebt ? 'disabled' : ''}>⌛ End turn</button>`
         : `<button id="act-auction-roll" class="gidd-action-btn" ${inDebt ? 'disabled' : ''}>🔨 Auction & Roll</button>`;
       box.innerHTML = `
-        <button id="act-buy-now" class="gidd-action-btn" ${!canBuyPending ? 'disabled' : ''}>💰 Buy ($${pendingTile.price})</button>
+        <button id="act-buy-now" class="gidd-action-btn" value="buy" title="Buy ${this.esc(pendingTile.name)} for $${pendingTile.price}" ${!canBuyPending ? 'disabled' : ''}>Buy</button>
         <button id="act-auction" class="gidd-action-btn">🔨 Auction</button>
         <button id="act-props" class="gidd-action-btn">🏠 Properties</button>
         ${nextStepBtn}
