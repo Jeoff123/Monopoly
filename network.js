@@ -1,4 +1,4 @@
-// Private unforgeable local host sender marker
+// Private unforgeable local host sender marker (cannot be sent over WebRTC JSON)
 window.LOCAL_HOST_SENDER = Symbol('LOCAL_HOST_SENDER');
 
 class NetworkManager {
@@ -11,7 +11,6 @@ class NetworkManager {
     this.hostConn = null;
     this.pendingJoinRoom = null;
     this.bc = null;
-    this.manualPC = null;
     this.onStateReceived = null;
     this.onActionReceived = null;
     this.onPeerConnected = null;
@@ -24,10 +23,6 @@ class NetworkManager {
     let out = '';
     for (let i = 0; i < 6; i++) out += chars[Math.floor(Math.random() * chars.length)];
     return out;
-  }
-
-  toPeerBrokerId(roomCode) {
-    return `giddpoly-${String(roomCode).trim().toUpperCase()}`;
   }
 
   isReservedId(id) {
@@ -60,32 +55,6 @@ class NetworkManager {
     };
   }
 
-  loadPeerLibrary(cb) {
-    if (window.Peer) {
-      cb(true);
-      return;
-    }
-    const cdns = [
-      'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js',
-      'https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js',
-      'https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js'
-    ];
-    let i = 0;
-    const tryNext = () => {
-      if (i >= cdns.length) {
-        cb(false);
-        return;
-      }
-      const s = document.createElement('script');
-      s.src = cdns[i++];
-      s.async = true;
-      s.onload = () => cb(Boolean(window.Peer));
-      s.onerror = tryNext;
-      document.head.appendChild(s);
-    };
-    tryNext();
-  }
-
   init() {
     const params = new URLSearchParams(window.location.search);
     const joinRoom = params.get('u') || params.get('room');
@@ -94,79 +63,35 @@ class NetworkManager {
       this.isHost = false;
       this.roomId = joinRoom.trim().toUpperCase();
       this.pendingJoinRoom = this.roomId;
-      // Immediately populate UI room code without waiting for network
-      this.updateStatus(`Joining Room (${this.roomId})...`);
-    } else {
-      this.isHost = true;
-      // Immediately populate Room Code in UI on page load!
-      this.updateStatus(`Room Created (${this.roomId}) — Connecting P2P...`);
     }
     this.initBroadcastChannel();
 
-    // Load PeerJS asynchronously so UI & Start Game never block
-    this.loadPeerLibrary((ok) => {
-      if (!ok || typeof Peer === 'undefined') {
-        this.updateStatus(`Room ${this.roomId} Ready (Local / Same-Browser / Direct LAN P2P)`);
-        return;
+    if (typeof Peer === 'undefined') {
+      this.updateStatus('Offline / Local & Multi-Tab mode ready');
+      return;
+    }
+
+    const desiredId = joinRoom ? undefined : this.roomId;
+    this.peer = new Peer(desiredId, { debug: 1 });
+
+    this.peer.on('open', (id) => {
+      if (this.onPeerOpen) this.onPeerOpen(id);
+      if (!this.pendingJoinRoom) {
+        this.roomId = id;
+        this.isHost = true;
+        this.initBroadcastChannel();
+        this.updateStatus(`Room Ready (${id}) — Share link to play online`);
+      } else {
+        const target = this.pendingJoinRoom;
+        this.pendingJoinRoom = null;
+        this.connectToHost(target);
       }
-
-      const brokerId = joinRoom ? undefined : this.toPeerBrokerId(this.roomId);
-      try {
-        this.peer = new Peer(brokerId, {
-          debug: 0,
-          config: {
-            iceServers: [
-              { urls: 'stun:stun.l.google.com:19302' },
-              { urls: 'stun:stun1.l.google.com:19302' }
-            ]
-          }
-        });
-      } catch (_) {
-        this.updateStatus(`Room ${this.roomId} Ready (Local / Same-Browser / Direct LAN P2P)`);
-        return;
-      }
-
-      this.peer.on('open', (id) => {
-        if (this.onPeerOpen) this.onPeerOpen(id);
-        if (!this.pendingJoinRoom) {
-          this.isHost = true;
-          this.initBroadcastChannel();
-          this.updateStatus(`Room Ready (${this.roomId}) — Share Invite Link`);
-        } else {
-          const target = this.pendingJoinRoom;
-          this.pendingJoinRoom = null;
-          this.connectToHost(target);
-        }
-      });
-
-      this.peer.on('connection', (conn) => this.setupConnection(conn));
-
-      this.peer.on('disconnected', () => {
-        if (this.peer && !this.peer.destroyed) {
-          try { this.peer.reconnect(); } catch (_) {}
-        }
-      });
-
-      this.peer.on('error', (err) => {
-        if (err.type === 'unavailable-id' && this.isHost) {
-          this.roomId = this.generateCode();
-          this.initBroadcastChannel();
-        }
-        this.updateStatus(`Room ${this.roomId} Ready (Broker ${err.type} — Direct LAN P2P available)`);
-      });
     });
-  }
 
-  resetToHost() {
-    if (this.hostConn) {
-      try { this.hostConn.close(); } catch (_) {}
-      this.hostConn = null;
-    }
-    this.pendingJoinRoom = null;
-    this.isHost = true;
-    this.roomId = this.generateCode();
-    this.initBroadcastChannel();
-    this.updateStatus(`Hosting Room (${this.roomId})`);
+    this.peer.on('connection', (conn) => this.setupConnection(conn));
+    this.peer.on('error', (err) => {
+      this.updateStatus(`P2P Notice: ${err.type} (Local & Multi-Tab ready)`);
+    });
   }
 
   connectToHost(targetRoomId) {
@@ -174,14 +99,16 @@ class NetworkManager {
     this.roomId = targetRoomId.trim().toUpperCase();
     this.initBroadcastChannel();
 
-    if (!this.peer || !this.peer.open) {
+    if (!this.peer) return;
+    if (!this.peer.open) {
+      // Queue connection until PeerJS signaling server assigns our local peer ID
       this.pendingJoinRoom = this.roomId;
-      this.updateStatus(`Connecting to ${this.roomId}...`);
+      this.updateStatus(`Initializing peer to join ${this.roomId}...`);
       return;
     }
 
     this.updateStatus(`Connecting to ${this.roomId}...`);
-    const conn = this.peer.connect(this.toPeerBrokerId(this.roomId), { reliable: true });
+    const conn = this.peer.connect(this.roomId, { reliable: true });
     this.hostConn = conn;
     this.setupConnection(conn);
   }
@@ -213,89 +140,6 @@ class NetworkManager {
       this.connections.delete(conn.peer);
       this.updateStatus(`Peers active: ${this.connections.size}`);
     });
-  }
-
-  // Zero-Broker Direct WebRTC Offer/Answer (works on any Wi-Fi/LAN or internet even if PeerJS broker is blocked)
-  async createManualOffer() {
-    this.isHost = true;
-    const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
-    this.manualPC = pc;
-    const dc = pc.createDataChannel('giddpoly');
-    const peerId = 'rtc-' + Math.random().toString(36).slice(2, 9);
-    this.bindManualChannel(dc, peerId, true);
-
-    const offer = await pc.createOffer();
-    await pc.setLocalDescription(offer);
-    await this.waitForIceComplete(pc);
-    return btoa(JSON.stringify(pc.localDescription));
-  }
-
-  async acceptManualOffer(offerB64) {
-    this.isHost = false;
-    const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
-    this.manualPC = pc;
-    pc.ondatachannel = (ev) => {
-      this.bindManualChannel(ev.channel, this.tabClientId, false);
-    };
-    const desc = JSON.parse(atob(offerB64.trim()));
-    await pc.setRemoteDescription(desc);
-    const answer = await pc.createAnswer();
-    await pc.setLocalDescription(answer);
-    await this.waitForIceComplete(pc);
-    return btoa(JSON.stringify(pc.localDescription));
-  }
-
-  async completeManualAnswer(answerB64) {
-    if (!this.manualPC) return;
-    const desc = JSON.parse(atob(answerB64.trim()));
-    await this.manualPC.setRemoteDescription(desc);
-  }
-
-  waitForIceComplete(pc) {
-    return new Promise((resolve) => {
-      if (pc.iceGatheringState === 'complete') {
-        resolve();
-        return;
-      }
-      const check = () => {
-        if (pc.iceGatheringState === 'complete') {
-          pc.removeEventListener('icegatheringstatechange', check);
-          resolve();
-        }
-      };
-      pc.addEventListener('icegatheringstatechange', check);
-      setTimeout(resolve, 2500);
-    });
-  }
-
-  bindManualChannel(dc, peerId, asHost) {
-    const wrapper = {
-      open: false,
-      send: (obj) => { if (dc.readyState === 'open') dc.send(JSON.stringify(obj)); },
-      close: () => dc.close()
-    };
-    dc.onopen = () => {
-      wrapper.open = true;
-      if (asHost) {
-        this.connections.set(peerId, wrapper);
-        this.updateStatus(`Direct P2P Connected (${this.connections.size})`);
-        if (this.onPeerConnected) this.onPeerConnected(peerId);
-      } else {
-        this.hostConn = wrapper;
-        this.updateStatus('Direct P2P Connected to Host!');
-        if (this.onPeerConnected) this.onPeerConnected('host');
-      }
-    };
-    dc.onmessage = (ev) => {
-      try {
-        const msg = JSON.parse(ev.data);
-        this.handleMessage(msg, asHost ? peerId : 'host');
-      } catch (_) {}
-    };
-    dc.onclose = () => {
-      wrapper.open = false;
-      this.connections.delete(peerId);
-    };
   }
 
   handleMessage(msg, senderId) {

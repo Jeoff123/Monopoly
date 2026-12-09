@@ -36,7 +36,7 @@ class GiddMonopolyGame {
       players: [
         {
           id: 'host',
-          name: 'Player 1',
+          name: 'Zahur',
           color: '#22c55e',
           cash: 1500,
           pos: 0,
@@ -55,8 +55,6 @@ class GiddMonopolyGame {
       hasRolled: false,
       doublesCount: 0,
       lastDice: [4, 5],
-      lastRollId: 0,
-      lastCardEvent: null,
       bailoutPool: 75,
       pendingBuyTile: null,
       auction: null,
@@ -169,15 +167,6 @@ class GiddMonopolyGame {
       if (this.state.started) {
         document.getElementById('modal-lobby').classList.add('hidden');
       }
-      if (this.state.lastRollId && this.state.lastRollId !== this._seenRollId) {
-        this._seenRollId = this.state.lastRollId;
-        window.sfx.diceRoll();
-        this.renderer3d.rollDiceVisual(this.state.lastDice[0], this.state.lastDice[1]);
-      }
-      if (this.state.lastCardEvent && this.state.lastCardEvent.id !== this._seenCardEventId) {
-        this._seenCardEventId = this.state.lastCardEvent.id;
-        this.presentCardFlip(this.state.lastCardEvent.deckType, this.state.lastCardEvent);
-      }
       this.ensureClientAuctionTicker();
       this.renderLobby();
       this.renderAll();
@@ -188,17 +177,12 @@ class GiddMonopolyGame {
       this.handleRemoteAction(action, senderId);
     };
 
-    // Immediately display the generated room code before async PeerJS finishes
-    document.getElementById('host-room-id').value = window.net.roomId;
-    document.getElementById('hud-room-code').textContent = window.net.roomId;
-
     window.net.init();
 
     const params = new URLSearchParams(window.location.search);
     const urlRoom = params.get('u') || params.get('room');
     if (urlRoom) {
       document.getElementById('modal-lobby').classList.add('hidden');
-      setTimeout(() => this.sendJoinRequest(), 150);
     }
   }
 
@@ -226,7 +210,7 @@ class GiddMonopolyGame {
       type: 'JOIN_PLAYER',
       playerId: this.localPeerId,
       sessionToken: this.mySessionToken,
-      name: this.sanitizeName(document.getElementById('input-player-name').value, 'Player'),
+      name: this.sanitizeName(document.getElementById('input-player-name').value, 'Guest'),
       ringIndex: this.selectedRing
     });
   }
@@ -397,13 +381,7 @@ class GiddMonopolyGame {
   }
 
   startGame() {
-    if (!window.net.isHost) {
-      if (!window.net.hostConn || !window.net.hostConn.open) {
-        window.net.resetToHost();
-      } else {
-        return;
-      }
-    }
+    if (!window.net.isHost) return;
     if (this.state.players.length < 2) {
       this.addBotPlayer('Romeo');
       this.addBotPlayer('Binith');
@@ -500,8 +478,6 @@ class GiddMonopolyGame {
     const isDoubles = d1 === d2;
 
     this.state.lastDice = [d1, d2];
-    this.state.lastRollId = (this.state.lastRollId || 0) + 1;
-    this._seenRollId = this.state.lastRollId;
     window.sfx.diceRoll();
     this.renderer3d.rollDiceVisual(d1, d2);
     this.addHistory(player.color, `${this.esc(player.name)} rolled ${d1} & ${d2}`);
@@ -621,7 +597,9 @@ class GiddMonopolyGame {
               this.startAuction(tile.id, 10, 6, null);
             }
           }, 550);
-
+        } else if (player.id === this.localPeerId || String(player.id).startsWith('local-')) {
+          this.openBuyModal(tile);
+        }
         return;
       } else if (prop.ownerId !== player.id && !prop.mortgaged) {
         const owner = this.state.players.find((p) => p.id === prop.ownerId);
@@ -847,19 +825,14 @@ class GiddMonopolyGame {
   // Fix #4: Chance & Community Chest "Advance to..." cards now resolve the destination landing!
   triggerCardEvent(player, tile) {
     const isChest = tile.type === 'chest';
-    const deckType = isChest ? 'chest' : 'chance';
-    const card = this.drawFromDeck(deckType);
-    const eventId = Date.now() + '-' + Math.floor(Math.random() * 10000);
-    this.state.lastCardEvent = {
-      id: eventId,
-      deckType,
-      title: card.title,
-      text: card.text,
-      drawerName: player.name
-    };
-    this._seenCardEventId = eventId;
+    const card = this.drawFromDeck(isChest ? 'chest' : 'chance');
     this.addHistory(player.color, `${this.esc(player.name)}: ${this.esc(card.text)}`);
-    this.presentCardFlip(deckType, card);
+
+    if (!player.isBot && (player.id === this.localPeerId || String(player.id).startsWith('local-'))) {
+      this.presentCardFlip(isChest ? 'chest' : 'chance', card);
+    } else {
+      this.renderer3d.playCardDrawAnimation(isChest ? 'chest' : 'chance', card.title, card.text);
+    }
 
     if (card.cash) {
       player.cash += card.cash;
@@ -1513,7 +1486,7 @@ class GiddMonopolyGame {
   }
 
   updateLocalProfile() {
-    const name = this.sanitizeName(document.getElementById('input-player-name').value, 'Player 1');
+    const name = this.sanitizeName(document.getElementById('input-player-name').value, 'Zahur');
     if (window.net.isHost) {
       const me = this.state.players.find((p) => p.id === this.localPeerId);
       if (me) {
@@ -1546,8 +1519,27 @@ class GiddMonopolyGame {
       this.renderManageModal();
     }
 
-    // Keep modal-buy hidden; purchasing is handled directly via the inline 'Buy' HUD action button
-    document.getElementById('modal-buy')?.classList.add('hidden');
+    // Automatically open or close the Buy Property modal based on authoritative `state.pendingBuyTile`
+    const buyModal = document.getElementById('modal-buy');
+    const active = this.getActivePlayer();
+    const isMyPendingBuy =
+      this.state.started &&
+      !this.state.gameOver &&
+      !this.state.isMoving &&
+      !this.state.auction &&
+      this.state.pendingBuyTile !== null &&
+      active &&
+      !active.isBot &&
+      (active.id === this.localPeerId || String(active.id).startsWith('local-'));
+
+    if (isMyPendingBuy) {
+      const tile = window.BOARD_TILES[this.state.pendingBuyTile];
+      if (tile) {
+        this.openBuyModal(tile);
+      }
+    } else {
+      buyModal.classList.add('hidden');
+    }
 
     const waitPill = document.getElementById('waiting-host-pill');
     const lobbyHidden = document.getElementById('modal-lobby').classList.contains('hidden');
@@ -1651,7 +1643,7 @@ class GiddMonopolyGame {
         ? `<button id="act-end" class="gidd-action-btn" ${inDebt ? 'disabled' : ''}>⌛ End turn</button>`
         : `<button id="act-auction-roll" class="gidd-action-btn" ${inDebt ? 'disabled' : ''}>🔨 Auction & Roll</button>`;
       box.innerHTML = `
-        <button id="act-buy-now" class="gidd-action-btn" value="buy" title="Buy ${this.esc(pendingTile.name)} for $${pendingTile.price}" ${!canBuyPending ? 'disabled' : ''}>Buy</button>
+        <button id="act-buy-now" class="gidd-action-btn" ${!canBuyPending ? 'disabled' : ''}>💰 Buy ($${pendingTile.price})</button>
         <button id="act-auction" class="gidd-action-btn">🔨 Auction</button>
         <button id="act-props" class="gidd-action-btn">🏠 Properties</button>
         ${nextStepBtn}
@@ -2238,34 +2230,6 @@ class GiddMonopolyGame {
       document.getElementById('modal-lobby').classList.remove('hidden');
       this.renderAll();
     };
-
-    document.getElementById('btn-manual-offer')?.addEventListener('click', async () => {
-      const offer = await window.net.createManualOffer();
-      const inp = document.getElementById('manual-sdp-input');
-      inp.value = offer;
-      navigator.clipboard?.writeText(offer);
-      document.getElementById('peer-status-text').textContent = 'Offer copied! Send to friend, then paste their Answer and click Apply.';
-    });
-
-    document.getElementById('btn-manual-answer')?.addEventListener('click', async () => {
-      const inp = document.getElementById('manual-sdp-input');
-      if (!inp.value.trim()) {
-        document.getElementById('peer-status-text').textContent = 'Paste Host Offer first, then click Guest: Paste Offer.';
-        return;
-      }
-      const answer = await window.net.acceptManualOffer(inp.value);
-      inp.value = answer;
-      navigator.clipboard?.writeText(answer);
-      document.getElementById('peer-status-text').textContent = 'Answer copied! Send back to Host to complete P2P.';
-    });
-
-    document.getElementById('btn-manual-apply')?.addEventListener('click', async () => {
-      const inp = document.getElementById('manual-sdp-input');
-      if (!inp.value.trim()) return;
-      await window.net.completeManualAnswer(inp.value);
-      inp.value = '';
-      document.getElementById('peer-status-text').textContent = 'Direct WebRTC P2P Connected!';
-    });
 
     document.getElementById('btn-confirm-buy').onclick = () => {
       const ctrl = this.getControlledPlayer();
