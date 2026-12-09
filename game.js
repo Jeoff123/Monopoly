@@ -171,6 +171,23 @@ class GiddMonopolyGame {
     }
   }
 
+  getAvailableRingColor(preferredIdx = 0, excludePlayerId = null) {
+    const usedColors = new Set(
+      this.state.players
+        .filter((p) => p.id !== excludePlayerId)
+        .map((p) => p.color.toLowerCase())
+    );
+    const safeIdx = Number.isInteger(preferredIdx)
+      ? Math.abs(preferredIdx) % window.RING_COLORS.length
+      : 0;
+    const preferred = window.RING_COLORS[safeIdx];
+    if (!usedColors.has(preferred.toLowerCase())) {
+      return preferred;
+    }
+    const free = window.RING_COLORS.find((c) => !usedColors.has(c.toLowerCase()));
+    return free || preferred;
+  }
+
   sendJoinRequest() {
     if (window.net.isHost) return;
     if (window.net.peer?.id) {
@@ -214,11 +231,12 @@ class GiddMonopolyGame {
       const ringIdx = Number.isInteger(action.ringIndex)
         ? Math.abs(action.ringIndex) % window.RING_COLORS.length
         : this.state.players.length % window.RING_COLORS.length;
+      const uniqueColor = this.getAvailableRingColor(ringIdx, guestId);
 
       this.state.players.push({
         id: guestId,
         name: safeName,
-        color: window.RING_COLORS[ringIdx],
+        color: uniqueColor,
         cash: 1500,
         pos: 0,
         inJail: false,
@@ -291,6 +309,17 @@ class GiddMonopolyGame {
       case 'RESPOND_TRADE':
         this.resolveTrade(actorId, action.tradeId, Boolean(action.accept));
         break;
+      case 'UPDATE_PROFILE': {
+        if (this.state.started) break;
+        if (typeof action.name === 'string') {
+          actor.name = this.sanitizeName(action.name, actor.name);
+        }
+        if (Number.isInteger(action.ringIndex)) {
+          actor.color = this.getAvailableRingColor(action.ringIndex, actor.id);
+        }
+        this.broadcastState();
+        break;
+      }
       case 'BANKRUPT':
         this.declareBankruptcy(actorId);
         break;
@@ -349,7 +378,7 @@ class GiddMonopolyGame {
     if (this.state.players.length >= 6) return;
     const names = ['Romeo', 'Binith', 'Atlas', 'Vega', 'Orion'];
     const idx = this.state.players.length;
-    const color = window.RING_COLORS[idx % window.RING_COLORS.length];
+    const color = this.getAvailableRingColor(idx);
     this.state.players.push({
       id: 'bot-' + Date.now() + '-' + idx,
       name: customName || names[(idx - 1) % names.length],
@@ -370,7 +399,7 @@ class GiddMonopolyGame {
   addLocalHuman() {
     if (this.state.players.length >= 6) return;
     const idx = this.state.players.length;
-    const color = window.RING_COLORS[idx % window.RING_COLORS.length];
+    const color = this.getAvailableRingColor(idx);
     const inputEl = document.getElementById('local-human-name');
     const name = this.sanitizeName(inputEl?.value, `Player ${idx + 1}`);
     if (inputEl) inputEl.value = '';
@@ -1380,19 +1409,35 @@ class GiddMonopolyGame {
   // UI Rendering (XSS-safe textContent / escaped strings everywhere)
   renderLobby() {
     const picker = document.getElementById('ring-picker');
-    if (picker.children.length === 0) {
-      window.RING_COLORS.forEach((col, idx) => {
-        const div = document.createElement('div');
-        div.className = 'ring-opt' + (idx === this.selectedRing ? ' selected' : '');
-        div.style.background = col;
-        div.onclick = () => {
-          this.selectedRing = idx;
-          document.querySelectorAll('.ring-opt').forEach((el, i) => el.classList.toggle('selected', i === idx));
-          this.updateLocalProfile();
-        };
-        picker.appendChild(div);
-      });
+    const me = this.state.players.find((p) => p.id === this.localPeerId);
+    if (me) {
+      const myIdx = window.RING_COLORS.findIndex((c) => c.toLowerCase() === me.color.toLowerCase());
+      if (myIdx !== -1) this.selectedRing = myIdx;
     }
+
+    const takenByOthers = new Set(
+      this.state.players
+        .filter((p) => p.id !== this.localPeerId)
+        .map((p) => p.color.toLowerCase())
+    );
+
+    picker.innerHTML = '';
+    window.RING_COLORS.forEach((col, idx) => {
+      const isTaken = takenByOthers.has(col.toLowerCase());
+      const div = document.createElement('div');
+      div.className =
+        'ring-opt' +
+        (idx === this.selectedRing ? ' selected' : '') +
+        (isTaken ? ' taken' : '');
+      div.style.background = col;
+      div.title = isTaken ? 'Color already chosen by another player' : 'Select ring color';
+      div.onclick = () => {
+        if (isTaken) return;
+        this.selectedRing = idx;
+        this.updateLocalProfile();
+      };
+      picker.appendChild(div);
+    });
 
     const roster = document.getElementById('lobby-roster');
     roster.innerHTML = '';
@@ -1406,11 +1451,20 @@ class GiddMonopolyGame {
 
   updateLocalProfile() {
     const name = this.sanitizeName(document.getElementById('input-player-name').value, 'Zahur');
-    const me = this.state.players.find((p) => p.id === this.localPeerId);
-    if (me) {
-      me.name = name;
-      me.color = window.RING_COLORS[this.selectedRing];
-      this.broadcastState();
+    if (window.net.isHost) {
+      const me = this.state.players.find((p) => p.id === this.localPeerId);
+      if (me) {
+        me.name = name;
+        me.color = this.getAvailableRingColor(this.selectedRing, me.id);
+        this.broadcastState();
+      }
+    } else if (this.localPeerId && this.localPeerId !== 'host') {
+      window.net.sendAction({
+        type: 'UPDATE_PROFILE',
+        playerId: this.localPeerId,
+        name,
+        ringIndex: this.selectedRing
+      });
     }
   }
 
