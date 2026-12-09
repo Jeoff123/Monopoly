@@ -36,7 +36,7 @@ class GiddMonopolyGame {
       players: [
         {
           id: 'host',
-          name: 'Zahur',
+          name: 'Player 1',
           color: '#22c55e',
           cash: 1500,
           pos: 0,
@@ -55,6 +55,8 @@ class GiddMonopolyGame {
       hasRolled: false,
       doublesCount: 0,
       lastDice: [4, 5],
+      lastRollId: 0,
+      lastCardEvent: null,
       bailoutPool: 75,
       pendingBuyTile: null,
       auction: null,
@@ -167,6 +169,15 @@ class GiddMonopolyGame {
       if (this.state.started) {
         document.getElementById('modal-lobby').classList.add('hidden');
       }
+      if (this.state.lastRollId && this.state.lastRollId !== this._seenRollId) {
+        this._seenRollId = this.state.lastRollId;
+        window.sfx.diceRoll();
+        this.renderer3d.rollDiceVisual(this.state.lastDice[0], this.state.lastDice[1]);
+      }
+      if (this.state.lastCardEvent && this.state.lastCardEvent.id !== this._seenCardEventId) {
+        this._seenCardEventId = this.state.lastCardEvent.id;
+        this.presentCardFlip(this.state.lastCardEvent.deckType, this.state.lastCardEvent);
+      }
       this.ensureClientAuctionTicker();
       this.renderLobby();
       this.renderAll();
@@ -210,7 +221,7 @@ class GiddMonopolyGame {
       type: 'JOIN_PLAYER',
       playerId: this.localPeerId,
       sessionToken: this.mySessionToken,
-      name: this.sanitizeName(document.getElementById('input-player-name').value, 'Guest'),
+      name: this.sanitizeName(document.getElementById('input-player-name').value, 'Player'),
       ringIndex: this.selectedRing
     });
   }
@@ -478,6 +489,8 @@ class GiddMonopolyGame {
     const isDoubles = d1 === d2;
 
     this.state.lastDice = [d1, d2];
+    this.state.lastRollId = (this.state.lastRollId || 0) + 1;
+    this._seenRollId = this.state.lastRollId;
     window.sfx.diceRoll();
     this.renderer3d.rollDiceVisual(d1, d2);
     this.addHistory(player.color, `${this.esc(player.name)} rolled ${d1} & ${d2}`);
@@ -825,14 +838,19 @@ class GiddMonopolyGame {
   // Fix #4: Chance & Community Chest "Advance to..." cards now resolve the destination landing!
   triggerCardEvent(player, tile) {
     const isChest = tile.type === 'chest';
-    const card = this.drawFromDeck(isChest ? 'chest' : 'chance');
+    const deckType = isChest ? 'chest' : 'chance';
+    const card = this.drawFromDeck(deckType);
+    const eventId = Date.now() + '-' + Math.floor(Math.random() * 10000);
+    this.state.lastCardEvent = {
+      id: eventId,
+      deckType,
+      title: card.title,
+      text: card.text,
+      drawerName: player.name
+    };
+    this._seenCardEventId = eventId;
     this.addHistory(player.color, `${this.esc(player.name)}: ${this.esc(card.text)}`);
-
-    if (!player.isBot && (player.id === this.localPeerId || String(player.id).startsWith('local-'))) {
-      this.presentCardFlip(isChest ? 'chest' : 'chance', card);
-    } else {
-      this.renderer3d.playCardDrawAnimation(isChest ? 'chest' : 'chance', card.title, card.text);
-    }
+    this.presentCardFlip(deckType, card);
 
     if (card.cash) {
       player.cash += card.cash;
@@ -1486,7 +1504,7 @@ class GiddMonopolyGame {
   }
 
   updateLocalProfile() {
-    const name = this.sanitizeName(document.getElementById('input-player-name').value, 'Zahur');
+    const name = this.sanitizeName(document.getElementById('input-player-name').value, 'Player 1');
     if (window.net.isHost) {
       const me = this.state.players.find((p) => p.id === this.localPeerId);
       if (me) {
