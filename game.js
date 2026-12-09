@@ -337,6 +337,9 @@ class GiddMonopolyGame {
   }
 
   getControlledPlayer() {
+    if (!window.net.isHost && window.net.peer?.id) {
+      this.localPeerId = window.net.peer.id;
+    }
     const active = this.getActivePlayer();
     if (active && !active.isBot && (active.id === this.localPeerId || String(active.id).startsWith('local-'))) {
       return active;
@@ -1483,6 +1486,30 @@ class GiddMonopolyGame {
       this.renderManageModal();
     }
 
+    // Automatically open or close the Buy Property modal based on authoritative `state.pendingBuyTile`
+    const buyModal = document.getElementById('modal-buy');
+    const active = this.getActivePlayer();
+    const isMyPendingBuy =
+      this.state.started &&
+      !this.state.gameOver &&
+      !this.state.isMoving &&
+      !this.state.auction &&
+      this.state.pendingBuyTile !== null &&
+      active &&
+      !active.isBot &&
+      (active.id === this.localPeerId || String(active.id).startsWith('local-'));
+
+    if (isMyPendingBuy) {
+      const tile = window.BOARD_TILES[this.state.pendingBuyTile];
+      if (tile && this._shownBuyForTurnKey !== `${this.state.turnIndex}-${tile.id}-${this.state.lastDice.join(',')}`) {
+        this._shownBuyForTurnKey = `${this.state.turnIndex}-${tile.id}-${this.state.lastDice.join(',')}`;
+        this.openBuyModal(tile);
+      }
+    } else {
+      this._shownBuyForTurnKey = null;
+      buyModal.classList.add('hidden');
+    }
+
     const waitPill = document.getElementById('waiting-host-pill');
     const lobbyHidden = document.getElementById('modal-lobby').classList.contains('hidden');
     if (this.state.gameOver) {
@@ -1577,11 +1604,19 @@ class GiddMonopolyGame {
     const canOwnAuction = isMyTurn && (ownsAny || this.state.pendingBuyTile !== null);
     const inDebt = ctrl.cash < 0;
 
-    if (this.state.hasRolled) {
+    const pendingTile = this.state.pendingBuyTile !== null ? window.BOARD_TILES[this.state.pendingBuyTile] : null;
+    const canBuyPending = isMyTurn && pendingTile && ctrl.cash >= pendingTile.price;
+
+    if (pendingTile && isMyTurn) {
+      box.innerHTML = `
+        <button id="act-buy-now" class="gidd-action-btn" ${!canBuyPending ? 'disabled' : ''}>💰 Buy ($${pendingTile.price})</button>
+        <button id="act-auction" class="gidd-action-btn">🔨 Auction</button>
+        <button id="act-props" class="gidd-action-btn">🏠 Properties</button>
+        <button id="act-end" class="gidd-action-btn" ${inDebt ? 'disabled' : ''}>${this.state.hasRolled ? '⌛ End turn' : '🎲 Roll again'}</button>
+      `;
+    } else if (this.state.hasRolled) {
       const endLabel = inDebt
         ? `⚠️ Debt (${this.fmtCash(ctrl.cash)})`
-        : this.state.pendingBuyTile !== null
-        ? '🔨 Auction & End'
         : '⌛ End turn';
 
       box.innerHTML = `
@@ -1604,6 +1639,11 @@ class GiddMonopolyGame {
       `;
     }
 
+    document.getElementById('act-buy-now')?.addEventListener('click', () => {
+      if (this.state.pendingBuyTile !== null) {
+        window.net.sendAction({ type: 'BUY_PROPERTY', playerId: ctrl.id, tileId: this.state.pendingBuyTile });
+      }
+    });
     document.getElementById('act-roll')?.addEventListener('click', () => {
       window.net.sendAction({ type: 'ROLL_DICE', playerId: ctrl.id });
     });
