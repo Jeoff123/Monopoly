@@ -305,15 +305,21 @@ body {
   margin-top: 3px;
 }
 
-/* Bottom-Left Action Buttons (Exact gidd.io cyan bars) */
+/* Bottom-Left Action Buttons (Stacked vertically on every device) */
 .hud-bottom-left {
   position: fixed;
   bottom: 14px;
   left: 18px;
   z-index: 10;
-  display: grid;
-  grid-template-columns: repeat(2, 168px);
+  display: flex;
+  flex-direction: column-reverse;
   gap: 8px;
+  width: 210px;
+}
+
+.hud-bottom-left .gidd-action-btn {
+  width: 100%;
+  justify-content: center;
 }
 
 .gidd-action-btn {
