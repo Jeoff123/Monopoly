@@ -27,6 +27,8 @@ class GiddMonopolyGame {
       rightId: null,
       leftCash: 0,
       rightCash: 0,
+      leftPardons: 0,
+      rightPardons: 0,
       leftProps: new Set(),
       rightProps: new Set()
     };
@@ -694,6 +696,11 @@ class GiddMonopolyGame {
         }
         return;
       } else if (prop.ownerId !== player.id && !prop.mortgaged) {
+        if (player.inJail) {
+          this.addHistory(player.color, `${this.esc(player.name)} is in Jail — no rent charged on ${this.esc(tile.name)}`);
+          this.broadcastState();
+          return;
+        }
         const owner = this.state.players.find((p) => p.id === prop.ownerId);
         if (owner && !owner.bankrupt) {
           const rent = this.calculateRent(tile, prop);
@@ -742,8 +749,8 @@ class GiddMonopolyGame {
       return diceSum * (count >= 2 ? 10 : 4);
     }
     if (propState.houses > 0) return tile.rent[propState.houses];
-    const ownsMonopoly = this.playerOwnsGroup(propState.ownerId, tile.group);
-    return ownsMonopoly ? tile.rent[0] * 2 : tile.rent[0];
+    const isFullUndevelopedSet = Boolean(tile.group) && this.playerOwnsGroup(propState.ownerId, tile.group);
+    return isFullUndevelopedSet ? tile.rent[0] * 2 : tile.rent[0];
   }
 
   playerOwnsGroup(playerId, groupName) {
@@ -1269,6 +1276,8 @@ class GiddMonopolyGame {
 
     const offerCash = Math.max(0, Math.min(fromP.cash, Math.floor(Number(rawTrade.offerCash) || 0)));
     const reqCash = Math.max(0, Math.min(toP.cash, Math.floor(Number(rawTrade.reqCash) || 0)));
+    const offerPardons = Math.max(0, Math.min(fromP.pardonCards || 0, Math.floor(Number(rawTrade.offerPardons) || 0)));
+    const reqPardons = Math.max(0, Math.min(toP.pardonCards || 0, Math.floor(Number(rawTrade.reqPardons) || 0)));
 
     const offerProps = Array.from(new Set((rawTrade.offerProps || []).map(Number))).filter((tid) =>
       this.canTransferOrAuctionTile(fromP.id, tid)
@@ -1285,6 +1294,8 @@ class GiddMonopolyGame {
       toName: toP.name,
       offerCash,
       reqCash,
+      offerPardons,
+      reqPardons,
       offerProps,
       reqProps
     };
@@ -1322,6 +1333,8 @@ class GiddMonopolyGame {
       const toP = this.state.players.find((p) => p.id === tr.toId && !p.bankrupt);
       const offerCash = Math.max(0, Math.floor(Number(tr.offerCash) || 0));
       const reqCash = Math.max(0, Math.floor(Number(tr.reqCash) || 0));
+      const offerPardons = Math.max(0, Math.floor(Number(tr.offerPardons) || 0));
+      const reqPardons = Math.max(0, Math.floor(Number(tr.reqPardons) || 0));
 
       const allOfferValid = tr.offerProps.every((tid) => this.canTransferOrAuctionTile(fromP?.id, tid));
       const allReqValid = tr.reqProps.every((tid) => this.canTransferOrAuctionTile(toP?.id, tid));
@@ -1331,11 +1344,15 @@ class GiddMonopolyGame {
         toP &&
         fromP.cash >= offerCash &&
         toP.cash >= reqCash &&
+        (fromP.pardonCards || 0) >= offerPardons &&
+        (toP.pardonCards || 0) >= reqPardons &&
         allOfferValid &&
         allReqValid
       ) {
         fromP.cash += reqCash - offerCash;
         toP.cash += offerCash - reqCash;
+        fromP.pardonCards = (fromP.pardonCards || 0) - offerPardons + reqPardons;
+        toP.pardonCards = (toP.pardonCards || 0) - reqPardons + offerPardons;
         tr.offerProps.forEach((tid) => {
           this.state.properties[tid].ownerId = toP.id;
         });
@@ -1988,6 +2005,8 @@ class GiddMonopolyGame {
       rightId: partnerId || others[0].id,
       leftCash: 0,
       rightCash: 0,
+      leftPardons: 0,
+      rightPardons: 0,
       leftProps: new Set(),
       rightProps: new Set()
     };
@@ -2002,6 +2021,8 @@ class GiddMonopolyGame {
       rightId: trade.toId,
       leftCash: trade.offerCash,
       rightCash: trade.reqCash,
+      leftPardons: trade.offerPardons || 0,
+      rightPardons: trade.reqPardons || 0,
       leftProps: new Set(trade.offerProps),
       rightProps: new Set(trade.reqProps)
     };
@@ -2033,6 +2054,21 @@ class GiddMonopolyGame {
     rSlider.disabled = !isCreate;
     document.getElementById('tr-right-max').textContent = this.fmtCash(Math.max(0, rightP.cash));
     document.getElementById('tr-right-cash-lbl').textContent = this.fmtCash(d.rightCash);
+
+    const lMaxP = Math.max(0, leftP.pardonCards || 0);
+    const rMaxP = Math.max(0, rightP.pardonCards || 0);
+    d.leftPardons = Math.max(0, Math.min(lMaxP, d.leftPardons || 0));
+    d.rightPardons = Math.max(0, Math.min(rMaxP, d.rightPardons || 0));
+
+    document.getElementById('tr-left-pardon-avail').textContent = lMaxP;
+    document.getElementById('tr-left-pardon-val').textContent = d.leftPardons;
+    document.getElementById('tr-left-pardon-minus').disabled = !isCreate || d.leftPardons <= 0;
+    document.getElementById('tr-left-pardon-plus').disabled = !isCreate || d.leftPardons >= lMaxP;
+
+    document.getElementById('tr-right-pardon-avail').textContent = rMaxP;
+    document.getElementById('tr-right-pardon-val').textContent = d.rightPardons;
+    document.getElementById('tr-right-pardon-minus').disabled = !isCreate || d.rightPardons <= 0;
+    document.getElementById('tr-right-pardon-plus').disabled = !isCreate || d.rightPardons >= rMaxP;
 
     const rSelect = document.getElementById('tr-right-select');
     if (isCreate) {
@@ -2117,6 +2153,9 @@ class GiddMonopolyGame {
         const tmpCash = d.leftCash;
         d.leftCash = d.rightCash;
         d.rightCash = tmpCash;
+        const tmpPardons = d.leftPardons;
+        d.leftPardons = d.rightPardons;
+        d.rightPardons = tmpPardons;
         const tmpProps = d.leftProps;
         d.leftProps = d.rightProps;
         d.rightProps = tmpProps;
@@ -2142,6 +2181,8 @@ class GiddMonopolyGame {
       toName: rightP.name,
       offerCash: Math.max(0, Number(d.leftCash) || 0),
       reqCash: Math.max(0, Number(d.rightCash) || 0),
+      offerPardons: Math.max(0, Number(d.leftPardons) || 0),
+      reqPardons: Math.max(0, Number(d.rightPardons) || 0),
       offerProps: Array.from(d.leftProps),
       reqProps: Array.from(d.rightProps)
     };
@@ -2383,9 +2424,30 @@ class GiddMonopolyGame {
       this.tradeDraft.rightCash = Math.max(0, Number(e.target.value) || 0);
       document.getElementById('tr-right-cash-lbl').textContent = this.fmtCash(this.tradeDraft.rightCash);
     };
+    document.getElementById('tr-left-pardon-minus').onclick = () => {
+      this.tradeDraft.leftPardons = Math.max(0, (this.tradeDraft.leftPardons || 0) - 1);
+      this.renderTradeModal();
+    };
+    document.getElementById('tr-left-pardon-plus').onclick = () => {
+      const leftP = this.state.players.find((p) => p.id === this.tradeDraft.leftId);
+      const maxP = Math.max(0, leftP?.pardonCards || 0);
+      this.tradeDraft.leftPardons = Math.min(maxP, (this.tradeDraft.leftPardons || 0) + 1);
+      this.renderTradeModal();
+    };
+    document.getElementById('tr-right-pardon-minus').onclick = () => {
+      this.tradeDraft.rightPardons = Math.max(0, (this.tradeDraft.rightPardons || 0) - 1);
+      this.renderTradeModal();
+    };
+    document.getElementById('tr-right-pardon-plus').onclick = () => {
+      const rightP = this.state.players.find((p) => p.id === this.tradeDraft.rightId);
+      const maxP = Math.max(0, rightP?.pardonCards || 0);
+      this.tradeDraft.rightPardons = Math.min(maxP, (this.tradeDraft.rightPardons || 0) + 1);
+      this.renderTradeModal();
+    };
     document.getElementById('tr-right-select').onchange = (e) => {
       this.tradeDraft.rightId = e.target.value;
       this.tradeDraft.rightCash = 0;
+      this.tradeDraft.rightPardons = 0;
       this.tradeDraft.rightProps.clear();
       this.renderTradeModal();
     };

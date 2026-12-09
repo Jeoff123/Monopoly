@@ -1738,3 +1738,38 @@ body {
     margin: auto;
   }
 }
+
+.trade-pardon-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  padding: 6px 10px;
+  font-size: 0.76rem;
+  color: #e2e8f0;
+  margin-top: 2px;
+}
+
+.pardon-step-btns {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pardon-step-btn {
+  background: #252b38;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.pardon-step-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
