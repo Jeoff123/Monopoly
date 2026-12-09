@@ -188,12 +188,17 @@ class GiddMonopolyGame {
       this.handleRemoteAction(action, senderId);
     };
 
+    // Immediately display the generated room code before async PeerJS finishes
+    document.getElementById('host-room-id').value = window.net.roomId;
+    document.getElementById('hud-room-code').textContent = window.net.roomId;
+
     window.net.init();
 
     const params = new URLSearchParams(window.location.search);
     const urlRoom = params.get('u') || params.get('room');
     if (urlRoom) {
       document.getElementById('modal-lobby').classList.add('hidden');
+      setTimeout(() => this.sendJoinRequest(), 150);
     }
   }
 
@@ -392,7 +397,13 @@ class GiddMonopolyGame {
   }
 
   startGame() {
-    if (!window.net.isHost) return;
+    if (!window.net.isHost) {
+      if (!window.net.hostConn || !window.net.hostConn.open) {
+        window.net.resetToHost();
+      } else {
+        return;
+      }
+    }
     if (this.state.players.length < 2) {
       this.addBotPlayer('Romeo');
       this.addBotPlayer('Binith');
@@ -2227,6 +2238,34 @@ class GiddMonopolyGame {
       document.getElementById('modal-lobby').classList.remove('hidden');
       this.renderAll();
     };
+
+    document.getElementById('btn-manual-offer')?.addEventListener('click', async () => {
+      const offer = await window.net.createManualOffer();
+      const inp = document.getElementById('manual-sdp-input');
+      inp.value = offer;
+      navigator.clipboard?.writeText(offer);
+      document.getElementById('peer-status-text').textContent = 'Offer copied! Send to friend, then paste their Answer and click Apply.';
+    });
+
+    document.getElementById('btn-manual-answer')?.addEventListener('click', async () => {
+      const inp = document.getElementById('manual-sdp-input');
+      if (!inp.value.trim()) {
+        document.getElementById('peer-status-text').textContent = 'Paste Host Offer first, then click Guest: Paste Offer.';
+        return;
+      }
+      const answer = await window.net.acceptManualOffer(inp.value);
+      inp.value = answer;
+      navigator.clipboard?.writeText(answer);
+      document.getElementById('peer-status-text').textContent = 'Answer copied! Send back to Host to complete P2P.';
+    });
+
+    document.getElementById('btn-manual-apply')?.addEventListener('click', async () => {
+      const inp = document.getElementById('manual-sdp-input');
+      if (!inp.value.trim()) return;
+      await window.net.completeManualAnswer(inp.value);
+      inp.value = '';
+      document.getElementById('peer-status-text').textContent = 'Direct WebRTC P2P Connected!';
+    });
 
     document.getElementById('btn-confirm-buy').onclick = () => {
       const ctrl = this.getControlledPlayer();

@@ -9,7 +9,6 @@
   <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@700&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="style.css" />
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 </head>
 <body>
   <!-- Full-Viewport 3D Isometric Board -->
@@ -370,6 +369,20 @@
               <button id="btn-add-local" class="gidd-dark-btn">+ Human</button>
             </div>
           </div>
+
+          <details style="font-size:0.74rem;color:#94a3b8;background:#10131c;padding:7px 9px;border-radius:3px;border:1px solid rgba(255,255,255,0.08);">
+            <summary style="cursor:pointer;font-weight:700;color:#7dd3fc;">Direct Wi-Fi / LAN P2P (Zero-Broker Backup)</summary>
+            <div style="display:flex;flex-direction:column;gap:6px;margin-top:8px;">
+              <div class="copy-row">
+                <button id="btn-manual-offer" class="gidd-dark-btn" style="flex:1;justify-content:center;">1. Host: Copy Offer</button>
+                <button id="btn-manual-answer" class="gidd-dark-btn" style="flex:1;justify-content:center;">2. Guest: Paste Offer</button>
+              </div>
+              <div class="copy-row">
+                <input type="text" id="manual-sdp-input" class="gidd-input mono" placeholder="Paste signal code here..." />
+                <button id="btn-manual-apply" class="gidd-cyan-btn">Apply</button>
+              </div>
+            </div>
+          </details>
 
           <div class="roster-box">
             <div class="muted">Players in Room (<span id="lobby-count">1</span>/6)</div>
