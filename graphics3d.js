@@ -20,8 +20,11 @@ class BoardRenderer3D {
     this.goalTarget = null;
 
     this.isDragging = false;
+    this.isPanning = false;
     this.prevMouse = { x: 0, y: 0 };
     this.boardPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.35);
+    this.touchOneFingerMode = 'pan';
+    this.panVelocity = new THREE.Vector2(0, 0);
     this.rotVelocity = { theta: 0, phi: 0 };
 
     this.tileMeshes = [];
@@ -973,11 +976,42 @@ class BoardRenderer3D {
     return this.raycaster.ray.intersectPlane(this.boardPlane, hitPoint) ? hitPoint : null;
   }
 
+  panByScreenDelta(dx, dy) {
+    const panSpeed = this.camSpherical.radius * 0.0014;
+    const forward = new THREE.Vector3();
+    this.camera.getWorldDirection(forward);
+    forward.y = 0;
+    forward.normalize();
+    const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0)).normalize();
+
+    this.camTarget.addScaledVector(right, -dx * panSpeed);
+    this.camTarget.addScaledVector(forward, dy * panSpeed);
+    this.camTarget.x = Math.max(-11, Math.min(11, this.camTarget.x));
+    this.camTarget.z = Math.max(-11, Math.min(11, this.camTarget.z));
+    this.updateCamera();
+  }
+
   zoomAtScreenPoint(clientX, clientY, scaleRatio) {
     this.goalSpherical = null;
     this.goalTarget = null;
+
+    this.mouseNDC.x = (clientX / window.innerWidth) * 2 - 1;
+    this.mouseNDC.y = -(clientY / window.innerHeight) * 2 + 1;
+    const beforeHit = this.getCursorBoardIntersection();
+
     this.camSpherical.radius = Math.max(6.5, Math.min(48, this.camSpherical.radius * scaleRatio));
     this.updateCamera();
+
+    if (beforeHit && scaleRatio < 1) {
+      const afterHit = this.getCursorBoardIntersection();
+      if (afterHit) {
+        const shift = beforeHit.clone().sub(afterHit);
+        this.camTarget.add(shift);
+        this.camTarget.x = Math.max(-11, Math.min(11, this.camTarget.x));
+        this.camTarget.z = Math.max(-11, Math.min(11, this.camTarget.z));
+        this.updateCamera();
+      }
+    }
   }
 
   bindControls() {
@@ -989,13 +1023,30 @@ class BoardRenderer3D {
       this.goalSpherical = null;
       this.goalTarget = null;
       this.prevMouse = { x: e.clientX, y: e.clientY };
-      if (e.button === 0) {
+      if (e.button === 2 || e.shiftKey) {
+        this.isPanning = true;
+      } else {
         this.isDragging = true;
+      }
+    });
+
+    dom.addEventListener('dblclick', (e) => {
+      this.mouseNDC.x = (e.clientX / window.innerWidth) * 2 - 1;
+      this.mouseNDC.y = -(e.clientY / window.innerHeight) * 2 + 1;
+      const pt = this.getCursorBoardIntersection();
+      if (pt) {
+        this.goalTarget = new THREE.Vector3(
+          Math.max(-10, Math.min(10, pt.x)),
+          0,
+          Math.max(-10, Math.min(10, pt.z))
+        );
+        this.goalSpherical = { radius: 10.5, theta: this.camSpherical.theta, phi: Math.min(this.camSpherical.phi, 0.55) };
       }
     });
 
     window.addEventListener('mouseup', () => {
       this.isDragging = false;
+      this.isPanning = false;
     });
 
     window.addEventListener('mousemove', (e) => {
@@ -1010,6 +1061,8 @@ class BoardRenderer3D {
         this.camSpherical.theta -= dx * 0.007;
         this.camSpherical.phi = Math.max(0.05, Math.min(1.38, this.camSpherical.phi - dy * 0.007));
         this.updateCamera();
+      } else if (this.isPanning) {
+        this.panByScreenDelta(dx, dy);
       }
     });
 
@@ -1019,20 +1072,24 @@ class BoardRenderer3D {
       this.zoomAtScreenPoint(e.clientX, e.clientY, zoomFactor);
     }, { passive: false });
 
-    // Lightweight Touchscreen Gestures: 1-finger rotate + 2-finger pinch zoom + single-tap deed inspect (panning removed)
+    // Touchscreen Gestures: 1-finger pan/rotate + 2-finger pinch zoom + double-tap focus
     this.touchState = {
       prevDist: 0,
+      prevMid: null,
       prevSingle: null,
       startSingle: null,
-      moved: false
+      moved: false,
+      lastTapTime: 0
     };
 
     const getTouchDist = (t1, t2) => Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+    const getTouchMid = (t1, t2) => ({ x: (t1.clientX + t2.clientX) * 0.5, y: (t1.clientY + t2.clientY) * 0.5 });
 
     dom.addEventListener('touchstart', (e) => {
       e.preventDefault();
       this.goalSpherical = null;
       this.goalTarget = null;
+      this.panVelocity.set(0, 0);
       this.rotVelocity.theta = 0;
       this.rotVelocity.phi = 0;
 
@@ -1046,6 +1103,7 @@ class BoardRenderer3D {
         this.touchState.prevSingle = null;
         this.touchState.moved = true;
         this.touchState.prevDist = getTouchDist(e.touches[0], e.touches[1]);
+        this.touchState.prevMid = getTouchMid(e.touches[0], e.touches[1]);
       }
     }, { passive: false });
 
@@ -1064,18 +1122,30 @@ class BoardRenderer3D {
           this.touchState.moved = true;
         }
 
-        this.camSpherical.theta -= dx * 0.008;
-        this.camSpherical.phi = Math.max(0.05, Math.min(1.38, this.camSpherical.phi - dy * 0.008));
-        this.rotVelocity.theta = -dx * 0.003;
-        this.rotVelocity.phi = -dy * 0.003;
-        this.updateCamera();
+        if (this.touchOneFingerMode === 'pan') {
+          this.panByScreenDelta(dx * 1.15, dy * 1.15);
+          this.panVelocity.set(dx * 0.65, dy * 0.65);
+        } else {
+          this.camSpherical.theta -= dx * 0.008;
+          this.camSpherical.phi = Math.max(0.05, Math.min(1.38, this.camSpherical.phi - dy * 0.008));
+          this.rotVelocity.theta = -dx * 0.004;
+          this.rotVelocity.phi = -dy * 0.004;
+          this.updateCamera();
+        }
       } else if (e.touches.length === 2) {
         const dist = getTouchDist(e.touches[0], e.touches[1]);
+        const mid = getTouchMid(e.touches[0], e.touches[1]);
+
         if (this.touchState.prevDist > 0 && dist > 0) {
           const scaleRatio = this.touchState.prevDist / dist;
-          this.zoomAtScreenPoint(window.innerWidth * 0.5, window.innerHeight * 0.5, scaleRatio);
+          this.zoomAtScreenPoint(mid.x, mid.y, scaleRatio);
         }
+        if (this.touchState.prevMid) {
+          this.panByScreenDelta(mid.x - this.touchState.prevMid.x, mid.y - this.touchState.prevMid.y);
+        }
+
         this.touchState.prevDist = dist;
+        this.touchState.prevMid = mid;
       }
     }, { passive: false });
 
@@ -1084,19 +1154,41 @@ class BoardRenderer3D {
         const t = e.touches[0];
         this.touchState.prevSingle = { x: t.clientX, y: t.clientY };
         this.touchState.prevDist = 0;
+        this.touchState.prevMid = null;
       } else if (e.touches.length === 0) {
-        if (!this.touchState.moved && this.touchState.startSingle && this.onTileHover) {
+        if (!this.touchState.moved && this.touchState.startSingle) {
           const sx = this.touchState.startSingle.x;
           const sy = this.touchState.startSingle.y;
           this.mouseNDC.x = (sx / window.innerWidth) * 2 - 1;
           this.mouseNDC.y = -(sy / window.innerHeight) * 2 + 1;
-          this.raycaster.setFromCamera(this.mouseNDC, this.camera);
-          const hits = this.raycaster.intersectObjects(this.tileMeshes);
-          this.onTileHover(hits.length > 0 ? hits[0].object.userData.tileIndex : null);
+
+          const now = Date.now();
+          if (now - this.touchState.lastTapTime < 320) {
+            const pt = this.getCursorBoardIntersection();
+            if (pt) {
+              this.goalTarget = new THREE.Vector3(
+                Math.max(-10, Math.min(10, pt.x)),
+                0,
+                Math.max(-10, Math.min(10, pt.z))
+              );
+              this.goalSpherical = {
+                radius: 10.5,
+                theta: this.camSpherical.theta,
+                phi: Math.min(this.camSpherical.phi, 0.55)
+              };
+            }
+          } else if (this.onTileHover) {
+            this.raycaster.setFromCamera(this.mouseNDC, this.camera);
+            const hits = this.raycaster.intersectObjects(this.tileMeshes);
+            this.onTileHover(hits.length > 0 ? hits[0].object.userData.tileIndex : null);
+          }
+          this.touchState.lastTapTime = now;
         }
+
         this.touchState.prevSingle = null;
         this.touchState.startSingle = null;
         this.touchState.prevDist = 0;
+        this.touchState.prevMid = null;
       }
     });
 
@@ -1110,12 +1202,18 @@ class BoardRenderer3D {
   animate() {
     requestAnimationFrame(() => this.animate());
 
-    if (!this.touchState?.prevSingle && !this.isDragging) {
+    if (!this.touchState?.prevSingle && !this.isDragging && !this.isPanning) {
+      if (this.panVelocity.lengthSq() > 0.02) {
+        this.panByScreenDelta(this.panVelocity.x, this.panVelocity.y);
+        this.panVelocity.multiplyScalar(0.86);
+      } else {
+        this.panVelocity.set(0, 0);
+      }
       if (Math.abs(this.rotVelocity.theta) > 0.0002 || Math.abs(this.rotVelocity.phi) > 0.0002) {
         this.camSpherical.theta += this.rotVelocity.theta;
         this.camSpherical.phi = Math.max(0.05, Math.min(1.38, this.camSpherical.phi + this.rotVelocity.phi));
-        this.rotVelocity.theta *= 0.85;
-        this.rotVelocity.phi *= 0.85;
+        this.rotVelocity.theta *= 0.86;
+        this.rotVelocity.phi *= 0.86;
         this.updateCamera();
       }
     }
