@@ -150,9 +150,16 @@ class GiddMonopolyGame {
       case 'BUY_PROPERTY':
         this.buyProperty(action.playerId, action.tileId);
         break;
-      case 'START_AUCTION':
-        this.startAuction(action.tileId, action.startPrice ?? 10, action.resetTime ?? 6, action.sellerId ?? null);
+      case 'START_AUCTION': {
+        const active = this.getActivePlayer();
+        if (!active || active.isBot || this.state.auction) break;
+        if (action.sellerId && action.sellerId !== active.id) break;
+        const propOwner = this.state.properties[action.tileId]?.ownerId;
+        if (propOwner && propOwner !== active.id) break;
+        if (!propOwner && this.state.pendingBuyTile !== action.tileId) break;
+        this.startAuction(action.tileId, action.startPrice ?? 10, action.resetTime ?? 6, propOwner ? active.id : null);
         break;
+      }
       case 'PLACE_BID':
         this.placeBid(action.playerId, action.amount);
         break;
@@ -889,7 +896,7 @@ class GiddMonopolyGame {
     const isMyTurn = active.id === ctrl.id && !active.isBot && !this.state.auction;
 
     const ownsAny = window.BOARD_TILES.some((t) => this.state.properties[t.id]?.ownerId === ctrl.id);
-    const canOwnAuction = ownsAny || this.state.pendingBuyTile !== null;
+    const canOwnAuction = isMyTurn && (ownsAny || this.state.pendingBuyTile !== null);
 
     if (this.state.hasRolled) {
       box.innerHTML = `
@@ -1197,8 +1204,9 @@ class GiddMonopolyGame {
   }
 
   openOwnAuctionModal() {
+    const active = this.getActivePlayer();
     const ctrl = this.getControlledPlayer();
-    if (!ctrl) return;
+    if (!this.state.started || !active || !ctrl || active.id !== ctrl.id || active.isBot || this.state.auction) return;
     const owned = window.BOARD_TILES.filter((t) => this.state.properties[t.id]?.ownerId === ctrl.id);
     if (owned.length === 0) {
       if (this.state.pendingBuyTile !== null) {
