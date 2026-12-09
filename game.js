@@ -1214,6 +1214,18 @@ class GiddMonopolyGame {
 
     document.getElementById('btn-reset-cam').onclick = () => this.renderer3d.resetCamera(false, true);
     document.getElementById('btn-top-view').onclick = () => this.renderer3d.resetCamera(true, true);
+    document.getElementById('btn-touch-mode').onclick = (e) => {
+      const next = this.renderer3d.touchOneFingerMode === 'pan' ? 'rotate' : 'pan';
+      this.renderer3d.touchOneFingerMode = next;
+      document.getElementById('lbl-touch-mode').textContent = next === 'pan' ? '1-Finger: Pan' : '1-Finger: Rotate';
+      e.currentTarget.classList.toggle('mode-active', next === 'rotate');
+    };
+    document.getElementById('btn-zoom-in').onclick = () => {
+      this.renderer3d.zoomAtScreenPoint(window.innerWidth * 0.5, window.innerHeight * 0.5, 0.78);
+    };
+    document.getElementById('btn-zoom-out').onclick = () => {
+      this.renderer3d.zoomAtScreenPoint(window.innerWidth * 0.5, window.innerHeight * 0.5, 1.28);
+    };
     document.getElementById('btn-lobby-open').onclick = () => document.getElementById('modal-lobby').classList.remove('hidden');
 
     document.getElementById('input-player-name').oninput = () => this.updateLocalProfile();

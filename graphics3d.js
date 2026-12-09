@@ -23,6 +23,9 @@ class BoardRenderer3D {
     this.isPanning = false;
     this.prevMouse = { x: 0, y: 0 };
     this.boardPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.35);
+    this.touchOneFingerMode = 'pan'; // 'pan' or 'rotate'
+    this.panVelocity = new THREE.Vector2(0, 0);
+    this.rotVelocity = { theta: 0, phi: 0 };
 
     this.tileMeshes = [];
     this.tileCoords = [];
@@ -213,15 +216,17 @@ class BoardRenderer3D {
       mesh.castShadow = true;
       mesh.userData = { tileIndex: idx, topMat };
 
-      const rotMap = [Math.PI, Math.PI * 0.5, 0, -Math.PI * 0.5];
-      mesh.rotation.y = rotMap[pos.side];
+      // Orient all 40 tiles in one single uniform direction facing the viewer's camera
+      // so every property name, flag, and price bar reads upright without tilting your head
+      const uniformRot = Math.PI * 0.25;
+      mesh.rotation.y = uniformRot;
 
       this.scene.add(mesh);
       this.tileMeshes.push(mesh);
 
       const bGroup = new THREE.Group();
       bGroup.position.set(pos.x, 0.38, pos.z);
-      bGroup.rotation.y = rotMap[pos.side];
+      bGroup.rotation.y = uniformRot;
       this.scene.add(bGroup);
       this.buildingGroups.push(bGroup);
     });
@@ -518,11 +523,16 @@ class BoardRenderer3D {
       this.zoomAtScreenPoint(e.clientX, e.clientY, zoomFactor);
     }, { passive: false });
 
-    // Multi-Touch Hand Gestures: 2-Finger Pinch-to-Zoom + 2-Finger Pan + 1-Finger Orbit + Double-Tap Focus
+    // Touchscreen-First Gestures:
+    // - 1-finger drag pans (default) or orbits (toggleable) with smooth glide inertia
+    // - 2-finger pinch zooms smoothly toward midpoint + 2-finger drag pans/orbits
+    // - Single-tap inspects property deed; double-tap zooms straight onto tapped property
     this.touchState = {
       prevDist: 0,
       prevMid: null,
       prevSingle: null,
+      startSingle: null,
+      moved: false,
       lastTapTime: 0
     };
 
@@ -533,30 +543,19 @@ class BoardRenderer3D {
       e.preventDefault();
       this.goalSpherical = null;
       this.goalTarget = null;
+      this.panVelocity.set(0, 0);
+      this.rotVelocity.theta = 0;
+      this.rotVelocity.phi = 0;
 
       if (e.touches.length === 1) {
         const t = e.touches[0];
         this.touchState.prevSingle = { x: t.clientX, y: t.clientY };
+        this.touchState.startSingle = { x: t.clientX, y: t.clientY };
+        this.touchState.moved = false;
         this.touchState.prevDist = 0;
-
-        // Double-tap on mobile/tablet to smoothly zoom to tapped tile
-        const now = Date.now();
-        if (now - this.touchState.lastTapTime < 300) {
-          this.mouseNDC.x = (t.clientX / window.innerWidth) * 2 - 1;
-          this.mouseNDC.y = -(t.clientY / window.innerHeight) * 2 + 1;
-          const pt = this.getCursorBoardIntersection();
-          if (pt) {
-            this.goalTarget = new THREE.Vector3(
-              Math.max(-10, Math.min(10, pt.x)),
-              0,
-              Math.max(-10, Math.min(10, pt.z))
-            );
-            this.goalSpherical = { radius: 10.5, theta: this.camSpherical.theta, phi: Math.min(this.camSpherical.phi, 0.72) };
-          }
-        }
-        this.touchState.lastTapTime = now;
       } else if (e.touches.length === 2) {
         this.touchState.prevSingle = null;
+        this.touchState.moved = true;
         this.touchState.prevDist = getTouchDist(e.touches[0], e.touches[1]);
         this.touchState.prevMid = getTouchMid(e.touches[0], e.touches[1]);
       }
@@ -570,9 +569,23 @@ class BoardRenderer3D {
         const dy = t.clientY - this.touchState.prevSingle.y;
         this.touchState.prevSingle = { x: t.clientX, y: t.clientY };
 
-        this.camSpherical.theta -= dx * 0.008;
-        this.camSpherical.phi = Math.max(0.06, Math.min(1.38, this.camSpherical.phi - dy * 0.008));
-        this.updateCamera();
+        if (
+          this.touchState.startSingle &&
+          Math.hypot(t.clientX - this.touchState.startSingle.x, t.clientY - this.touchState.startSingle.y) > 8
+        ) {
+          this.touchState.moved = true;
+        }
+
+        if (this.touchOneFingerMode === 'pan') {
+          this.panByScreenDelta(dx * 1.15, dy * 1.15);
+          this.panVelocity.set(dx * 0.65, dy * 0.65);
+        } else {
+          this.camSpherical.theta -= dx * 0.008;
+          this.camSpherical.phi = Math.max(0.06, Math.min(1.38, this.camSpherical.phi - dy * 0.008));
+          this.rotVelocity.theta = -dx * 0.004;
+          this.rotVelocity.phi = -dy * 0.004;
+          this.updateCamera();
+        }
       } else if (e.touches.length === 2) {
         const dist = getTouchDist(e.touches[0], e.touches[1]);
         const mid = getTouchMid(e.touches[0], e.touches[1]);
@@ -597,7 +610,38 @@ class BoardRenderer3D {
         this.touchState.prevDist = 0;
         this.touchState.prevMid = null;
       } else if (e.touches.length === 0) {
+        // Handle clean tap (inspect deed) and double-tap (zoom onto tile)
+        if (!this.touchState.moved && this.touchState.startSingle) {
+          const sx = this.touchState.startSingle.x;
+          const sy = this.touchState.startSingle.y;
+          this.mouseNDC.x = (sx / window.innerWidth) * 2 - 1;
+          this.mouseNDC.y = -(sy / window.innerHeight) * 2 + 1;
+
+          const now = Date.now();
+          if (now - this.touchState.lastTapTime < 320) {
+            const pt = this.getCursorBoardIntersection();
+            if (pt) {
+              this.goalTarget = new THREE.Vector3(
+                Math.max(-10, Math.min(10, pt.x)),
+                0,
+                Math.max(-10, Math.min(10, pt.z))
+              );
+              this.goalSpherical = {
+                radius: 10.5,
+                theta: this.camSpherical.theta,
+                phi: Math.min(this.camSpherical.phi, 0.72)
+              };
+            }
+          } else if (this.onTileHover) {
+            this.raycaster.setFromCamera(this.mouseNDC, this.camera);
+            const hits = this.raycaster.intersectObjects(this.tileMeshes);
+            this.onTileHover(hits.length > 0 ? hits[0].object.userData.tileIndex : null);
+          }
+          this.touchState.lastTapTime = now;
+        }
+
         this.touchState.prevSingle = null;
+        this.touchState.startSingle = null;
         this.touchState.prevDist = 0;
         this.touchState.prevMid = null;
       }
@@ -612,6 +656,23 @@ class BoardRenderer3D {
 
   animate() {
     requestAnimationFrame(() => this.animate());
+
+    // Smooth touch glide momentum after lifting finger
+    if (!this.touchState?.prevSingle && !this.isDragging && !this.isPanning) {
+      if (this.panVelocity.lengthSq() > 0.02) {
+        this.panByScreenDelta(this.panVelocity.x, this.panVelocity.y);
+        this.panVelocity.multiplyScalar(0.86);
+      } else {
+        this.panVelocity.set(0, 0);
+      }
+      if (Math.abs(this.rotVelocity.theta) > 0.0002 || Math.abs(this.rotVelocity.phi) > 0.0002) {
+        this.camSpherical.theta += this.rotVelocity.theta;
+        this.camSpherical.phi = Math.max(0.06, Math.min(1.38, this.camSpherical.phi + this.rotVelocity.phi));
+        this.rotVelocity.theta *= 0.86;
+        this.rotVelocity.phi *= 0.86;
+        this.updateCamera();
+      }
+    }
 
     if (this.goalSpherical && this.goalTarget) {
       this.camSpherical.radius += (this.goalSpherical.radius - this.camSpherical.radius) * 0.14;

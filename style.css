@@ -18,6 +18,12 @@
   user-select: none;
 }
 
+html, body {
+  overscroll-behavior: none;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
 body {
   background: radial-gradient(circle at 46% 48%, #2c3242 0%, #202531 65%, #171b24 100%);
   color: var(--text-main);
@@ -67,7 +73,21 @@ body {
 
 .cam-bar {
   display: flex;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.gidd-dark-btn.icon-only {
+  padding: 8px 12px;
+  font-size: 1rem;
+  font-weight: 800;
+  min-width: 38px;
+  justify-content: center;
+}
+
+.gidd-dark-btn.mode-active {
+  border-color: var(--gidd-cyan);
+  color: #7dd3fc;
 }
 
 .gidd-dark-btn {

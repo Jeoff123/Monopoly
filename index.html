@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>gidd.io — Serverless Online Board Game</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -34,6 +34,11 @@
         </svg>
         <span>Reset camera</span>
       </button>
+      <button id="btn-touch-mode" class="gidd-dark-btn" title="Switch 1-Finger Drag between Pan & Rotate">
+        <span>✋</span> <span id="lbl-touch-mode">1-Finger: Pan</span>
+      </button>
+      <button id="btn-zoom-in" class="gidd-dark-btn icon-only" title="Zoom In">＋</button>
+      <button id="btn-zoom-out" class="gidd-dark-btn icon-only" title="Zoom Out">－</button>
       <button id="btn-lobby-open" class="gidd-dark-btn room-pill" title="Multiplayer Room & Bots">
         <span>🌐</span> <span id="hud-room-code">ZRHSTN</span>
       </button>
