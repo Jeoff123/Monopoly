@@ -614,8 +614,6 @@ class GiddMonopolyGame {
               this.startAuction(tile.id, 10, 6, null);
             }
           }, 550);
-        } else if (player.id === this.localPeerId || String(player.id).startsWith('local-')) {
-          this.openBuyModal(tile);
         }
         return;
       } else if (prop.ownerId !== player.id && !prop.mortgaged) {
@@ -1543,27 +1541,8 @@ class GiddMonopolyGame {
       this.renderManageModal();
     }
 
-    // Automatically open or close the Buy Property modal based on authoritative `state.pendingBuyTile`
-    const buyModal = document.getElementById('modal-buy');
-    const active = this.getActivePlayer();
-    const isMyPendingBuy =
-      this.state.started &&
-      !this.state.gameOver &&
-      !this.state.isMoving &&
-      !this.state.auction &&
-      this.state.pendingBuyTile !== null &&
-      active &&
-      !active.isBot &&
-      (active.id === this.localPeerId || String(active.id).startsWith('local-'));
-
-    if (isMyPendingBuy) {
-      const tile = window.BOARD_TILES[this.state.pendingBuyTile];
-      if (tile) {
-        this.openBuyModal(tile);
-      }
-    } else {
-      buyModal.classList.add('hidden');
-    }
+    // Do not pop up the blocking buy modal; keep buy action right next to Roll / End Turn
+    document.getElementById('modal-buy').classList.add('hidden');
 
     const waitPill = document.getElementById('waiting-host-pill');
     const lobbyHidden = document.getElementById('modal-lobby').classList.contains('hidden');
@@ -1663,14 +1642,14 @@ class GiddMonopolyGame {
     const canBuyPending = isMyTurn && pendingTile && ctrl.cash >= pendingTile.price;
 
     if (pendingTile && isMyTurn) {
-      const nextStepBtn = this.state.hasRolled
+      const rightActionBtn = this.state.hasRolled
         ? `<button id="act-end" class="gidd-action-btn" ${inDebt ? 'disabled' : ''}>⌛ End turn</button>`
-        : `<button id="act-auction-roll" class="gidd-action-btn" ${inDebt ? 'disabled' : ''}>🔨 Auction & Roll</button>`;
+        : `<button id="act-roll" class="gidd-action-btn" ${inDebt ? 'disabled' : ''}>🎲 Roll dice</button>`;
       box.innerHTML = `
-        <button id="act-buy-now" class="gidd-action-btn" ${!canBuyPending ? 'disabled' : ''}>💰 Buy ($${pendingTile.price})</button>
-        <button id="act-auction" class="gidd-action-btn">🔨 Auction</button>
         <button id="act-props" class="gidd-action-btn">🏠 Properties</button>
-        ${nextStepBtn}
+        <button id="act-auction" class="gidd-action-btn">🔒 Own Auction</button>
+        <button id="act-buy-now" class="gidd-action-btn" ${!canBuyPending ? 'disabled' : ''}>💰 Buy ${this.esc(pendingTile.name)} ($${pendingTile.price})</button>
+        ${rightActionBtn}
       `;
     } else if (this.state.hasRolled) {
       const endLabel = inDebt
