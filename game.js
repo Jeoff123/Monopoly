@@ -78,11 +78,18 @@ class GiddMonopolyGame {
     window.net.onPeerConnected = (peerId) => {
       if (window.net.isHost) {
         window.net.syncState(this.state);
+      } else {
+        // Connected as guest via invite link or room code -> send JOIN_PLAYER and show the 3D board immediately!
+        this.sendJoinRequest();
+        document.getElementById('modal-lobby').classList.add('hidden');
       }
     };
 
     window.net.onStateReceived = (newState) => {
       this.state = newState;
+      if (this.state.started) {
+        document.getElementById('modal-lobby').classList.add('hidden');
+      }
       this.renderLobby();
       this.renderAll();
     };
@@ -93,6 +100,37 @@ class GiddMonopolyGame {
     };
 
     window.net.init();
+
+    const params = new URLSearchParams(window.location.search);
+    const urlRoom = params.get('u') || params.get('room');
+    if (urlRoom) {
+      this.localPeerId = 'peer-' + Math.floor(Math.random() * 99999);
+      document.getElementById('modal-lobby').classList.add('hidden');
+    }
+  }
+
+  sendJoinRequest() {
+    if (window.net.isHost) return;
+    if (!this.localPeerId || this.localPeerId === 'host') {
+      this.localPeerId = 'peer-' + Math.floor(Math.random() * 99999);
+    }
+    window.net.sendAction({
+      type: 'JOIN_PLAYER',
+      player: {
+        id: this.localPeerId,
+        name: document.getElementById('input-player-name').value.trim() || 'Guest',
+        color: window.RING_COLORS[this.selectedRing],
+        cash: 1500,
+        pos: 0,
+        inJail: false,
+        jailTurns: 0,
+        pardonCards: 0,
+        loan: 0,
+        bankrupt: false,
+        isBot: false,
+        level: 0
+      }
+    });
   }
 
   handleRemoteAction(action) {
@@ -798,6 +836,19 @@ class GiddMonopolyGame {
     this.renderActionButtons();
     this.renderTradesAndHistory();
     this.renderAuctionModal();
+
+    // Show waiting banner on top of the live 3D board when joined before host starts
+    const waitPill = document.getElementById('waiting-host-pill');
+    const lobbyHidden = document.getElementById('modal-lobby').classList.contains('hidden');
+    if (!this.state.started && lobbyHidden) {
+      const hostPlayer = this.state.players.find((p) => p.id === 'host');
+      document.getElementById('waiting-host-text').textContent = hostPlayer
+        ? `In ${hostPlayer.name}'s lobby (${this.state.players.length}/6) — waiting for host to start...`
+        : 'Joined lobby — waiting for host to start the game...';
+      waitPill.classList.remove('hidden');
+    } else {
+      waitPill.classList.add('hidden');
+    }
   }
 
   renderPlayersHUD() {
@@ -1379,25 +1430,15 @@ ${url}`);
       if (!code) return;
       this.localPeerId = 'peer-' + Math.floor(Math.random() * 99999);
       window.net.connectToHost(code);
-      setTimeout(() => {
-        window.net.sendAction({
-          type: 'JOIN_PLAYER',
-          player: {
-            id: this.localPeerId,
-            name: document.getElementById('input-player-name').value.trim() || 'Guest',
-            color: window.RING_COLORS[this.selectedRing],
-            cash: 1500,
-            pos: 0,
-            inJail: false,
-            jailTurns: 0,
-            pardonCards: 0,
-            loan: 0,
-            bankrupt: false,
-            isBot: false,
-            level: 0
-          }
-        });
-      }, 1100);
+      // Immediately reveal the 3D board while connecting to the host's lobby
+      document.getElementById('modal-lobby').classList.add('hidden');
+      this.renderAll();
+      setTimeout(() => this.sendJoinRequest(), 1100);
+    };
+
+    document.getElementById('btn-reopen-lobby').onclick = () => {
+      document.getElementById('modal-lobby').classList.remove('hidden');
+      this.renderAll();
     };
 
     // Buy & Auction buttons
@@ -1451,7 +1492,10 @@ ${url}`);
     });
 
     document.querySelectorAll('[data-close]').forEach((btn) => {
-      btn.onclick = () => document.getElementById(btn.dataset.close).classList.add('hidden');
+      btn.onclick = () => {
+        document.getElementById(btn.dataset.close).classList.add('hidden');
+        this.renderAll();
+      };
     });
 
     document.getElementById('btn-fullscreen').onclick = () => {
