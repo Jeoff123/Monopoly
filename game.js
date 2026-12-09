@@ -13,7 +13,7 @@ class GiddMonopolyGame {
     this.clientAuctionTicker = null;
 
     this.ownAuctionDraft = {
-      selectedTileId: null,
+      selectedTileIds: [],
       resetTime: 6,
       startPrice: 0
     };
@@ -60,6 +60,7 @@ class GiddMonopolyGame {
       bailoutPool: 75,
       pendingBuyTile: null,
       auction: null,
+      auctionQueue: [],
       trades: [],
       history: [],
       chanceDeck: [],
@@ -183,6 +184,9 @@ class GiddMonopolyGame {
         });
       }
       this.ensureClientAuctionTicker();
+      if (!this.state.trades.some((t) => t.id === this.tradeDraft.tradeId) && this.tradeDraft.mode === 'review') {
+        document.getElementById('modal-trade').classList.add('hidden');
+      }
       this.renderLobby();
       this.renderAll();
     };
@@ -315,19 +319,32 @@ class GiddMonopolyGame {
       case 'START_AUCTION': {
         const active = this.getActivePlayer();
         if (!active || active.id !== actorId || this.state.isMoving || this.state.auction) break;
-        const tid = Number(action.tileId);
-        const prop = this.state.properties[tid];
-        if (prop) {
-          // Owner auctioning their own property: must own it, have 0 buildings in its color group, and not be mortgaged
-          if (prop.ownerId !== actorId || prop.mortgaged) break;
-          if (!this.canTransferOrAuctionTile(actorId, tid)) break;
-          const startPrice = Math.max(0, Math.min(8000, Math.floor(Number(action.startPrice) || 0)));
-          const resetTime = [3, 6, 9].includes(Number(action.resetTime)) ? Number(action.resetTime) : 6;
-          this.startAuction(tid, startPrice, resetTime, actorId);
+        const rawList = Array.isArray(action.tileIds) && action.tileIds.length > 0
+          ? action.tileIds.map(Number)
+          : [Number(action.tileId)];
+        const startPrice = Math.max(0, Math.min(8000, Math.floor(Number(action.startPrice) || 0)));
+        const resetTime = [3, 6, 9].includes(Number(action.resetTime)) ? Number(action.resetTime) : 6;
+
+        const validOwnTiles = rawList.filter((tid) => {
+          const p = this.state.properties[tid];
+          return p && p.ownerId === actorId && !p.mortgaged && this.canTransferOrAuctionTile(actorId, tid);
+        });
+
+        if (validOwnTiles.length > 0) {
+          const [firstTid, ...restTids] = validOwnTiles;
+          this.state.auctionQueue = restTids.map((tId) => ({
+            tileId: tId,
+            startPrice,
+            resetTime,
+            sellerId: actorId
+          }));
+          this.startAuction(firstTid, startPrice, resetTime, actorId);
         } else {
-          // Unowned tile landed on this turn
-          if (this.state.pendingBuyTile !== tid) break;
-          this.startAuction(tid, 10, 6, null);
+          const tid = rawList[0];
+          if (!this.state.properties[tid] && this.state.pendingBuyTile === tid) {
+            this.state.auctionQueue = [];
+            this.startAuction(tid, 10, 6, null);
+          }
         }
         break;
       }
@@ -650,6 +667,7 @@ class GiddMonopolyGame {
   }
 
   calculateRent(tile, propState) {
+    if (!propState || propState.mortgaged) return 0;
     if (tile.type === 'railroad') {
       const count = window.BOARD_TILES.filter(
         (t) => t.type === 'railroad' && this.state.properties[t.id]?.ownerId === propState.ownerId
@@ -1087,6 +1105,11 @@ class GiddMonopolyGame {
     }
     this.state.auction = null;
     this.ensureClientAuctionTicker();
+    if (Array.isArray(this.state.auctionQueue) && this.state.auctionQueue.length > 0) {
+      const nextItem = this.state.auctionQueue.shift();
+      this.startAuction(nextItem.tileId, nextItem.startPrice, nextItem.resetTime, nextItem.sellerId);
+      return;
+    }
     document.getElementById('modal-auction').classList.add('hidden');
     this.broadcastState();
   }
@@ -1161,13 +1184,17 @@ class GiddMonopolyGame {
       player.pardonCards -= 1;
       player.inJail = false;
       player.jailTurns = 0;
-      this.addHistory(player.color, `${this.esc(player.name)} used a pardon card`);
+      this.state.hasRolled = true;
+      this.state.doublesCount = 0;
+      this.addHistory(player.color, `${this.esc(player.name)} used a pardon card (turn ends after actions)`);
     } else if (player.cash >= 50) {
       player.cash -= 50;
       this.state.bailoutPool += 50;
       player.inJail = false;
       player.jailTurns = 0;
-      this.addHistory(player.color, `${this.esc(player.name)} bought out of jail for $ 50`);
+      this.state.hasRolled = true;
+      this.state.doublesCount = 0;
+      this.addHistory(player.color, `${this.esc(player.name)} bought out of jail for $ 50 (no roll)`);
     }
     window.sfx.cash();
     this.broadcastState();
@@ -1573,7 +1600,7 @@ class GiddMonopolyGame {
 
       row.innerHTML = `
         <div class="p-left-controls">
-          <span class="p-target-icon" title="Focus Camera">⌖</span>
+          <button type="button" class="p-target-btn" data-find-player="${this.esc(p.id)}" title="Find player on board">⌖</button>
           <div class="p-money-stack">
             <div class="p-cash-val ${p.cash < 0 ? 'negative' : ''}">${this.fmtCash(p.cash)}</div>
             ${
@@ -1621,6 +1648,16 @@ class GiddMonopolyGame {
 
     panel.querySelectorAll('[data-trade]').forEach((b) => {
       b.onclick = () => this.openCreateTradeModal(b.dataset.trade);
+    });
+
+    panel.querySelectorAll('[data-find-player]').forEach((b) => {
+      b.onclick = () => {
+        const pid = b.dataset.findPlayer;
+        const targetP = this.state.players.find((pl) => pl.id === pid);
+        if (targetP && !targetP.bankrupt) {
+          this.renderer3d.focusOnPlayer(targetP);
+        }
+      };
     });
   }
 
@@ -1797,7 +1834,6 @@ class GiddMonopolyGame {
     const ctrl = this.getControlledPlayer();
     if (!this.state.started || this.state.gameOver || !active || !ctrl || active.id !== ctrl.id || active.isBot || this.state.isMoving || this.state.auction) return;
 
-    // Only list properties with 0 buildings in their color group
     const owned = window.BOARD_TILES.filter(
       (t) => this.state.properties[t.id]?.ownerId === ctrl.id && this.canTransferOrAuctionTile(ctrl.id, t.id)
     );
@@ -1809,7 +1845,7 @@ class GiddMonopolyGame {
     }
 
     this.ownAuctionDraft = {
-      selectedTileId: owned[0].id,
+      selectedTileIds: [owned[0].id],
       resetTime: 6,
       startPrice: 0
     };
@@ -1826,9 +1862,11 @@ class GiddMonopolyGame {
     const list = document.getElementById('own-auc-prop-list');
     list.innerHTML = '';
 
+    const selectedSet = new Set(this.ownAuctionDraft.selectedTileIds || []);
+
     owned.forEach((tile) => {
       const prop = this.state.properties[tile.id] || { houses: 0 };
-      const isSelected = this.ownAuctionDraft.selectedTileId === tile.id;
+      const isSelected = selectedSet.has(tile.id);
       const card = document.createElement('div');
       card.className = 'trade-prop-card' + (isSelected ? ' selected' : '');
       card.innerHTML = `
@@ -1842,7 +1880,12 @@ class GiddMonopolyGame {
         <div class="tp-price">$ ${tile.price}</div>
       `;
       card.onclick = () => {
-        this.ownAuctionDraft.selectedTileId = tile.id;
+        if (selectedSet.has(tile.id)) {
+          if (selectedSet.size > 1) selectedSet.delete(tile.id);
+        } else {
+          selectedSet.add(tile.id);
+        }
+        this.ownAuctionDraft.selectedTileIds = Array.from(selectedSet);
         this.renderOwnAuctionModal();
       };
       list.appendChild(card);
@@ -2040,8 +2083,8 @@ class GiddMonopolyGame {
       reqProps: Array.from(d.rightProps)
     };
 
-    window.net.sendAction({ type: 'PROPOSE_TRADE', playerId: leftP.id, trade });
     document.getElementById('modal-trade').classList.add('hidden');
+    window.net.sendAction({ type: 'PROPOSE_TRADE', playerId: leftP.id, trade });
   }
 
   renderManageModal() {
@@ -2188,11 +2231,15 @@ class GiddMonopolyGame {
 
     document.getElementById('btn-conduct-own-auc').onclick = () => {
       const ctrl = this.getControlledPlayer();
-      if (!ctrl || this.ownAuctionDraft.selectedTileId === null) return;
+      const ids = this.ownAuctionDraft.selectedTileIds || [];
+      if (!ctrl || ids.length === 0) return;
+      document.getElementById('modal-own-auction').classList.add('hidden');
+      document.getElementById('modal-auction').classList.remove('hidden');
       window.net.sendAction({
         type: 'START_AUCTION',
         playerId: ctrl.id,
-        tileId: this.ownAuctionDraft.selectedTileId,
+        tileId: ids[0],
+        tileIds: ids,
         startPrice: this.ownAuctionDraft.startPrice,
         resetTime: this.ownAuctionDraft.resetTime,
         sellerId: ctrl.id

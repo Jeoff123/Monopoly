@@ -744,9 +744,9 @@ class BoardRenderer3D {
       if (state && state.ownerId) {
         const owner = players.find((p) => p.id === state.ownerId);
         if (owner) {
-          // Bright high-luminance owner background so black rent text is razor-sharp
-          ownerColor = state.mortgaged ? '#cbd5e1' : this.toBrightOwnerBg(owner.color);
-          displayAmt = getRentFn ? getRentFn(tile, state) : tile.price;
+          // Keep bright owner background even when mortgaged, with rent set to $0
+          ownerColor = this.toBrightOwnerBg(owner.color);
+          displayAmt = state.mortgaged ? 0 : (getRentFn ? getRentFn(tile, state) : tile.price);
         }
       }
 
@@ -1044,6 +1044,38 @@ class BoardRenderer3D {
     const hFov = 2 * Math.atan(Math.tan(vFov / 2) * this.camera.aspect);
     const minFov = Math.min(vFov, hFov);
     return Math.max(26, Math.min(46, (boardSpan * 0.60) / Math.tan(minFov / 2)));
+  }
+
+  focusOnPlayer(player) {
+    if (!player) return;
+    const coord = this.tileCoords[player.pos] || { x: 0, z: 0 };
+    this.goalTarget = new THREE.Vector3(coord.x, 0, coord.z);
+    this.goalSpherical = {
+      radius: 13.5,
+      theta: this.camSpherical.theta,
+      phi: Math.min(this.camSpherical.phi, 0.58)
+    };
+
+    const token = this.tokenMeshes.get(player.id);
+    if (token) {
+      // Add a temporary highlight ring around the located player's token
+      if (this._findBeacon) {
+        this.scene.remove(this._findBeacon);
+        this._findBeacon = null;
+      }
+      const ringGeo = new THREE.RingGeometry(0.45, 0.72, 32);
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(player.color),
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.95
+      });
+      const ring = new THREE.Mesh(ringGeo, ringMat);
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(token.position.x, 0.42, token.position.z);
+      this.scene.add(ring);
+      this._findBeacon = { mesh: ring, mat: ringMat, age: 0 };
+    }
   }
 
   resetCamera(topDown = false, smooth = true) {
@@ -1389,6 +1421,26 @@ class BoardRenderer3D {
       this.raycaster.setFromCamera(this.mouseNDC, this.camera);
       const hits = this.raycaster.intersectObjects(this.tileMeshes);
       this.onTileHover(hits.length > 0 ? hits[0].object.userData.tileIndex : null);
+    }
+
+    if (this._findBeacon) {
+      this._findBeacon.age += 1;
+      const token = this.tokenMeshes.get(
+        this._findBeacon.playerId || ''
+      );
+      const scale = 1 + Math.sin(this._findBeacon.age * 0.14) * 0.25;
+      this._findBeacon.mesh.scale.set(scale, scale, 1);
+      if (token) {
+        this._findBeacon.mesh.position.x = token.position.x;
+        this._findBeacon.mesh.position.z = token.position.z;
+      }
+      if (this._findBeacon.age > 110) {
+        this._findBeacon.mat.opacity = Math.max(0, this._findBeacon.mat.opacity - 0.05);
+        if (this._findBeacon.mat.opacity <= 0) {
+          this.scene.remove(this._findBeacon.mesh);
+          this._findBeacon = null;
+        }
+      }
     }
 
     this.renderer.render(this.scene, this.camera);

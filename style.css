@@ -1365,3 +1365,23 @@ body {
   font-size: 0.68rem;
   color: var(--text-muted);
 }
+
+.p-target-btn {
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 3px;
+  color: #e2e8f0;
+  font-size: 0.95rem;
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.p-target-btn:hover {
+  background: rgba(56, 152, 201, 0.25);
+  border-color: var(--gidd-cyan);
+  color: #7dd3fc;
+}
