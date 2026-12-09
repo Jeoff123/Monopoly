@@ -34,6 +34,8 @@ class BoardRenderer3D {
     this.tokenMeshes = new Map();
     this.diceMeshes = [];
     this.diceAnim = null;
+    this.followPawnId = null;
+    this._savedFollowCam = null;
     this.cardAnim = null;
 
     this.raycaster = new THREE.Raycaster();
@@ -1187,6 +1189,39 @@ class BoardRenderer3D {
     this.floatingPopups.push({ sprite, mat, tex, age: 0 });
   }
 
+  startFollowPawn(playerId) {
+    if (!playerId) return;
+    if (this._followRestoreTimer) {
+      clearTimeout(this._followRestoreTimer);
+      this._followRestoreTimer = null;
+    }
+    if (!this._savedFollowCam) {
+      this._savedFollowCam = {
+        spherical: { ...this.camSpherical },
+        target: this.camTarget.clone()
+      };
+    }
+    this.followPawnId = playerId;
+    this.goalSpherical = null;
+    this.goalTarget = null;
+  }
+
+  stopFollowPawn(restoreDelayMs = 650) {
+    if (!this.followPawnId && !this._savedFollowCam) return;
+    if (this._followRestoreTimer) {
+      clearTimeout(this._followRestoreTimer);
+    }
+    this._followRestoreTimer = setTimeout(() => {
+      this.followPawnId = null;
+      this._followRestoreTimer = null;
+      if (this._savedFollowCam) {
+        this.goalSpherical = { ...this._savedFollowCam.spherical };
+        this.goalTarget = this._savedFollowCam.target.clone();
+        this._savedFollowCam = null;
+      }
+    }, restoreDelayMs);
+  }
+
   focusOnPlayer(player) {
     if (!player) return;
     const coord = this.tileCoords[player.pos] || { x: 0, z: 0 };
@@ -1216,6 +1251,8 @@ class BoardRenderer3D {
       this.floatingPopups = [];
     }
     this.diceAnim = null;
+    this.followPawnId = null;
+    this._savedFollowCam = null;
 
     this.tileMeshes.forEach((m) => {
       if (m.userData?.topMat?.map) m.userData.topMat.map.dispose();
@@ -1290,6 +1327,8 @@ class BoardRenderer3D {
   }
 
   zoomAtScreenPoint(clientX, clientY, scaleRatio) {
+    this.followPawnId = null;
+    this._savedFollowCam = null;
     this.goalSpherical = null;
     this.goalTarget = null;
 
@@ -1318,6 +1357,8 @@ class BoardRenderer3D {
     dom.addEventListener('contextmenu', (e) => e.preventDefault());
 
     dom.addEventListener('mousedown', (e) => {
+      this.followPawnId = null;
+      this._savedFollowCam = null;
       this.goalSpherical = null;
       this.goalTarget = null;
       this.prevMouse = { x: e.clientX, y: e.clientY };
@@ -1385,6 +1426,8 @@ class BoardRenderer3D {
 
     dom.addEventListener('touchstart', (e) => {
       e.preventDefault();
+      this.followPawnId = null;
+      this._savedFollowCam = null;
       this.goalSpherical = null;
       this.goalTarget = null;
       this.panVelocity.set(0, 0);
@@ -1516,7 +1559,19 @@ class BoardRenderer3D {
       }
     }
 
-    if (this.goalSpherical && this.goalTarget) {
+    if (this.followPawnId) {
+      const fToken = this.tokenMeshes.get(this.followPawnId);
+      if (fToken) {
+        const desiredTarget = new THREE.Vector3(fToken.position.x, 0, fToken.position.z);
+        const basePhi = this._savedFollowCam ? this._savedFollowCam.spherical.phi : this.camSpherical.phi;
+        const desiredRadius = 14.5;
+        const desiredPhi = Math.min(basePhi, 0.56);
+        this.camTarget.lerp(desiredTarget, 0.14);
+        this.camSpherical.radius += (desiredRadius - this.camSpherical.radius) * 0.12;
+        this.camSpherical.phi += (desiredPhi - this.camSpherical.phi) * 0.12;
+        this.updateCamera();
+      }
+    } else if (this.goalSpherical && this.goalTarget) {
       this.camSpherical.radius += (this.goalSpherical.radius - this.camSpherical.radius) * 0.14;
       this.camSpherical.theta += (this.goalSpherical.theta - this.camSpherical.theta) * 0.14;
       this.camSpherical.phi += (this.goalSpherical.phi - this.camSpherical.phi) * 0.14;

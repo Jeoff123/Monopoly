@@ -227,6 +227,7 @@ class GiddMonopolyGame {
     };
 
     window.net.onStateReceived = (newState) => {
+      const wasMoving = Boolean(this.state?.isMoving);
       this.state = newState;
       this.ensureUniquePlayerColors();
       if (!window.net.isHost) {
@@ -245,6 +246,15 @@ class GiddMonopolyGame {
         const [d1, d2] = this.state.lastDice || [1, 1];
         window.sfx.diceRoll();
         this.renderer3d.rollDiceVisual(d1, d2);
+        const roller = this.getActivePlayer();
+        if (roller) {
+          this.renderer3d.startFollowPawn(roller.id);
+          if (!this.state.isMoving) {
+            this.renderer3d.stopFollowPawn(750);
+          }
+        }
+      } else if (wasMoving && !this.state.isMoving) {
+        this.renderer3d.stopFollowPawn(750);
       }
       if (this.state.cardEvent && this.state.cardEvent.id !== this._lastSeenCardEventId) {
         this._lastSeenCardEventId = this.state.cardEvent.id;
@@ -599,6 +609,7 @@ class GiddMonopolyGame {
     this._lastSeenRollEventId = this.state.rollEventId;
     window.sfx.diceRoll();
     this.renderer3d.rollDiceVisual(d1, d2);
+    this.renderer3d.startFollowPawn(player.id);
     this.addHistory(player.color, `${this.esc(player.name)} rolled ${d1} & ${d2}`);
 
     // Official Monopoly Jail Rule:
@@ -622,6 +633,7 @@ class GiddMonopolyGame {
           this.movePlayerSteps(player, total, /* grantExtraRoll */ false);
         } else {
           this.state.hasRolled = true;
+          this.renderer3d.stopFollowPawn(650);
           this.broadcastState();
         }
       }
@@ -633,6 +645,7 @@ class GiddMonopolyGame {
       if (this.state.doublesCount >= 3) {
         this.sendToJail(player);
         this.state.hasRolled = true;
+        this.renderer3d.stopFollowPawn(750);
         this.addHistory(player.color, `${this.esc(player.name)} went to Jail (3 doubles)`);
         this.broadcastState();
         return;
@@ -703,6 +716,7 @@ class GiddMonopolyGame {
 
   resolveTileLanding(player) {
     const tile = window.BOARD_TILES[player.pos];
+    this.renderer3d.stopFollowPawn(750);
 
     // Highlight the landed tile on the 3D board
     this.emitBoardFx(player.pos, tile.color || player.color, 0);
