@@ -65,15 +65,15 @@ class BoardRenderer3D {
     this.scene.add(dirLight);
   }
 
-  // Authentic Classic Board Geometry:
-  // Corner squares are C x C (2.36 x 2.36), Edge properties are W x C (1.44 x 2.36)
-  // Total board outer span = 2.36 + 9 * 1.44 + 2.36 = 17.68 units
+  // Balanced Classic Board Geometry:
+  // Corner squares are C x C (2.28 x 2.28), Edge properties are W x C (1.54 x 2.28)
+  // Gives left & right column properties generous vertical height while keeping authentic Monopoly proportions
   getTileLayout(index) {
-    const C = 2.36;
-    const W = 1.44;
-    const innerSpan = 9 * W; // 12.96
-    const halfInner = innerSpan * 0.5; // 6.48
-    const cornerCenter = halfInner + C * 0.5; // 7.66
+    const C = 2.28;
+    const W = 1.54;
+    const innerSpan = 9 * W; // 13.86
+    const halfInner = innerSpan * 0.5; // 6.93
+    const cornerCenter = halfInner + C * 0.5; // 8.07
 
     // 0: Bottom-Right Corner (GO)
     if (index === 0) return { x: cornerCenter, z: cornerCenter, w: C, d: C, side: 0, isCorner: true };
@@ -401,8 +401,11 @@ class BoardRenderer3D {
   // Draws classic street / railroad / utility / chance / chest / tax tiles
   // with top color band, crisp black border, and single-direction upright text
   createTileTexture(tile, layout, ownerColor = null, currentRentOrPrice = null) {
-    const W = layout.isCorner ? 512 : 360;
-    const H = 512;
+    const isSideCol = !layout.isCorner && (layout.side === 1 || layout.side === 3);
+    // Match canvas dimensions 1:1 with the 3D tile geometry (W x H) so left & right column tiles
+    // have crisp, un-squished proportions!
+    const W = layout.isCorner ? 512 : isSideCol ? 540 : 360;
+    const H = layout.isCorner ? 512 : isSideCol ? 365 : 512;
     const canvas = document.createElement('canvas');
     canvas.width = W;
     canvas.height = H;
@@ -427,132 +430,6 @@ class BoardRenderer3D {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
-    // Top Colored Property Band (for street properties)
-    if (tile.type === 'property') {
-      ctx.fillStyle = tile.color;
-      ctx.fillRect(10, 10, W - 20, 104);
-      ctx.strokeStyle = '#111827';
-      ctx.lineWidth = 8;
-      ctx.beginPath();
-      ctx.moveTo(5, 114);
-      ctx.lineTo(W - 5, 114);
-      ctx.stroke();
-    }
-
-    // Street / Tile Name (Multi-line wrapped for maximum legibility at full-board zoom)
-    ctx.fillStyle = '#111827';
-    const nameYStart = tile.type === 'property' ? 168 : 76;
-    const words = tile.name.split(' ');
-    ctx.font = '800 34px Inter, Arial, sans-serif';
-    if (words.length === 1) {
-      ctx.fillText(tile.name, W * 0.5, nameYStart + 18, W - 32);
-    } else if (words.length === 2) {
-      ctx.fillText(words[0], W * 0.5, nameYStart, W - 32);
-      ctx.fillText(words[1], W * 0.5, nameYStart + 40, W - 32);
-    } else {
-      ctx.font = '800 30px Inter, Arial, sans-serif';
-      ctx.fillText(words[0], W * 0.5, nameYStart - 8, W - 32);
-      ctx.fillText(words[1], W * 0.5, nameYStart + 26, W - 32);
-      ctx.fillText(words.slice(2).join(' '), W * 0.5, nameYStart + 60, W - 32);
-    }
-
-    // Custom Classic Artwork for Non-Street Tiles
-    if (tile.type === 'railroad') {
-      // Classic Steam Locomotive Silhouette
-      ctx.fillStyle = '#111827';
-      ctx.fillRect(88, 232, 184, 72);
-      ctx.fillRect(198, 184, 74, 52);
-      ctx.fillRect(108, 182, 30, 52);
-      ctx.beginPath();
-      ctx.moveTo(88, 304);
-      ctx.lineTo(62, 332);
-      ctx.lineTo(106, 332);
-      ctx.closePath();
-      ctx.fill();
-      [115, 165, 215, 255].forEach((wx) => {
-        ctx.beginPath();
-        ctx.arc(wx, 318, 18, 0, Math.PI * 2);
-        ctx.fill();
-      });
-    } else if (tile.type === 'utility' && tile.id === 12) {
-      // Electric Company Glowing Lightbulb
-      ctx.fillStyle = '#facc15';
-      ctx.strokeStyle = '#111827';
-      ctx.lineWidth = 7;
-      ctx.beginPath();
-      ctx.arc(W * 0.5, 245, 58, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = '#64748b';
-      ctx.fillRect(W * 0.5 - 26, 296, 52, 34);
-      ctx.strokeRect(W * 0.5 - 26, 296, 52, 34);
-    } else if (tile.type === 'utility' && tile.id === 28) {
-      // Water Works Faucet
-      ctx.fillStyle = '#94a3b8';
-      ctx.strokeStyle = '#111827';
-      ctx.lineWidth = 7;
-      ctx.fillRect(96, 236, 168, 32);
-      ctx.strokeRect(96, 236, 168, 32);
-      ctx.fillRect(164, 192, 32, 46);
-      ctx.fillRect(128, 184, 104, 18);
-      ctx.fillRect(232, 268, 32, 34);
-      ctx.fillStyle = '#38bdf8';
-      ctx.beginPath();
-      ctx.arc(248, 326, 14, 0, Math.PI * 2);
-      ctx.fill();
-    } else if (tile.type === 'chance') {
-      // Classic Giant '?' Question Mark (Pink on bottom, Blue on top, Orange on right)
-      ctx.fillStyle = tile.color;
-      ctx.strokeStyle = '#111827';
-      ctx.lineWidth = 8;
-      ctx.font = '900 240px Georgia, serif';
-      ctx.fillText('?', W * 0.5, 315);
-      ctx.strokeText('?', W * 0.5, 315);
-    } else if (tile.type === 'chest') {
-      // Blue Community Chest overflowing with coins
-      ctx.fillStyle = '#2563eb';
-      ctx.strokeStyle = '#111827';
-      ctx.lineWidth = 7;
-      ctx.fillRect(96, 242, 168, 92);
-      ctx.strokeRect(96, 242, 168, 92);
-      ctx.fillStyle = '#facc15';
-      ctx.beginPath();
-      ctx.ellipse(W * 0.5, 240, 74, 24, 0, Math.PI, 0);
-      ctx.fill();
-      ctx.stroke();
-    } else if (tile.type === 'tax' && tile.id === 38) {
-      // Luxury Tax Diamond Ring
-      ctx.strokeStyle = '#eab308';
-      ctx.lineWidth = 14;
-      ctx.beginPath();
-      ctx.arc(W * 0.5, 275, 48, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.fillStyle = '#38bdf8';
-      ctx.strokeStyle = '#111827';
-      ctx.lineWidth = 5;
-      ctx.beginPath();
-      ctx.moveTo(W * 0.5, 182);
-      ctx.lineTo(W * 0.5 + 34, 212);
-      ctx.lineTo(W * 0.5, 236);
-      ctx.lineTo(W * 0.5 - 34, 212);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-    }
-
-    // Ownership Highlight Strip at bottom: bright colored background with bold BLACK rent font
-    if (ownerColor) {
-      ctx.fillStyle = ownerColor;
-      ctx.fillRect(10, 404, W - 20, 98);
-      ctx.strokeStyle = '#000000';
-      ctx.lineWidth = 6;
-      ctx.beginPath();
-      ctx.moveTo(5, 404);
-      ctx.lineTo(W - 5, 404);
-      ctx.stroke();
-    }
-
-    // Price or Current Rent at bottom
     const bottomTxt =
       currentRentOrPrice !== null
         ? `$${currentRentOrPrice}`
@@ -560,10 +437,229 @@ class BoardRenderer3D {
         ? `$${tile.price}`
         : tile.sub || '';
 
-    if (bottomTxt && tile.type !== 'chance' && tile.type !== 'chest') {
-      ctx.fillStyle = ownerColor ? '#000000' : '#111827';
-      ctx.font = '900 42px Inter, Arial, sans-serif';
-      ctx.fillText(bottomTxt, W * 0.5, 454, W - 24);
+    if (isSideCol) {
+      // Proportional Landscape Layout for Left (side 1) & Right (side 3) Column Tiles:
+      // Inner color band sits on the inner edge (right edge for left col, left edge for right col)
+      const bandW = 86;
+      const bandX = layout.side === 1 ? W - bandW - 10 : 10;
+      const bodyCenterX = layout.side === 1 ? (W - bandW) * 0.5 : bandW + (W - bandW) * 0.5;
+      const bodyMaxW = W - bandW - 34;
+
+      if (tile.type === 'property') {
+        ctx.fillStyle = tile.color;
+        ctx.fillRect(bandX, 10, bandW, H - 20);
+        ctx.strokeStyle = '#111827';
+        ctx.lineWidth = 8;
+        const lineX = layout.side === 1 ? bandX : bandX + bandW;
+        ctx.beginPath();
+        ctx.moveTo(lineX, 5);
+        ctx.lineTo(lineX, H - 5);
+        ctx.stroke();
+      }
+
+      // Property / Tile Name
+      ctx.fillStyle = '#111827';
+      const words = tile.name.split(' ');
+      ctx.font = '800 34px Inter, Arial, sans-serif';
+      const topY = tile.type === 'property' ? 86 : 70;
+      if (words.length === 1) {
+        ctx.fillText(tile.name, bodyCenterX, topY + 14, bodyMaxW);
+      } else if (words.length === 2) {
+        ctx.fillText(words[0], bodyCenterX, topY - 4, bodyMaxW);
+        ctx.fillText(words[1], bodyCenterX, topY + 34, bodyMaxW);
+      } else {
+        ctx.font = '800 30px Inter, Arial, sans-serif';
+        ctx.fillText(words[0], bodyCenterX, topY - 16, bodyMaxW);
+        ctx.fillText(words[1], bodyCenterX, topY + 18, bodyMaxW);
+        ctx.fillText(words.slice(2).join(' '), bodyCenterX, topY + 52, bodyMaxW);
+      }
+
+      // Artwork for Non-Street Tiles on Left/Right Columns
+      if (tile.type === 'railroad') {
+        ctx.fillStyle = '#111827';
+        ctx.fillRect(bodyCenterX - 75, 165, 150, 52);
+        ctx.fillRect(bodyCenterX + 15, 130, 56, 38);
+        ctx.fillRect(bodyCenterX - 60, 128, 24, 38);
+        [bodyCenterX - 52, bodyCenterX - 16, bodyCenterX + 20, bodyCenterX + 52].forEach((wx) => {
+          ctx.beginPath();
+          ctx.arc(wx, 226, 14, 0, Math.PI * 2);
+          ctx.fill();
+        });
+      } else if (tile.type === 'utility') {
+        ctx.fillStyle = '#facc15';
+        ctx.strokeStyle = '#111827';
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        ctx.arc(bodyCenterX, 180, 42, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      } else if (tile.type === 'chance') {
+        ctx.fillStyle = tile.color;
+        ctx.strokeStyle = '#111827';
+        ctx.lineWidth = 7;
+        ctx.font = '900 185px Georgia, serif';
+        ctx.fillText('?', bodyCenterX, 224);
+        ctx.strokeText('?', bodyCenterX, 224);
+      } else if (tile.type === 'chest') {
+        ctx.fillStyle = '#2563eb';
+        ctx.strokeStyle = '#111827';
+        ctx.lineWidth = 6;
+        ctx.fillRect(bodyCenterX - 68, 175, 136, 72);
+        ctx.strokeRect(bodyCenterX - 68, 175, 136, 72);
+        ctx.fillStyle = '#facc15';
+        ctx.beginPath();
+        ctx.ellipse(bodyCenterX, 173, 58, 18, 0, Math.PI, 0);
+        ctx.fill();
+        ctx.stroke();
+      } else if (tile.type === 'tax') {
+        ctx.strokeStyle = '#eab308';
+        ctx.lineWidth = 11;
+        ctx.beginPath();
+        ctx.arc(bodyCenterX, 195, 34, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Ownership Highlight Strip & Black Rent Font
+      if (ownerColor) {
+        const stripX = layout.side === 1 ? 10 : bandX + bandW;
+        const stripW = W - bandW - 20;
+        ctx.fillStyle = ownerColor;
+        ctx.fillRect(stripX, H - 88, stripW, 78);
+        ctx.strokeStyle = '#000000';
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.moveTo(stripX, H - 88);
+        ctx.lineTo(stripX + stripW, H - 88);
+        ctx.stroke();
+      }
+
+      if (bottomTxt && tile.type !== 'chance' && tile.type !== 'chest') {
+        ctx.fillStyle = ownerColor ? '#000000' : '#111827';
+        ctx.font = '900 38px Inter, Arial, sans-serif';
+        ctx.fillText(bottomTxt, bodyCenterX, H - 46, bodyMaxW);
+      }
+    } else {
+      // Portrait Layout for Top (side 2) & Bottom (side 0) Row Tiles
+      if (tile.type === 'property') {
+        ctx.fillStyle = tile.color;
+        ctx.fillRect(10, 10, W - 20, 104);
+        ctx.strokeStyle = '#111827';
+        ctx.lineWidth = 8;
+        ctx.beginPath();
+        ctx.moveTo(5, 114);
+        ctx.lineTo(W - 5, 114);
+        ctx.stroke();
+      }
+
+      ctx.fillStyle = '#111827';
+      const nameYStart = tile.type === 'property' ? 168 : 76;
+      const words = tile.name.split(' ');
+      ctx.font = '800 34px Inter, Arial, sans-serif';
+      if (words.length === 1) {
+        ctx.fillText(tile.name, W * 0.5, nameYStart + 18, W - 32);
+      } else if (words.length === 2) {
+        ctx.fillText(words[0], W * 0.5, nameYStart, W - 32);
+        ctx.fillText(words[1], W * 0.5, nameYStart + 40, W - 32);
+      } else {
+        ctx.font = '800 30px Inter, Arial, sans-serif';
+        ctx.fillText(words[0], W * 0.5, nameYStart - 8, W - 32);
+        ctx.fillText(words[1], W * 0.5, nameYStart + 26, W - 32);
+        ctx.fillText(words.slice(2).join(' '), W * 0.5, nameYStart + 60, W - 32);
+      }
+
+      if (tile.type === 'railroad') {
+        ctx.fillStyle = '#111827';
+        ctx.fillRect(88, 232, 184, 72);
+        ctx.fillRect(198, 184, 74, 52);
+        ctx.fillRect(108, 182, 30, 52);
+        ctx.beginPath();
+        ctx.moveTo(88, 304);
+        ctx.lineTo(62, 332);
+        ctx.lineTo(106, 332);
+        ctx.closePath();
+        ctx.fill();
+        [115, 165, 215, 255].forEach((wx) => {
+          ctx.beginPath();
+          ctx.arc(wx, 318, 18, 0, Math.PI * 2);
+          ctx.fill();
+        });
+      } else if (tile.type === 'utility' && tile.id === 12) {
+        ctx.fillStyle = '#facc15';
+        ctx.strokeStyle = '#111827';
+        ctx.lineWidth = 7;
+        ctx.beginPath();
+        ctx.arc(W * 0.5, 245, 58, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#64748b';
+        ctx.fillRect(W * 0.5 - 26, 296, 52, 34);
+        ctx.strokeRect(W * 0.5 - 26, 296, 52, 34);
+      } else if (tile.type === 'utility' && tile.id === 28) {
+        ctx.fillStyle = '#94a3b8';
+        ctx.strokeStyle = '#111827';
+        ctx.lineWidth = 7;
+        ctx.fillRect(96, 236, 168, 32);
+        ctx.strokeRect(96, 236, 168, 32);
+        ctx.fillRect(164, 192, 32, 46);
+        ctx.fillRect(128, 184, 104, 18);
+        ctx.fillRect(232, 268, 32, 34);
+        ctx.fillStyle = '#38bdf8';
+        ctx.beginPath();
+        ctx.arc(248, 326, 14, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (tile.type === 'chance') {
+        ctx.fillStyle = tile.color;
+        ctx.strokeStyle = '#111827';
+        ctx.lineWidth = 8;
+        ctx.font = '900 240px Georgia, serif';
+        ctx.fillText('?', W * 0.5, 315);
+        ctx.strokeText('?', W * 0.5, 315);
+      } else if (tile.type === 'chest') {
+        ctx.fillStyle = '#2563eb';
+        ctx.strokeStyle = '#111827';
+        ctx.lineWidth = 7;
+        ctx.fillRect(96, 242, 168, 92);
+        ctx.strokeRect(96, 242, 168, 92);
+        ctx.fillStyle = '#facc15';
+        ctx.beginPath();
+        ctx.ellipse(W * 0.5, 240, 74, 24, 0, Math.PI, 0);
+        ctx.fill();
+        ctx.stroke();
+      } else if (tile.type === 'tax' && tile.id === 38) {
+        ctx.strokeStyle = '#eab308';
+        ctx.lineWidth = 14;
+        ctx.beginPath();
+        ctx.arc(W * 0.5, 275, 48, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = '#38bdf8';
+        ctx.strokeStyle = '#111827';
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.moveTo(W * 0.5, 182);
+        ctx.lineTo(W * 0.5 + 34, 212);
+        ctx.lineTo(W * 0.5, 236);
+        ctx.lineTo(W * 0.5 - 34, 212);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      if (ownerColor) {
+        ctx.fillStyle = ownerColor;
+        ctx.fillRect(10, 404, W - 20, 98);
+        ctx.strokeStyle = '#000000';
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        ctx.moveTo(5, 404);
+        ctx.lineTo(W - 5, 404);
+        ctx.stroke();
+      }
+
+      if (bottomTxt && tile.type !== 'chance' && tile.type !== 'chest') {
+        ctx.fillStyle = ownerColor ? '#000000' : '#111827';
+        ctx.font = '900 42px Inter, Arial, sans-serif';
+        ctx.fillText(bottomTxt, W * 0.5, 454, W - 24);
+      }
     }
 
     const tex = new THREE.CanvasTexture(canvas);
@@ -576,7 +672,7 @@ class BoardRenderer3D {
   buildBoard() {
     // Classic Monopoly Dark Outer Rim Frame
     const outerBoard = new THREE.Mesh(
-      new THREE.BoxGeometry(18.1, 0.42, 18.1),
+      new THREE.BoxGeometry(18.8, 0.42, 18.8),
       new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.65 })
     );
     outerBoard.position.y = -0.14;
@@ -585,7 +681,7 @@ class BoardRenderer3D {
 
     // Center Mint-Cream Pit (12.96 x 12.96)
     const centerPlane = new THREE.Mesh(
-      new THREE.PlaneGeometry(12.96, 12.96),
+      new THREE.PlaneGeometry(13.86, 13.86),
       new THREE.MeshBasicMaterial({ map: this.createCenterBoardTexture() })
     );
     centerPlane.rotation.x = -Math.PI / 2;

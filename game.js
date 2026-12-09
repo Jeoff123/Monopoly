@@ -36,7 +36,7 @@ class GiddMonopolyGame {
       players: [
         {
           id: 'host',
-          name: 'Zahur',
+          name: 'Player 1',
           color: '#22c55e',
           cash: 1500,
           pos: 0,
@@ -55,6 +55,8 @@ class GiddMonopolyGame {
       hasRolled: false,
       doublesCount: 0,
       lastDice: [4, 5],
+      rollEventId: 0,
+      cardEvent: null,
       bailoutPool: 75,
       pendingBuyTile: null,
       auction: null,
@@ -166,6 +168,19 @@ class GiddMonopolyGame {
       }
       if (this.state.started) {
         document.getElementById('modal-lobby').classList.add('hidden');
+      }
+      if (this.state.rollEventId && this.state.rollEventId !== this._lastSeenRollEventId) {
+        this._lastSeenRollEventId = this.state.rollEventId;
+        const [d1, d2] = this.state.lastDice || [1, 1];
+        window.sfx.diceRoll();
+        this.renderer3d.rollDiceVisual(d1, d2);
+      }
+      if (this.state.cardEvent && this.state.cardEvent.id !== this._lastSeenCardEventId) {
+        this._lastSeenCardEventId = this.state.cardEvent.id;
+        this.presentCardFlip(this.state.cardEvent.deckType, {
+          title: this.state.cardEvent.title,
+          text: this.state.cardEvent.text
+        });
       }
       this.ensureClientAuctionTicker();
       this.renderLobby();
@@ -478,6 +493,8 @@ class GiddMonopolyGame {
     const isDoubles = d1 === d2;
 
     this.state.lastDice = [d1, d2];
+    this.state.rollEventId = (this.state.rollEventId || 0) + 1;
+    this._lastSeenRollEventId = this.state.rollEventId;
     window.sfx.diceRoll();
     this.renderer3d.rollDiceVisual(d1, d2);
     this.addHistory(player.color, `${this.esc(player.name)} rolled ${d1} & ${d2}`);
@@ -828,11 +845,18 @@ class GiddMonopolyGame {
     const card = this.drawFromDeck(isChest ? 'chest' : 'chance');
     this.addHistory(player.color, `${this.esc(player.name)}: ${this.esc(card.text)}`);
 
-    if (!player.isBot && (player.id === this.localPeerId || String(player.id).startsWith('local-'))) {
-      this.presentCardFlip(isChest ? 'chest' : 'chance', card);
-    } else {
-      this.renderer3d.playCardDrawAnimation(isChest ? 'chest' : 'chance', card.title, card.text);
-    }
+    const deckType = isChest ? 'chest' : 'chance';
+    this.state.cardEvent = {
+      id: Date.now() + '-' + Math.floor(Math.random() * 10000),
+      deckType,
+      title: card.title,
+      text: card.text,
+      targetPlayerId: player.id
+    };
+    this._lastSeenCardEventId = this.state.cardEvent.id;
+
+    // Show both the 3D board card draw AND the flipping card reveal on all devices
+    this.presentCardFlip(deckType, card);
 
     if (card.cash) {
       player.cash += card.cash;
@@ -1486,7 +1510,7 @@ class GiddMonopolyGame {
   }
 
   updateLocalProfile() {
-    const name = this.sanitizeName(document.getElementById('input-player-name').value, 'Zahur');
+    const name = this.sanitizeName(document.getElementById('input-player-name').value, window.net.isHost ? 'Player 1' : 'Guest');
     if (window.net.isHost) {
       const me = this.state.players.find((p) => p.id === this.localPeerId);
       if (me) {
