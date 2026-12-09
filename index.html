@@ -34,6 +34,10 @@
         </svg>
         <span>Reset camera</span>
       </button>
+      <button id="btn-reset-gfx" class="gidd-dark-btn" title="Reload 3D Board Graphics">
+        <span>🔄</span>
+        <span>Reset graphics</span>
+      </button>
       <button id="btn-touch-mode" class="gidd-dark-btn" title="Switch 1-Finger Drag between Pan & Rotate">
         <span>✋</span> <span id="lbl-touch-mode">1-Finger: Pan</span>
       </button>
@@ -90,17 +94,17 @@
 
   <!-- Bottom-Center: Fullscreen & Client/Sound Settings -->
   <footer class="hud-bottom-center">
-    <button id="btn-fullscreen" class="gidd-dark-btn large-util">
-      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
+    <button id="btn-fullscreen" class="gidd-dark-btn large-util" title="Fullscreen">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
         <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3" />
       </svg>
-      <span>Fullscreen</span>
+      <span class="util-btn-label">Fullscreen</span>
     </button>
-    <button id="btn-settings" class="gidd-dark-btn large-util">
-      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
+    <button id="btn-settings" class="gidd-dark-btn large-util" title="Client / Sound Settings">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
         <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
       </svg>
-      <span>Client/Sound Settings</span>
+      <span class="util-btn-label">Client/Sound Settings</span>
     </button>
   </footer>
 
@@ -120,8 +124,10 @@
     <div class="gidd-auction-window">
       <!-- Col 1: Property Rent Card -->
       <div class="auc-col-left">
+        <div id="auc-prop-color-bar" class="auc-color-banner"></div>
         <div class="auc-prop-header">
-          <span id="auc-prop-flag" class="auc-flag">☀️</span>
+          <span id="auc-prop-swatch" class="auc-color-swatch"></span>
+          <span id="auc-prop-flag" class="auc-flag"></span>
           <span id="auc-prop-title">Solar Company</span>
         </div>
         <div class="auc-price-strip">
@@ -298,8 +304,9 @@
       <div class="modal-bar">
         <h3>Manage Properties</h3>
         <div class="bank-supply-pills" id="bank-supply-pills">
-          <span class="supply-pill">🏠 Bank Houses: <strong id="bank-houses-left">32</strong>/32</span>
-          <span class="supply-pill">🏨 Bank Hotels: <strong id="bank-hotels-left">12</strong>/12</span>
+          <span class="supply-pill">💵 Cash: <strong id="manage-player-cash">$ 1.500</strong></span>
+          <span class="supply-pill">🏠 Houses: <strong id="bank-houses-left">32</strong>/32</span>
+          <span class="supply-pill">🏨 Hotels: <strong id="bank-hotels-left">12</strong>/12</span>
         </div>
         <button class="trade-close-x static" data-close="modal-manage">✕</button>
       </div>

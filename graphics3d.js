@@ -761,13 +761,16 @@ class BoardRenderer3D {
 
       if (!state || !state.ownerId) return;
 
-      // Detailed Classic 3D Green Houses & Red Hotels positioned cleanly on each tile's color band
-      // Side 0 (Bottom): inner band is at -Z; Side 1 (Left): +X; Side 2 (Top): +Z; Side 3 (Right): -X
+      // Detailed Classic 3D Green Houses & Red Hotels positioned strictly INSIDE each tile's color band:
+      // Side 0 (Bottom): color band is at top edge (-Z);
+      // Side 1 (Left): color band is at right inner edge (+X);
+      // Side 2 (Top): color band is at top edge (-Z), so buildings sit on the top edge inside the color box;
+      // Side 3 (Right): color band is at left inner edge (-X).
       const bandOffsets = [
-        { bx: 0, bz: -layout.d * 0.36, alongX: true,  rotY: 0 },
-        { bx: layout.w * 0.36, bz: 0,  alongX: false, rotY: Math.PI * 0.5 },
-        { bx: 0, bz: layout.d * 0.36,  alongX: true,  rotY: Math.PI },
-        { bx: -layout.w * 0.36, bz: 0, alongX: false, rotY: -Math.PI * 0.5 }
+        { bx: 0, bz: -layout.d * 0.385, alongX: true,  rotY: 0 },
+        { bx: layout.w * 0.405, bz: 0,  alongX: false, rotY: Math.PI * 0.5 },
+        { bx: 0, bz: -layout.d * 0.385, alongX: true,  rotY: 0 },
+        { bx: -layout.w * 0.405, bz: 0, alongX: false, rotY: -Math.PI * 0.5 }
       ];
       const bPos = bandOffsets[layout.side] || bandOffsets[0];
 
@@ -777,23 +780,23 @@ class BoardRenderer3D {
         const trimMat = new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0x854d0e, emissiveIntensity: 0.25 });
 
         for (let h = 0; h < state.houses; h++) {
-          const shift = (h - (state.houses - 1) / 2) * 0.31;
+          const shift = (h - (state.houses - 1) / 2) * 0.29;
           const house = new THREE.Group();
 
-          const body = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.22, 0.25), wallMat);
-          body.position.y = 0.11;
+          const body = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.20, 0.22), wallMat);
+          body.position.y = 0.10;
           body.castShadow = true;
 
-          const roof = new THREE.Mesh(new THREE.ConeGeometry(0.20, 0.17, 4), roofMat);
-          roof.position.y = 0.30;
+          const roof = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.15, 4), roofMat);
+          roof.position.y = 0.27;
           roof.rotation.y = Math.PI * 0.25;
           roof.castShadow = true;
 
-          const chimney = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.11, 0.05), roofMat);
-          chimney.position.set(0.06, 0.32, 0.04);
+          const chimney = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.10, 0.045), roofMat);
+          chimney.position.set(0.05, 0.29, 0.035);
 
-          const win = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.26), trimMat);
-          win.position.set(0, 0.12, 0);
+          const win = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.07, 0.23), trimMat);
+          win.position.set(0, 0.11, 0);
 
           house.add(body, roof, chimney, win);
           house.rotation.y = bPos.rotY;
@@ -805,26 +808,26 @@ class BoardRenderer3D {
           bGroup.add(house);
         }
       } else if (state.houses === 5) {
-        // Classic Red Monopoly Hotel with gabled roof, entrance awning & lit windows
+        // Classic Red Monopoly Hotel fitted cleanly inside the property color band
         const hotel = new THREE.Group();
         const wallMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.28 });
         const roofMat = new THREE.MeshStandardMaterial({ color: 0x7f1d1d, roughness: 0.35 });
         const goldMat = new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0xca8a04, emissiveIntensity: 0.35 });
 
-        const mainBody = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.38, 0.36), wallMat);
-        mainBody.position.y = 0.19;
+        const mainBody = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.34, 0.30), wallMat);
+        mainBody.position.y = 0.17;
         mainBody.castShadow = true;
 
-        const roofPrism = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.80, 3), roofMat);
+        const roofPrism = new THREE.Mesh(new THREE.CylinderGeometry(0.20, 0.20, 0.72, 3), roofMat);
         roofPrism.rotation.z = Math.PI * 0.5;
-        roofPrism.position.y = 0.45;
+        roofPrism.position.y = 0.40;
         roofPrism.castShadow = true;
 
-        const awning = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.06, 0.44), goldMat);
-        awning.position.set(0, 0.12, 0);
+        const awning = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.05, 0.36), goldMat);
+        awning.position.set(0, 0.11, 0);
 
-        const winBand = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.09, 0.38), goldMat);
-        winBand.position.set(0, 0.26, 0);
+        const winBand = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.08, 0.32), goldMat);
+        winBand.position.set(0, 0.23, 0);
 
         hotel.add(mainBody, roofPrism, awning, winBand);
         hotel.rotation.y = bPos.rotY;
@@ -855,8 +858,13 @@ class BoardRenderer3D {
         head.position.y = 0.6;
         base.castShadow = stem.castShadow = head.castShadow = true;
         token.add(base, stem, head);
+        token.userData.mat = mat;
+        token.userData.color = p.color;
         this.scene.add(token);
         this.tokenMeshes.set(p.id, token);
+      } else if (token.userData.mat && token.userData.color !== p.color) {
+        token.userData.mat.color.set(p.color);
+        token.userData.color = p.color;
       }
 
       token.visible = !p.bankrupt;
@@ -1055,27 +1063,43 @@ class BoardRenderer3D {
       theta: this.camSpherical.theta,
       phi: Math.min(this.camSpherical.phi, 0.58)
     };
+  }
 
-    const token = this.tokenMeshes.get(player.id);
-    if (token) {
-      // Add a temporary highlight ring around the located player's token
-      if (this._findBeacon) {
-        this.scene.remove(this._findBeacon);
-        this._findBeacon = null;
-      }
-      const ringGeo = new THREE.RingGeometry(0.45, 0.72, 32);
-      const ringMat = new THREE.MeshBasicMaterial({
-        color: new THREE.Color(player.color),
-        side: THREE.DoubleSide,
-        transparent: true,
-        opacity: 0.95
-      });
-      const ring = new THREE.Mesh(ringGeo, ringMat);
-      ring.rotation.x = -Math.PI / 2;
-      ring.position.set(token.position.x, 0.42, token.position.z);
-      this.scene.add(ring);
-      this._findBeacon = { mesh: ring, mat: ringMat, age: 0 };
+  reloadGraphics() {
+    if (this.cardAnim && this.cardAnim.mesh) {
+      this.scene.remove(this.cardAnim.mesh);
+      this.cardAnim = null;
     }
+    this.diceAnim = null;
+
+    this.tileMeshes.forEach((m) => {
+      if (m.userData?.topMat?.map) m.userData.topMat.map.dispose();
+      m.geometry?.dispose();
+      this.scene.remove(m);
+    });
+    this.buildingGroups.forEach((g) => this.scene.remove(g));
+    this.tokenMeshes.forEach((t) => this.scene.remove(t));
+    this.diceMeshes.forEach((d) => this.scene.remove(d));
+
+    // Remove remaining meshes (outer board & center plane)
+    while (this.scene.children.length > 0) {
+      this.scene.remove(this.scene.children[0]);
+    }
+
+    this.tileMeshes = [];
+    this.tileCoords = [];
+    this.ownerStrips = [];
+    this.buildingGroups = [];
+    this.tokenMeshes.clear();
+    this.diceMeshes = [];
+
+    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+
+    this.initLights();
+    this.buildBoard();
+    this.buildDice();
+    this.resetCamera(false, false);
   }
 
   resetCamera(topDown = false, smooth = true) {
@@ -1421,26 +1445,6 @@ class BoardRenderer3D {
       this.raycaster.setFromCamera(this.mouseNDC, this.camera);
       const hits = this.raycaster.intersectObjects(this.tileMeshes);
       this.onTileHover(hits.length > 0 ? hits[0].object.userData.tileIndex : null);
-    }
-
-    if (this._findBeacon) {
-      this._findBeacon.age += 1;
-      const token = this.tokenMeshes.get(
-        this._findBeacon.playerId || ''
-      );
-      const scale = 1 + Math.sin(this._findBeacon.age * 0.14) * 0.25;
-      this._findBeacon.mesh.scale.set(scale, scale, 1);
-      if (token) {
-        this._findBeacon.mesh.position.x = token.position.x;
-        this._findBeacon.mesh.position.z = token.position.z;
-      }
-      if (this._findBeacon.age > 110) {
-        this._findBeacon.mat.opacity = Math.max(0, this._findBeacon.mat.opacity - 0.05);
-        if (this._findBeacon.mat.opacity <= 0) {
-          this.scene.remove(this._findBeacon.mesh);
-          this._findBeacon = null;
-        }
-      }
     }
 
     this.renderer.render(this.scene, this.camera);

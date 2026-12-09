@@ -5,7 +5,9 @@
 class GiddMonopolyGame {
   constructor() {
     this.renderer3d = new window.BoardRenderer3D(document.getElementById('canvas-container'));
-    this.mySessionToken = 'tok-' + Math.random().toString(36).slice(2, 12);
+    const initParams = new URLSearchParams(window.location.search);
+    const initRoom = initParams.get('u') || initParams.get('room') || '';
+    this.mySessionToken = this.loadOrCreateSessionToken(initRoom);
     this.localPeerId = 'host';
     this.selectedRing = 0;
     this.moveTimer = null;
@@ -71,6 +73,52 @@ class GiddMonopolyGame {
     this.setupNetwork();
     this.renderLobby();
     this.renderAll();
+  }
+
+  getRoomStorageKey(prefix, roomCode) {
+    const clean = String(roomCode || window.net?.roomId || 'DEFAULT').trim().toUpperCase();
+    return `${prefix}_${clean}`;
+  }
+
+  loadOrCreateSessionToken(roomCode) {
+    try {
+      const key = this.getRoomStorageKey('gidd_session', roomCode);
+      let tok = localStorage.getItem(key);
+      if (!tok) {
+        tok = 'tok-' + Math.random().toString(36).slice(2, 12);
+        localStorage.setItem(key, tok);
+      }
+      return tok;
+    } catch (_) {
+      return 'tok-' + Math.random().toString(36).slice(2, 12);
+    }
+  }
+
+  saveHostSnapshot() {
+    if (!window.net?.isHost || !this.state.started || this.state.gameOver) return;
+    try {
+      const key = this.getRoomStorageKey('gidd_host_state', window.net.roomId);
+      localStorage.setItem(key, JSON.stringify(this.state));
+    } catch (_) {}
+  }
+
+  clearHostSnapshot() {
+    try {
+      const key = this.getRoomStorageKey('gidd_host_state', window.net?.roomId);
+      localStorage.removeItem(key);
+    } catch (_) {}
+  }
+
+  ensureUniquePlayerColors() {
+    const used = new Set();
+    this.state.players.forEach((p) => {
+      const lower = String(p.color || '').toLowerCase();
+      if (!lower || used.has(lower)) {
+        const free = window.RING_COLORS.find((c) => !used.has(c.toLowerCase())) || window.RING_COLORS[0];
+        p.color = free;
+      }
+      used.add(p.color.toLowerCase());
+    });
   }
 
   // Strict HTML/XSS escaping for all user-supplied names & text
@@ -159,6 +207,7 @@ class GiddMonopolyGame {
 
     window.net.onStateReceived = (newState) => {
       this.state = newState;
+      this.ensureUniquePlayerColors();
       if (!window.net.isHost) {
         const myPlayer = this.state.players.find((p) => p.sessionToken === this.mySessionToken);
         if (myPlayer) {
@@ -224,6 +273,7 @@ class GiddMonopolyGame {
 
   sendJoinRequest() {
     if (window.net.isHost) return;
+    this.mySessionToken = this.loadOrCreateSessionToken(window.net.roomId);
     this.localPeerId = window.net.getClientSenderId();
     window.net.sendAction({
       type: 'JOIN_PLAYER',
@@ -258,11 +308,14 @@ class GiddMonopolyGame {
       const guestId = typeof senderId === 'string' ? senderId : 'peer-' + Math.floor(Math.random() * 99999);
       const safeToken = typeof action.sessionToken === 'string' ? action.sessionToken.slice(0, 32) : null;
 
-      // If this guest already joined (e.g. via BroadcastChannel before PeerJS opened), bind its upgraded senderId
-      if (safeToken) {
-        const existingByToken = this.state.players.find((p) => p.sessionToken === safeToken);
+      // Resume session if the player disconnected accidentally and re-entered the same lobby before game end!
+      if (!this.state.gameOver) {
+        const existingByToken = safeToken
+          ? this.state.players.find((p) => p.sessionToken === safeToken && !p.isBot)
+          : null;
         if (existingByToken) {
           existingByToken.id = guestId;
+          this.addHistory(existingByToken.color, `${this.esc(existingByToken.name)} reconnected to the game`);
           this.broadcastState();
           return;
         }
@@ -387,9 +440,14 @@ class GiddMonopolyGame {
   }
 
   broadcastState() {
+    this.ensureUniquePlayerColors();
     this.renderLobby();
     this.renderAll();
-    if (window.net.isHost) window.net.syncState(this.state);
+    if (window.net.isHost) {
+      if (this.state.gameOver) this.clearHostSnapshot();
+      else this.saveHostSnapshot();
+      window.net.syncState(this.state);
+    }
   }
 
   getActivePlayer() {
@@ -628,7 +686,9 @@ class GiddMonopolyGame {
             if (player.cash >= tile.price + 100) {
               this.buyProperty(player.id, tile.id);
             } else {
-              this.startAuction(tile.id, 10, 6, null);
+              // Bot declines buying and leaves property unowned
+              this.state.pendingBuyTile = null;
+              this.broadcastState();
             }
           }, 550);
         }
@@ -1392,12 +1452,10 @@ class GiddMonopolyGame {
     if (!active || active.id !== playerId || this.state.isMoving || this.state.auction || this.state.gameOver) return;
     if (!forceSkipDebt && active.cash < 0) return;
 
-    // Fix #6: Ending turn with an unbought property triggers a mandatory auction
-    if (!forceSkipDebt && this.state.pendingBuyTile !== null) {
-      const unboughtTileId = this.state.pendingBuyTile;
+    // Player chose not to buy the unowned property: clear pendingBuyTile, keep it unowned, and end turn
+    if (this.state.pendingBuyTile !== null) {
+      this.state.pendingBuyTile = null;
       document.getElementById('modal-buy').classList.add('hidden');
-      this.startAuction(unboughtTileId, 10, 6, null);
-      return;
     }
 
     this.state.hasRolled = false;
@@ -1780,6 +1838,11 @@ class GiddMonopolyGame {
 
     const tile = window.BOARD_TILES[auc.tileId];
     const ctrl = this.getControlledPlayer();
+    const propColor = tile.color || '#475569';
+    const bannerEl = document.getElementById('auc-prop-color-bar');
+    const swatchEl = document.getElementById('auc-prop-swatch');
+    if (bannerEl) bannerEl.style.background = propColor;
+    if (swatchEl) swatchEl.style.background = propColor;
     document.getElementById('auc-prop-flag').textContent = '';
     document.getElementById('auc-prop-title').textContent = tile.name;
     document.getElementById('auc-base-price').textContent = `$ ${tile.price}`;
@@ -2099,6 +2162,12 @@ class GiddMonopolyGame {
     const ctrl = this.getControlledPlayer();
     if (!ctrl) return;
 
+    const cashEl = document.getElementById('manage-player-cash');
+    if (cashEl) {
+      cashEl.textContent = this.fmtCash(ctrl.cash);
+      cashEl.style.color = ctrl.cash < 0 ? '#f87171' : '#4ade80';
+    }
+
     const owned = window.BOARD_TILES.filter((t) => this.state.properties[t.id]?.ownerId === ctrl.id);
     if (owned.length === 0) {
       list.innerHTML = '<p class="muted">No properties owned yet.</p>';
@@ -2203,6 +2272,10 @@ class GiddMonopolyGame {
     };
 
     document.getElementById('btn-reset-cam').onclick = () => this.renderer3d.resetCamera(false, true);
+    document.getElementById('btn-reset-gfx').onclick = () => {
+      this.renderer3d.reloadGraphics();
+      this.renderAll();
+    };
     document.getElementById('btn-top-view').onclick = () => this.renderer3d.resetCamera(true, true);
     document.getElementById('btn-touch-mode').onclick = (e) => {
       const next = this.renderer3d.touchOneFingerMode === 'pan' ? 'rotate' : 'pan';

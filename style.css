@@ -1385,3 +1385,110 @@ body {
   border-color: var(--gidd-cyan);
   color: #7dd3fc;
 }
+
+/* Auction Property Color Banner & Swatch */
+.auc-color-banner {
+  height: 12px;
+  width: 100%;
+  border-radius: 3px;
+  background: #334155;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.auc-color-swatch {
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  flex-shrink: 0;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+}
+
+/* Mobile Responsive Layout: Stack action buttons & icon-only Fullscreen/Settings */
+@media (max-width: 768px) {
+  .hud-top-left {
+    top: 8px;
+    left: 10px;
+    gap: 6px;
+  }
+
+  .gidd-wordmark {
+    font-size: 1.55rem;
+  }
+
+  .cam-bar .gidd-dark-btn {
+    padding: 6px 9px;
+    font-size: 0.74rem;
+  }
+
+  .hud-top-right {
+    top: 8px;
+    right: 10px;
+    width: 245px;
+    gap: 5px;
+  }
+
+  .gidd-oct-avatar {
+    width: 42px;
+    height: 42px;
+  }
+
+  .gidd-oct-avatar::after {
+    width: 36px;
+    height: 36px;
+    font-size: 1.3rem;
+  }
+
+  .hud-bottom-left {
+    bottom: 10px;
+    left: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    width: 175px;
+  }
+
+  .hud-bottom-left .gidd-action-btn {
+    width: 100%;
+    padding: 9px 10px;
+    font-size: 0.78rem;
+  }
+
+  .hud-bottom-center {
+    top: 10px;
+    bottom: auto;
+    left: auto;
+    right: 264px;
+    transform: none;
+    gap: 6px;
+  }
+
+  .hud-bottom-center .util-btn-label {
+    display: none;
+  }
+
+  .hud-bottom-center .gidd-dark-btn.large-util {
+    padding: 8px;
+    width: 36px;
+    height: 36px;
+    justify-content: center;
+  }
+
+  .hud-bottom-right {
+    bottom: 10px;
+    right: 10px;
+    width: 150px;
+    height: 155px;
+  }
+
+  .gidd-auction-window {
+    grid-template-columns: 1fr;
+    max-height: 90vh;
+    overflow-y: auto;
+  }
+
+  .trade-split,
+  .gidd-own-auc-window,
+  .lobby-cols {
+    grid-template-columns: 1fr;
+  }
+}
