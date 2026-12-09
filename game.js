@@ -100,15 +100,102 @@ class MonopolyGame {
   saveHostSnapshot() {
     if (!window.net?.isHost || !this.state.started || this.state.gameOver) return;
     try {
-      const key = this.getRoomStorageKey('monopoly_host_state', window.net.roomId);
+      const roomCode = String(window.net.roomId || '').trim().toUpperCase();
+      if (!roomCode) return;
+      const key = this.getRoomStorageKey('monopoly_host_state', roomCode);
       localStorage.setItem(key, JSON.stringify(this.state));
+      localStorage.setItem('monopoly_active_host_room', roomCode);
     } catch (_) {}
+  }
+
+  restoreHostSnapshot(roomCode) {
+    try {
+      const cleanRoom = String(roomCode || window.net?.roomId || '').trim().toUpperCase();
+      if (!cleanRoom) return false;
+      const key = this.getRoomStorageKey('monopoly_host_state', cleanRoom);
+      const raw = localStorage.getItem(key);
+      if (!raw) return false;
+      const saved = JSON.parse(raw);
+      if (!saved || !saved.started || saved.gameOver || !Array.isArray(saved.players) || saved.players.length === 0) {
+        return false;
+      }
+      // Sanitize transient animation/timer states while preserving 100% of cash, properties, houses, positions & turns
+      saved.isMoving = false;
+      if (saved.auction && saved.auction.endsAt && Date.now() >= saved.auction.endsAt) {
+        saved.auction = null;
+      }
+      this.state = saved;
+      this.ensureUniquePlayerColors();
+      this._lastSeenRollEventId = this.state.rollEventId || 0;
+      this._lastSeenCardEventId = this.state.cardEvent?.id || null;
+      this._lastSeenFxEventId = this.state.fxEvent?.id || null;
+      document.getElementById('modal-lobby')?.classList.add('hidden');
+      this.addHistory('#38bdf8', 'Session restored from saved game state');
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   clearHostSnapshot() {
     try {
-      const key = this.getRoomStorageKey('monopoly_host_state', window.net?.roomId);
+      const roomCode = String(window.net?.roomId || '').trim().toUpperCase();
+      const key = this.getRoomStorageKey('monopoly_host_state', roomCode);
       localStorage.removeItem(key);
+      if (localStorage.getItem('monopoly_active_host_room') === roomCode) {
+        localStorage.removeItem('monopoly_active_host_room');
+      }
+    } catch (_) {}
+  }
+
+  saveGuestSnapshot(roomCode) {
+    if (window.net?.isHost || !this.state.started || this.state.gameOver) return;
+    try {
+      const cleanRoom = String(roomCode || window.net?.roomId || '').trim().toUpperCase();
+      if (!cleanRoom) return;
+      const key = this.getRoomStorageKey('monopoly_guest_state', cleanRoom);
+      localStorage.setItem(key, JSON.stringify({
+        state: this.state,
+        sessionToken: this.mySessionToken
+      }));
+    } catch (_) {}
+  }
+
+  restoreGuestSnapshot(roomCode) {
+    try {
+      const cleanRoom = String(roomCode || window.net?.roomId || '').trim().toUpperCase();
+      if (!cleanRoom) return false;
+      const key = this.getRoomStorageKey('monopoly_guest_state', cleanRoom);
+      const raw = localStorage.getItem(key);
+      if (!raw) return false;
+      const parsed = JSON.parse(raw);
+      const saved = parsed?.state;
+      if (!saved || !saved.started || saved.gameOver || !Array.isArray(saved.players)) return false;
+      if (parsed.sessionToken) {
+        this.mySessionToken = parsed.sessionToken;
+      }
+      saved.isMoving = false;
+      this.state = saved;
+      this.ensureUniquePlayerColors();
+      const myPlayer = this.state.players.find((p) => p.sessionToken === this.mySessionToken);
+      if (myPlayer) {
+        this.localPeerId = myPlayer.id;
+      }
+      this._lastSeenRollEventId = this.state.rollEventId || 0;
+      this._lastSeenCardEventId = this.state.cardEvent?.id || null;
+      this._lastSeenFxEventId = this.state.fxEvent?.id || null;
+      document.getElementById('modal-lobby')?.classList.add('hidden');
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  clearGuestSnapshot(roomCode) {
+    try {
+      const cleanRoom = String(roomCode || window.net?.roomId || '').trim().toUpperCase();
+      if (!cleanRoom) return;
+      localStorage.removeItem(this.getRoomStorageKey('monopoly_guest_state', cleanRoom));
     } catch (_) {}
   }
 
@@ -240,6 +327,11 @@ class MonopolyGame {
       }
       if (this.state.started) {
         document.getElementById('modal-lobby').classList.add('hidden');
+        if (this.state.gameOver) {
+          this.clearGuestSnapshot(window.net.roomId);
+        } else {
+          this.saveGuestSnapshot(window.net.roomId);
+        }
       }
       if (this.state.rollEventId && this.state.rollEventId !== this._lastSeenRollEventId) {
         this._lastSeenRollEventId = this.state.rollEventId;
@@ -248,20 +340,25 @@ class MonopolyGame {
         this.renderer3d.rollDiceVisual(d1, d2);
         const roller = this.getActivePlayer();
         if (roller && this.shouldFollowPawn(roller.id)) {
-          this.renderer3d.startFollowPawn(roller.id);
-          if (!this.state.isMoving) {
-            this.renderer3d.stopFollowPawn(750);
-          }
+          setTimeout(() => {
+            if (this.state.isMoving && this.shouldFollowPawn(roller.id)) {
+              this.renderer3d.startFollowPawn(roller.id);
+            }
+          }, 520);
         }
       } else if (wasMoving && !this.state.isMoving) {
         this.renderer3d.stopFollowPawn(750);
       }
       if (this.state.cardEvent && this.state.cardEvent.id !== this._lastSeenCardEventId) {
         this._lastSeenCardEventId = this.state.cardEvent.id;
-        this.presentCardFlip(this.state.cardEvent.deckType, {
-          title: this.state.cardEvent.title,
-          text: this.state.cardEvent.text
-        });
+        this.presentCardFlip(
+          this.state.cardEvent.deckType,
+          {
+            title: this.state.cardEvent.title,
+            text: this.state.cardEvent.text
+          },
+          this.state.cardEvent.targetPlayerId || null
+        );
       }
       if (this.state.fxEvent && this.state.fxEvent.id !== this._lastSeenFxEventId) {
         this._lastSeenFxEventId = this.state.fxEvent.id;
@@ -282,12 +379,36 @@ class MonopolyGame {
       this.handleRemoteAction(action, senderId);
     };
 
+    try {
+      const savedName = localStorage.getItem('monopoly_player_name');
+      const nameInput = document.getElementById('input-player-name');
+      if (savedName && nameInput && !nameInput.value) {
+        nameInput.value = savedName;
+        if (this.state.players[0] && this.state.players[0].id === 'host') {
+          this.state.players[0].name = this.sanitizeName(savedName, 'Player 1');
+        }
+      }
+    } catch (_) {}
+
     window.net.init();
 
     const params = new URLSearchParams(window.location.search);
     const urlRoom = params.get('u') || params.get('room');
     if (urlRoom) {
+      const cleanUrlRoom = urlRoom.trim().toUpperCase();
+      this.mySessionToken = this.loadOrCreateSessionToken(cleanUrlRoom);
+      this.restoreGuestSnapshot(cleanUrlRoom);
       document.getElementById('modal-lobby').classList.add('hidden');
+      // Also send an early join/resume request over BroadcastChannel for same-browser tab reloads
+      setTimeout(() => this.sendJoinRequest(), 250);
+    } else if (window.net.isHost) {
+      const restored = this.restoreHostSnapshot(window.net.roomId);
+      if (restored) {
+        setTimeout(() => {
+          this.broadcastState();
+          this.checkBotTurn();
+        }, 120);
+      }
     }
   }
 
@@ -345,14 +466,35 @@ class MonopolyGame {
       const guestId = typeof senderId === 'string' ? senderId : 'peer-' + Math.floor(Math.random() * 99999);
       const safeToken = typeof action.sessionToken === 'string' ? action.sessionToken.slice(0, 32) : null;
 
-      // Resume session if the player disconnected accidentally and re-entered the same lobby before game end!
+      // Resume full player session (cash, owned properties, houses, jail status, position) on reload/re-entry!
       if (!this.state.gameOver) {
-        const existingByToken = safeToken
-          ? this.state.players.find((p) => p.sessionToken === safeToken && !p.isBot)
-          : null;
-        if (existingByToken) {
-          existingByToken.id = guestId;
-          this.addHistory(existingByToken.color, `${this.esc(existingByToken.name)} reconnected to the game`);
+        const reqName = this.sanitizeName(action.name, '');
+        const existingPlayer =
+          (safeToken && this.state.players.find((p) => p.sessionToken === safeToken && !p.isBot)) ||
+          (this.state.started && reqName && this.state.players.find((p) => !p.isBot && p.id !== 'host' && p.name.toLowerCase() === reqName.toLowerCase()));
+
+        if (existingPlayer) {
+          const oldId = existingPlayer.id;
+          if (oldId !== guestId) {
+            existingPlayer.id = guestId;
+            // Migrate every owned property, pending trade, and creditor link to the reconnected peer ID
+            Object.values(this.state.properties).forEach((prop) => {
+              if (prop && prop.ownerId === oldId) prop.ownerId = guestId;
+            });
+            this.state.players.forEach((pl) => {
+              if (pl.owedTo === oldId) pl.owedTo = guestId;
+            });
+            this.state.trades.forEach((tr) => {
+              if (tr.fromId === oldId) tr.fromId = guestId;
+              if (tr.toId === oldId) tr.toId = guestId;
+            });
+            if (this.state.auction) {
+              if (this.state.auction.sellerId === oldId) this.state.auction.sellerId = guestId;
+              if (this.state.auction.highBidderId === oldId) this.state.auction.highBidderId = guestId;
+            }
+          }
+          if (safeToken) existingPlayer.sessionToken = safeToken;
+          this.addHistory(existingPlayer.color, `${this.esc(existingPlayer.name)} resumed the game`);
           this.broadcastState();
           return;
         }
@@ -613,54 +755,69 @@ class MonopolyGame {
     this.state.lastDice = [d1, d2];
     this.state.rollEventId = (this.state.rollEventId || 0) + 1;
     this._lastSeenRollEventId = this.state.rollEventId;
+    this.state.isMoving = true;
     window.sfx.diceRoll();
     this.renderer3d.rollDiceVisual(d1, d2);
-    if (this.shouldFollowPawn(player.id)) {
-      this.renderer3d.startFollowPawn(player.id);
-    }
     this.addHistory(player.color, `${this.esc(player.name)} rolled ${d1} & ${d2}`);
+    this.broadcastState();
 
-    // Official Monopoly Jail Rule:
-    // Rolling doubles in Jail frees you and moves you that roll,
-    // AND your turn ends after resolving that landing (NO extra doubles roll!).
-    if (player.inJail) {
-      if (isDoubles) {
-        player.inJail = false;
-        player.jailTurns = 0;
-        this.state.doublesCount = 0;
-        this.addHistory(player.color, `${this.esc(player.name)} rolled doubles and left Jail`);
-        this.movePlayerSteps(player, total, /* grantExtraRoll */ false);
-      } else {
-        player.jailTurns += 1;
-        if (player.jailTurns >= 3) {
-          this.debitPlayer(player, 50, null);
-          this.state.bailoutPool += 50;
-          player.inJail = false;
-          player.jailTurns = 0;
-          this.addHistory(player.color, `${this.esc(player.name)} paid $ 50 bailout and moved ${total}`);
-          this.movePlayerSteps(player, total, /* grantExtraRoll */ false);
-        } else {
-          this.state.hasRolled = true;
-          this.renderer3d.stopFollowPawn(650);
-          this.broadcastState();
-        }
-      }
-      return;
-    }
-
-    if (isDoubles) {
-      this.state.doublesCount += 1;
-      if (this.state.doublesCount >= 3) {
-        this.sendToJail(player);
-        this.state.hasRolled = true;
-        this.renderer3d.stopFollowPawn(750);
-        this.addHistory(player.color, `${this.esc(player.name)} went to Jail (3 doubles)`);
+    // Wait for the 3D dice roll animation to complete (~520ms) before moving the pawn
+    const DICE_SETTLE_MS = 520;
+    setTimeout(() => {
+      if (player.bankrupt || this.state.gameOver) {
+        this.state.isMoving = false;
         this.broadcastState();
         return;
       }
-    }
 
-    this.movePlayerSteps(player, total, /* grantExtraRoll */ isDoubles);
+      if (this.shouldFollowPawn(player.id)) {
+        this.renderer3d.startFollowPawn(player.id);
+      }
+
+      // Official Monopoly Jail Rule:
+      // Rolling doubles in Jail frees you and moves you that roll,
+      // AND your turn ends after resolving that landing (NO extra doubles roll!).
+      if (player.inJail) {
+        if (isDoubles) {
+          player.inJail = false;
+          player.jailTurns = 0;
+          this.state.doublesCount = 0;
+          this.addHistory(player.color, `${this.esc(player.name)} rolled doubles and left Jail`);
+          this.movePlayerSteps(player, total, /* grantExtraRoll */ false);
+        } else {
+          player.jailTurns += 1;
+          if (player.jailTurns >= 3) {
+            this.debitPlayer(player, 50, null);
+            this.state.bailoutPool += 50;
+            player.inJail = false;
+            player.jailTurns = 0;
+            this.addHistory(player.color, `${this.esc(player.name)} paid $ 50 bailout and moved ${total}`);
+            this.movePlayerSteps(player, total, /* grantExtraRoll */ false);
+          } else {
+            this.state.isMoving = false;
+            this.state.hasRolled = true;
+            this.renderer3d.stopFollowPawn(650);
+            this.broadcastState();
+          }
+        }
+        return;
+      }
+
+      if (isDoubles) {
+        this.state.doublesCount += 1;
+        if (this.state.doublesCount >= 3) {
+          this.sendToJail(player);
+          this.state.isMoving = false;
+          this.state.hasRolled = true;
+          this.renderer3d.stopFollowPawn(750);
+          this.addHistory(player.color, `${this.esc(player.name)} went to Jail (3 doubles)`);
+          this.broadcastState();
+          return;
+        }
+      }
+
+      this.movePlayerSteps(player, total, /* grantExtraRoll */ isDoubles);
+    }, DICE_SETTLE_MS);
   }
 
   movePlayerSteps(player, steps, grantExtraRoll = false) {
@@ -700,7 +857,7 @@ class MonopolyGame {
         this.addHistory(player.color, `${this.esc(player.name)} passed Go and collected $ 200`);
       }
       this.broadcastState();
-    }, 145);
+    }, 230);
   }
 
   sendToJail(player) {
@@ -957,7 +1114,12 @@ class MonopolyGame {
     }
   }
 
-  presentCardFlip(deckType, card) {
+  presentCardFlip(deckType, card, targetPlayerId = null) {
+    if (this._cardAutoCloseTimer) {
+      clearTimeout(this._cardAutoCloseTimer);
+      this._cardAutoCloseTimer = null;
+    }
+
     const isChest = deckType === 'chest';
     window.sfx.step();
     this.renderer3d.playCardDrawAnimation(deckType, card.title, card.text);
@@ -982,6 +1144,15 @@ class MonopolyGame {
     void inner.offsetWidth;
     inner.style.animation = '';
     document.getElementById('modal-card').classList.remove('hidden');
+
+    const ctrl = this.getControlledPlayer();
+    const isMyCard = Boolean(targetPlayerId && ctrl && ctrl.id === targetPlayerId && !ctrl.isBot);
+    if (!isMyCard) {
+      this._cardAutoCloseTimer = setTimeout(() => {
+        this._cardAutoCloseTimer = null;
+        document.getElementById('modal-card')?.classList.add('hidden');
+      }, 1000);
+    }
   }
 
   // Fix #4: Chance & Community Chest "Advance to..." cards now resolve the destination landing!
@@ -1001,7 +1172,7 @@ class MonopolyGame {
     this._lastSeenCardEventId = this.state.cardEvent.id;
 
     // Show both the 3D board card draw AND the flipping card reveal on all devices
-    this.presentCardFlip(deckType, card);
+    this.presentCardFlip(deckType, card, player.id);
 
     if (card.cash) {
       player.cash += card.cash;
@@ -1674,6 +1845,7 @@ class MonopolyGame {
 
   updateLocalProfile() {
     const name = this.sanitizeName(document.getElementById('input-player-name').value, window.net.isHost ? 'Player 1' : 'Guest');
+    try { localStorage.setItem('monopoly_player_name', name); } catch (_) {}
     if (window.net.isHost) {
       const me = this.state.players.find((p) => p.id === this.localPeerId);
       if (me) {
@@ -2543,10 +2715,13 @@ class MonopolyGame {
     document.getElementById('btn-join-room').onclick = () => {
       const code = document.getElementById('join-room-input').value.trim().toUpperCase();
       if (!code) return;
+      this.mySessionToken = this.loadOrCreateSessionToken(code);
+      this.restoreGuestSnapshot(code);
       window.net.connectToHost(code);
       document.getElementById('modal-lobby').classList.add('hidden');
       this.renderAll();
-      setTimeout(() => this.sendJoinRequest(), 1100);
+      setTimeout(() => this.sendJoinRequest(), 400);
+      setTimeout(() => this.sendJoinRequest(), 1200);
     };
 
     document.getElementById('btn-reopen-lobby').onclick = () => {

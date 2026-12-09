@@ -63,6 +63,13 @@ class NetworkManager {
       this.isHost = false;
       this.roomId = joinRoom.trim().toUpperCase();
       this.pendingJoinRoom = this.roomId;
+    } else {
+      try {
+        const savedHostRoom = localStorage.getItem('monopoly_active_host_room');
+        if (savedHostRoom && localStorage.getItem(`monopoly_host_state_${savedHostRoom}`)) {
+          this.roomId = savedHostRoom.trim().toUpperCase();
+        }
+      } catch (_) {}
     }
     this.initBroadcastChannel();
 
