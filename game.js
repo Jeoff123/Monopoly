@@ -37,7 +37,6 @@ class GiddMonopolyGame {
           inJail: false,
           jailTurns: 0,
           pardonCards: 0,
-          loan: 0,
           bankrupt: false,
           isBot: false,
           level: 0
@@ -125,8 +124,7 @@ class GiddMonopolyGame {
         inJail: false,
         jailTurns: 0,
         pardonCards: 0,
-        loan: 0,
-        bankrupt: false,
+          bankrupt: false,
         isBot: false,
         level: 0
       }
@@ -166,9 +164,6 @@ class GiddMonopolyGame {
         break;
       case 'TOGGLE_MORTGAGE':
         this.toggleMortgage(action.playerId, action.tileId);
-        break;
-      case 'TOGGLE_LOAN':
-        this.toggleLoan(action.playerId);
         break;
       case 'BAILOUT_JAIL':
         this.payJailBailout(action.playerId, action.usePardon);
@@ -247,7 +242,6 @@ class GiddMonopolyGame {
       inJail: false,
       jailTurns: 0,
       pardonCards: 0,
-      loan: 0,
       bankrupt: false,
       isBot: true,
       level: 0
@@ -269,7 +263,6 @@ class GiddMonopolyGame {
       inJail: false,
       jailTurns: 0,
       pardonCards: 0,
-      loan: 0,
       bankrupt: false,
       isBot: false,
       level: 0
@@ -657,23 +650,6 @@ class GiddMonopolyGame {
     this.renderManageModal();
   }
 
-  toggleLoan(playerId) {
-    const player = this.state.players.find((p) => p.id === playerId);
-    if (!player) return;
-    if (player.loan === 0) {
-      player.loan = 550;
-      player.cash += 500;
-      window.sfx.cash();
-      this.addHistory(player.color, `${player.name} took a $ 500 loan`);
-    } else if (player.cash >= 550) {
-      player.cash -= 550;
-      player.loan = 0;
-      window.sfx.cash();
-      this.addHistory(player.color, `${player.name} repaid $ 550 loan`);
-    }
-    this.broadcastState();
-  }
-
   payJailBailout(playerId, usePardon = false) {
     const player = this.state.players.find((p) => p.id === playerId);
     if (!player || !player.inJail) return;
@@ -776,7 +752,6 @@ class GiddMonopolyGame {
             this.buildHouse(active.id, t.id);
           }
         });
-        if (active.cash < 0 && active.loan === 0) this.toggleLoan(active.id);
         if (active.cash < 0) this.declareBankruptcy(active.id);
 
         if (this.state.hasRolled && !this.state.auction) {
@@ -930,7 +905,6 @@ class GiddMonopolyGame {
       `;
     } else {
       box.innerHTML = `
-        <button id="act-loan" class="gidd-action-btn">${ctrl.loan > 0 ? '🏦 Repay ($550)' : '🏦 Loan'}</button>
         <button id="act-props" class="gidd-action-btn">🏠 Properties</button>
         <button id="act-auction" class="gidd-action-btn" ${!canOwnAuction ? 'disabled' : ''}>🔒 Own Auction</button>
         <button id="act-roll" class="gidd-action-btn" ${!isMyTurn ? 'disabled' : ''}>🎲 Roll dice</button>
@@ -942,9 +916,6 @@ class GiddMonopolyGame {
     });
     document.getElementById('act-end')?.addEventListener('click', () => {
       window.net.sendAction({ type: 'END_TURN', playerId: ctrl.id });
-    });
-    document.getElementById('act-loan')?.addEventListener('click', () => {
-      window.net.sendAction({ type: 'TOGGLE_LOAN', playerId: ctrl.id });
     });
     document.getElementById('act-props')?.addEventListener('click', () => {
       this.renderManageModal();
