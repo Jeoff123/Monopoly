@@ -5,6 +5,7 @@
 class GiddMonopolyGame {
   constructor() {
     this.renderer3d = new window.BoardRenderer3D(document.getElementById('canvas-container'));
+    this.mySessionToken = 'tok-' + Math.random().toString(36).slice(2, 12);
     this.localPeerId = 'host';
     this.selectedRing = 0;
     this.moveTimer = null;
@@ -137,11 +138,17 @@ class GiddMonopolyGame {
       document.getElementById('hud-room-code').textContent = window.net.roomId;
     };
 
+    window.net.onPeerOpen = (id) => {
+      if (!window.net.isHost) {
+        this.localPeerId = id;
+      }
+    };
+
     window.net.onPeerConnected = (peerId) => {
       if (window.net.isHost) {
         window.net.syncState(this.state);
       } else {
-        this.localPeerId = window.net.peer?.id || this.localPeerId;
+        this.localPeerId = window.net.getClientSenderId();
         this.sendJoinRequest();
         document.getElementById('modal-lobby').classList.add('hidden');
       }
@@ -149,6 +156,14 @@ class GiddMonopolyGame {
 
     window.net.onStateReceived = (newState) => {
       this.state = newState;
+      if (!window.net.isHost) {
+        const myPlayer = this.state.players.find((p) => p.sessionToken === this.mySessionToken);
+        if (myPlayer) {
+          this.localPeerId = myPlayer.id;
+        } else {
+          this.localPeerId = window.net.getClientSenderId();
+        }
+      }
       if (this.state.started) {
         document.getElementById('modal-lobby').classList.add('hidden');
       }
@@ -190,13 +205,11 @@ class GiddMonopolyGame {
 
   sendJoinRequest() {
     if (window.net.isHost) return;
-    if (window.net.peer?.id) {
-      this.localPeerId = window.net.peer.id;
-    } else if (!this.localPeerId || this.localPeerId === 'host') {
-      this.localPeerId = 'peer-' + Math.floor(Math.random() * 99999);
-    }
+    this.localPeerId = window.net.getClientSenderId();
     window.net.sendAction({
       type: 'JOIN_PLAYER',
+      playerId: this.localPeerId,
+      sessionToken: this.mySessionToken,
       name: this.sanitizeName(document.getElementById('input-player-name').value, 'Guest'),
       ringIndex: this.selectedRing
     });
@@ -222,9 +235,21 @@ class GiddMonopolyGame {
 
     // 1. Guest Join: Host builds the guest player object itself (prevents forged cash/level/jail payloads)
     if (action.type === 'JOIN_PLAYER') {
-      if (this.state.started || this.state.players.length >= 6) return;
       if (typeof senderId === 'string' && (senderId === 'host' || senderId.startsWith('local-') || senderId.startsWith('bot-'))) return;
       const guestId = typeof senderId === 'string' ? senderId : 'peer-' + Math.floor(Math.random() * 99999);
+      const safeToken = typeof action.sessionToken === 'string' ? action.sessionToken.slice(0, 32) : null;
+
+      // If this guest already joined (e.g. via BroadcastChannel before PeerJS opened), bind its upgraded senderId
+      if (safeToken) {
+        const existingByToken = this.state.players.find((p) => p.sessionToken === safeToken);
+        if (existingByToken) {
+          existingByToken.id = guestId;
+          this.broadcastState();
+          return;
+        }
+      }
+
+      if (this.state.started || this.state.players.length >= 6) return;
       if (this.state.players.some((p) => p.id === guestId)) return;
 
       const safeName = this.sanitizeName(action.name, `Player ${this.state.players.length + 1}`);
@@ -235,6 +260,7 @@ class GiddMonopolyGame {
 
       this.state.players.push({
         id: guestId,
+        sessionToken: safeToken,
         name: safeName,
         color: uniqueColor,
         cash: 1500,
@@ -253,8 +279,10 @@ class GiddMonopolyGame {
 
     if (this.state.gameOver) return;
 
-    // Strict sender identity check for every gameplay action
-    const actorId = action.playerId;
+    // Strict sender identity check:
+    // Remote connections are bound directly to their authoritative `senderId` (conn.peer / tabClientId),
+    // while local host actions require the unforgeable `LOCAL_HOST_SENDER` Symbol.
+    const actorId = senderId === window.LOCAL_HOST_SENDER ? action.playerId : senderId;
     if (!this.isAuthorizedSender(senderId, actorId)) return;
     const actor = this.state.players.find((p) => p.id === actorId);
     if (!actor || actor.bankrupt || actor.isBot) return;
@@ -337,8 +365,13 @@ class GiddMonopolyGame {
   }
 
   getControlledPlayer() {
-    if (!window.net.isHost && window.net.peer?.id) {
-      this.localPeerId = window.net.peer.id;
+    if (!window.net.isHost) {
+      const myPlayer = this.state.players.find((p) => p.sessionToken === this.mySessionToken);
+      if (myPlayer) {
+        this.localPeerId = myPlayer.id;
+      } else {
+        this.localPeerId = window.net.getClientSenderId();
+      }
     }
     const active = this.getActivePlayer();
     if (active && !active.isBot && (active.id === this.localPeerId || String(active.id).startsWith('local-'))) {
@@ -1501,12 +1534,10 @@ class GiddMonopolyGame {
 
     if (isMyPendingBuy) {
       const tile = window.BOARD_TILES[this.state.pendingBuyTile];
-      if (tile && this._shownBuyForTurnKey !== `${this.state.turnIndex}-${tile.id}-${this.state.lastDice.join(',')}`) {
-        this._shownBuyForTurnKey = `${this.state.turnIndex}-${tile.id}-${this.state.lastDice.join(',')}`;
+      if (tile) {
         this.openBuyModal(tile);
       }
     } else {
-      this._shownBuyForTurnKey = null;
       buyModal.classList.add('hidden');
     }
 
@@ -1608,11 +1639,14 @@ class GiddMonopolyGame {
     const canBuyPending = isMyTurn && pendingTile && ctrl.cash >= pendingTile.price;
 
     if (pendingTile && isMyTurn) {
+      const nextStepBtn = this.state.hasRolled
+        ? `<button id="act-end" class="gidd-action-btn" ${inDebt ? 'disabled' : ''}>⌛ End turn</button>`
+        : `<button id="act-auction-roll" class="gidd-action-btn" ${inDebt ? 'disabled' : ''}>🔨 Auction & Roll</button>`;
       box.innerHTML = `
         <button id="act-buy-now" class="gidd-action-btn" ${!canBuyPending ? 'disabled' : ''}>💰 Buy ($${pendingTile.price})</button>
         <button id="act-auction" class="gidd-action-btn">🔨 Auction</button>
         <button id="act-props" class="gidd-action-btn">🏠 Properties</button>
-        <button id="act-end" class="gidd-action-btn" ${inDebt ? 'disabled' : ''}>${this.state.hasRolled ? '⌛ End turn' : '🎲 Roll again'}</button>
+        ${nextStepBtn}
       `;
     } else if (this.state.hasRolled) {
       const endLabel = inDebt
@@ -1642,6 +1676,11 @@ class GiddMonopolyGame {
     document.getElementById('act-buy-now')?.addEventListener('click', () => {
       if (this.state.pendingBuyTile !== null) {
         window.net.sendAction({ type: 'BUY_PROPERTY', playerId: ctrl.id, tileId: this.state.pendingBuyTile });
+      }
+    });
+    document.getElementById('act-auction-roll')?.addEventListener('click', () => {
+      if (this.state.pendingBuyTile !== null) {
+        window.net.sendAction({ type: 'START_AUCTION', playerId: ctrl.id, tileId: this.state.pendingBuyTile });
       }
     });
     document.getElementById('act-roll')?.addEventListener('click', () => {

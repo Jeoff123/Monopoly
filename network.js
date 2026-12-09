@@ -5,13 +5,16 @@ class NetworkManager {
   constructor() {
     this.peer = null;
     this.roomId = this.generateCode();
+    this.tabClientId = 'tab-' + Math.random().toString(36).slice(2, 10);
     this.isHost = true;
     this.connections = new Map();
     this.hostConn = null;
+    this.pendingJoinRoom = null;
     this.bc = null;
     this.onStateReceived = null;
     this.onActionReceived = null;
     this.onPeerConnected = null;
+    this.onPeerOpen = null;
     this.onStatusChange = null;
   }
 
@@ -27,20 +30,27 @@ class NetworkManager {
     return id === 'host' || id.startsWith('local-') || id.startsWith('bot-');
   }
 
+  getClientSenderId() {
+    if (this.peer && typeof this.peer.id === 'string' && !this.isReservedId(this.peer.id)) {
+      return this.peer.id;
+    }
+    return this.tabClientId;
+  }
+
   initBroadcastChannel() {
     if (!('BroadcastChannel' in window)) return;
     if (this.bc) {
       this.bc.close();
       this.bc = null;
     }
-    // Room-scoped BroadcastChannel prevents cross-contamination between separate rooms in open tabs
     this.bc = new BroadcastChannel(`gidd_io_sync_${this.roomId}`);
     this.bc.onmessage = (ev) => {
       const data = ev.data;
       if (!data || typeof data !== 'object') return;
-      const tabSender = typeof data.senderId === 'string' && !this.isReservedId(data.senderId)
-        ? data.senderId
-        : null;
+      const tabSender =
+        typeof data.senderId === 'string' && !this.isReservedId(data.senderId)
+          ? data.senderId
+          : null;
       this.handleMessage(data, tabSender);
     };
   }
@@ -52,6 +62,7 @@ class NetworkManager {
     if (joinRoom) {
       this.isHost = false;
       this.roomId = joinRoom.trim().toUpperCase();
+      this.pendingJoinRoom = this.roomId;
     }
     this.initBroadcastChannel();
 
@@ -64,13 +75,16 @@ class NetworkManager {
     this.peer = new Peer(desiredId, { debug: 1 });
 
     this.peer.on('open', (id) => {
-      if (!joinRoom) {
+      if (this.onPeerOpen) this.onPeerOpen(id);
+      if (!this.pendingJoinRoom) {
         this.roomId = id;
         this.isHost = true;
         this.initBroadcastChannel();
         this.updateStatus(`Room Ready (${id}) — Share link to play online`);
       } else {
-        this.connectToHost(joinRoom);
+        const target = this.pendingJoinRoom;
+        this.pendingJoinRoom = null;
+        this.connectToHost(target);
       }
     });
 
@@ -84,7 +98,15 @@ class NetworkManager {
     this.isHost = false;
     this.roomId = targetRoomId.trim().toUpperCase();
     this.initBroadcastChannel();
+
     if (!this.peer) return;
+    if (!this.peer.open) {
+      // Queue connection until PeerJS signaling server assigns our local peer ID
+      this.pendingJoinRoom = this.roomId;
+      this.updateStatus(`Initializing peer to join ${this.roomId}...`);
+      return;
+    }
+
     this.updateStatus(`Connecting to ${this.roomId}...`);
     const conn = this.peer.connect(this.roomId, { reliable: true });
     this.hostConn = conn;
@@ -92,7 +114,6 @@ class NetworkManager {
   }
 
   setupConnection(conn) {
-    // Reject any remote peer attempting to spoof reserved host/local/bot IDs
     if (this.isReservedId(conn.peer)) {
       conn.close();
       return;
@@ -145,15 +166,12 @@ class NetworkManager {
 
   sendAction(actionObj) {
     if (this.isHost) {
-      // Pass private unforgeable Symbol for local host actions
       if (this.onActionReceived) this.onActionReceived(actionObj, window.LOCAL_HOST_SENDER);
     } else if (this.hostConn && this.hostConn.open) {
       this.hostConn.send({ type: 'CLIENT_ACTION', payload: actionObj });
     } else if (this.bc) {
-      const localTabSender = actionObj?.playerId;
-      if (typeof localTabSender === 'string' && !this.isReservedId(localTabSender)) {
-        this.bc.postMessage({ type: 'CLIENT_ACTION', payload: actionObj, senderId: localTabSender });
-      }
+      const senderId = this.getClientSenderId();
+      this.bc.postMessage({ type: 'CLIENT_ACTION', payload: actionObj, senderId });
     }
   }
 
