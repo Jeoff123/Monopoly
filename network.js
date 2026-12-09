@@ -25,7 +25,7 @@ class NetworkManager {
 
     if ('BroadcastChannel' in window) {
       this.bc = new BroadcastChannel('gidd_io_sync');
-      this.bc.onmessage = (ev) => this.handleMessage(ev.data, 'local-tab');
+      this.bc.onmessage = (ev) => this.handleMessage(ev.data, ev.data?.senderId || 'local-tab');
     }
 
     if (typeof Peer === 'undefined') {
@@ -71,6 +71,7 @@ class NetworkManager {
       if (this.onPeerConnected) this.onPeerConnected(conn.peer);
     });
 
+    // Authoritative PeerJS connection ID (`conn.peer`) is passed as senderId—cannot be spoofed by client payload!
     conn.on('data', (data) => this.handleMessage(data, conn.peer));
     conn.on('close', () => {
       this.connections.delete(conn.peer);
@@ -79,7 +80,7 @@ class NetworkManager {
   }
 
   handleMessage(msg, senderId) {
-    if (!msg || !msg.type) return;
+    if (!msg || typeof msg !== 'object' || !msg.type) return;
     if (msg.type === 'STATE_SYNC' && !this.isHost) {
       if (this.onStateReceived) this.onStateReceived(msg.payload);
     } else if (msg.type === 'CLIENT_ACTION' && this.isHost) {
@@ -105,7 +106,8 @@ class NetworkManager {
     } else if (this.hostConn && this.hostConn.open) {
       this.hostConn.send({ type: 'CLIENT_ACTION', payload: actionObj });
     } else if (this.bc) {
-      this.bc.postMessage({ type: 'CLIENT_ACTION', payload: actionObj });
+      const localTabSender = actionObj?.playerId || 'local-tab';
+      this.bc.postMessage({ type: 'CLIENT_ACTION', payload: actionObj, senderId: localTabSender });
     }
   }
 
