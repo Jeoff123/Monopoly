@@ -1328,3 +1328,34 @@ body {
   0%, 100% { opacity: 0.45; transform: scale(0.9); }
   50% { opacity: 1; transform: scale(1.2); }
 }
+
+/* Bank House/Hotel Supply Pills & Manage Property Status */
+.bank-supply-pills {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.supply-pill {
+  background: #131722;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 0.74rem;
+  color: #cbd5e1;
+}
+
+.supply-pill strong {
+  color: #4ade80;
+}
+
+.gidd-cyan-mini:disabled {
+  background: #2b3242;
+  color: #64748b;
+  cursor: not-allowed;
+}
+
+.manage-hint {
+  font-size: 0.68rem;
+  color: var(--text-muted);
+}

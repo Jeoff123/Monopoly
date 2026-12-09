@@ -430,6 +430,135 @@ class GiddMonopolyGame {
     return groupTiles.every((t) => this.state.properties[t.id]?.ownerId === playerId);
   }
 
+  getGroupTiles(groupName) {
+    if (!groupName) return [];
+    return window.BOARD_TILES.filter((t) => t.group === groupName);
+  }
+
+  getBankBuildingSupply() {
+    let usedHouses = 0;
+    let usedHotels = 0;
+    Object.values(this.state.properties).forEach((p) => {
+      if (p.houses === 5) usedHotels += 1;
+      else if (p.houses > 0) usedHouses += p.houses;
+    });
+    return {
+      housesLeft: Math.max(0, 32 - usedHouses),
+      hotelsLeft: Math.max(0, 12 - usedHotels)
+    };
+  }
+
+  canBuildOnTile(playerId, tileId) {
+    const active = this.getActivePlayer();
+    const player = this.state.players.find((p) => p.id === playerId);
+    const tile = window.BOARD_TILES[tileId];
+    const prop = this.state.properties[tileId];
+
+    if (!this.state.started || !active || active.id !== playerId || this.state.auction) {
+      return { ok: false, reason: 'Your turn only' };
+    }
+    if (!player || !tile || !prop || prop.ownerId !== playerId || !tile.houseCost) {
+      return { ok: false, reason: 'Cannot build' };
+    }
+    if (!this.playerOwnsGroup(playerId, tile.group)) {
+      return { ok: false, reason: 'Need full color set' };
+    }
+
+    const groupTiles = this.getGroupTiles(tile.group);
+    if (groupTiles.some((gt) => this.state.properties[gt.id]?.mortgaged)) {
+      return { ok: false, reason: 'Unmortgage set first' };
+    }
+    if (prop.houses >= 5) {
+      return { ok: false, reason: 'Max hotel built' };
+    }
+
+    // Rule 1: Even-building rule — can only build on properties currently at the minimum level in the color group
+    const minLevel = Math.min(...groupTiles.map((gt) => this.state.properties[gt.id]?.houses || 0));
+    if (prop.houses > minLevel) {
+      return { ok: false, reason: 'Build evenly across set' };
+    }
+
+    // Rule 2: Official Bank Supply Cap (32 Houses / 12 Hotels)
+    const supply = this.getBankBuildingSupply();
+    if (prop.houses < 4 && supply.housesLeft <= 0) {
+      return { ok: false, reason: '0 bank houses left' };
+    }
+    if (prop.houses === 4 && supply.hotelsLeft <= 0) {
+      return { ok: false, reason: '0 bank hotels left' };
+    }
+
+    // Rule 6: Cash affordability check
+    if (player.cash < tile.houseCost) {
+      return { ok: false, reason: `Need $${tile.houseCost}` };
+    }
+
+    return { ok: true, reason: '' };
+  }
+
+  canSellOnTile(playerId, tileId) {
+    const active = this.getActivePlayer();
+    const player = this.state.players.find((p) => p.id === playerId);
+    const tile = window.BOARD_TILES[tileId];
+    const prop = this.state.properties[tileId];
+
+    if (!this.state.started || !active || active.id !== playerId || this.state.auction) {
+      return { ok: false, reason: 'Your turn only' };
+    }
+    if (!player || !tile || !prop || prop.ownerId !== playerId || prop.houses <= 0) {
+      return { ok: false, reason: 'No buildings' };
+    }
+
+    // Rule 5: Even-selling rule — can only sell from properties at the maximum level in the color group
+    const groupTiles = this.getGroupTiles(tile.group);
+    const maxLevel = Math.max(...groupTiles.map((gt) => this.state.properties[gt.id]?.houses || 0));
+    if (prop.houses < maxLevel) {
+      return { ok: false, reason: 'Sell evenly across set' };
+    }
+
+    // Rule 5: Downgrading a hotel (5 -> 4) requires at least 4 houses available in the bank supply
+    if (prop.houses === 5) {
+      const supply = this.getBankBuildingSupply();
+      if (supply.housesLeft < 4) {
+        return { ok: false, reason: 'Need 4 bank houses to split hotel' };
+      }
+    }
+
+    return { ok: true, reason: '' };
+  }
+
+  canMortgageTile(playerId, tileId) {
+    const active = this.getActivePlayer();
+    const player = this.state.players.find((p) => p.id === playerId);
+    const tile = window.BOARD_TILES[tileId];
+    const prop = this.state.properties[tileId];
+
+    if (!this.state.started || !active || active.id !== playerId || this.state.auction) {
+      return { ok: false, reason: 'Your turn only' };
+    }
+    if (!player || !tile || !prop || prop.ownerId !== playerId) {
+      return { ok: false, reason: 'Not owner' };
+    }
+
+    if (!prop.mortgaged) {
+      // Rule 3: Cannot mortgage a property if ANY property in its color group has buildings
+      if (tile.group) {
+        const groupTiles = this.getGroupTiles(tile.group);
+        if (groupTiles.some((gt) => (this.state.properties[gt.id]?.houses || 0) > 0)) {
+          return { ok: false, reason: 'Sell all buildings in set first' };
+        }
+      } else if (prop.houses > 0) {
+        return { ok: false, reason: 'Sell buildings first' };
+      }
+      return { ok: true, reason: '' };
+    } else {
+      const unmortgageCost = Math.floor(Math.floor(tile.price * 0.5) * 1.1);
+      if (player.cash < unmortgageCost) {
+        return { ok: false, reason: `Need $${unmortgageCost}` };
+      }
+      return { ok: true, reason: '' };
+    }
+  }
+
   presentCardFlip(deckType, card) {
     const isChest = deckType === 'chest';
     window.sfx.step();
@@ -610,47 +739,57 @@ class GiddMonopolyGame {
   }
 
   buildHouse(playerId, tileId) {
+    const check = this.canBuildOnTile(playerId, tileId);
+    if (!check.ok) return;
+
     const player = this.state.players.find((p) => p.id === playerId);
     const tile = window.BOARD_TILES[tileId];
     const prop = this.state.properties[tileId];
-    if (!player || !tile || !prop || prop.ownerId !== playerId || prop.mortgaged) return;
-    if (!tile.houseCost || !this.playerOwnsGroup(playerId, tile.group) || prop.houses >= 5 || player.cash < tile.houseCost) return;
 
     player.cash -= tile.houseCost;
     prop.houses += 1;
     window.sfx.build();
+    const builtLabel = prop.houses === 5 ? 'a hotel' : `house #${prop.houses}`;
+    this.addHistory(player.color, `${player.name} built ${builtLabel} on ${tile.name}`);
     this.broadcastState();
     this.renderManageModal();
   }
 
   sellHouse(playerId, tileId) {
+    const check = this.canSellOnTile(playerId, tileId);
+    if (!check.ok) return;
+
     const player = this.state.players.find((p) => p.id === playerId);
     const tile = window.BOARD_TILES[tileId];
     const prop = this.state.properties[tileId];
-    if (!player || !tile || !prop || prop.ownerId !== playerId || prop.houses <= 0) return;
 
+    const wasHotel = prop.houses === 5;
     prop.houses -= 1;
     player.cash += Math.floor(tile.houseCost * 0.5);
     window.sfx.cash();
+    this.addHistory(player.color, `${player.name} sold a ${wasHotel ? 'hotel' : 'house'} on ${tile.name}`);
     this.broadcastState();
     this.renderManageModal();
   }
 
   toggleMortgage(playerId, tileId) {
+    const check = this.canMortgageTile(playerId, tileId);
+    if (!check.ok) return;
+
     const player = this.state.players.find((p) => p.id === playerId);
     const tile = window.BOARD_TILES[tileId];
     const prop = this.state.properties[tileId];
-    if (!player || !tile || !prop || prop.ownerId !== playerId || prop.houses > 0) return;
 
     const half = Math.floor(tile.price * 0.5);
     if (!prop.mortgaged) {
       prop.mortgaged = true;
       player.cash += half;
+      this.addHistory(player.color, `${player.name} mortgaged ${tile.name} for $ ${half}`);
     } else {
       const cost = Math.floor(half * 1.1);
-      if (player.cash < cost) return;
       prop.mortgaged = false;
       player.cash -= cost;
+      this.addHistory(player.color, `${player.name} unmortgaged ${tile.name} for $ ${cost}`);
     }
     window.sfx.cash();
     this.broadcastState();
@@ -753,12 +892,16 @@ class GiddMonopolyGame {
       if (!this.state.hasRolled) this.executeRoll(active.id);
 
       setTimeout(() => {
-        window.BOARD_TILES.forEach((t) => {
-          const prop = this.state.properties[t.id];
-          if (prop && prop.ownerId === active.id && t.houseCost && active.cash > t.houseCost + 250) {
-            this.buildHouse(active.id, t.id);
+        let builtThisPass = true;
+        while (builtThisPass) {
+          builtThisPass = false;
+          for (const t of window.BOARD_TILES) {
+            if (t.houseCost && active.cash > t.houseCost + 250 && this.canBuildOnTile(active.id, t.id).ok) {
+              this.buildHouse(active.id, t.id);
+              builtThisPass = true;
+            }
           }
-        });
+        }
         if (active.cash < 0) this.declareBankruptcy(active.id);
 
         if (this.state.hasRolled && !this.state.auction) {
@@ -818,6 +961,9 @@ class GiddMonopolyGame {
     this.renderActionButtons();
     this.renderTradesAndHistory();
     this.renderAuctionModal();
+    if (!document.getElementById('modal-manage').classList.contains('hidden')) {
+      this.renderManageModal();
+    }
 
     // Show waiting banner on top of the live 3D board when joined before host starts
     const waitPill = document.getElementById('waiting-host-pill');
@@ -1263,6 +1409,12 @@ class GiddMonopolyGame {
   }
 
   renderManageModal() {
+    const supply = this.getBankBuildingSupply();
+    const hEl = document.getElementById('bank-houses-left');
+    const hotEl = document.getElementById('bank-hotels-left');
+    if (hEl) hEl.textContent = supply.housesLeft;
+    if (hotEl) hotEl.textContent = supply.hotelsLeft;
+
     const list = document.getElementById('manage-list');
     list.innerHTML = '';
     const ctrl = this.getControlledPlayer();
@@ -1276,7 +1428,19 @@ class GiddMonopolyGame {
 
     owned.forEach((tile) => {
       const prop = this.state.properties[tile.id];
-      const canBuild = tile.houseCost && this.playerOwnsGroup(ctrl.id, tile.group) && !prop.mortgaged;
+      const ownsSet = tile.houseCost && this.playerOwnsGroup(ctrl.id, tile.group);
+      const buildCheck = this.canBuildOnTile(ctrl.id, tile.id);
+      const sellCheck = this.canSellOnTile(ctrl.id, tile.id);
+      const mortCheck = this.canMortgageTile(ctrl.id, tile.id);
+
+      const hintText = !buildCheck.ok && ownsSet && prop.houses < 5
+        ? buildCheck.reason
+        : !mortCheck.ok && prop.houses === 0
+        ? mortCheck.reason
+        : !sellCheck.ok && prop.houses > 0
+        ? sellCheck.reason
+        : '';
+
       const item = document.createElement('div');
       item.className = 'manage-item';
       item.style.borderTop = `3px solid ${tile.color}`;
@@ -1285,10 +1449,19 @@ class GiddMonopolyGame {
           <span>${tile.name}</span>
           <span>${prop.mortgaged ? 'Mortgaged' : prop.houses === 5 ? '🏨 Hotel' : `🏠 ${prop.houses}`}</span>
         </div>
-        <div style="display:flex;gap:6px;">
-          ${canBuild && prop.houses < 5 ? `<button class="gidd-cyan-mini" data-b="${tile.id}">+ Build ($${tile.houseCost})</button>` : ''}
-          ${prop.houses > 0 ? `<button class="gidd-cyan-mini" data-s="${tile.id}">- Sell</button>` : `<button class="gidd-cyan-mini" data-m="${tile.id}">${prop.mortgaged ? 'Unmortgage' : 'Mortgage'}</button>`}
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+          ${
+            ownsSet && prop.houses < 5
+              ? `<button class="gidd-cyan-mini" data-b="${tile.id}" ${!buildCheck.ok ? 'disabled' : ''} title="${buildCheck.reason}">+ Build ($${tile.houseCost})</button>`
+              : ''
+          }
+          ${
+            prop.houses > 0
+              ? `<button class="gidd-cyan-mini" data-s="${tile.id}" ${!sellCheck.ok ? 'disabled' : ''} title="${sellCheck.reason}">- Sell ($${Math.floor(tile.houseCost * 0.5)})</button>`
+              : `<button class="gidd-cyan-mini" data-m="${tile.id}" ${!mortCheck.ok ? 'disabled' : ''} title="${mortCheck.reason}">${prop.mortgaged ? `Unmortgage ($${Math.floor(Math.floor(tile.price * 0.5) * 1.1)})` : `Mortgage (+$${Math.floor(tile.price * 0.5)})`}</button>`
+          }
         </div>
+        ${hintText ? `<div class="manage-hint">${hintText}</div>` : ''}
       `;
       list.appendChild(item);
     });
