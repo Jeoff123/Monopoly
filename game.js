@@ -8,6 +8,11 @@ class GiddMonopolyGame {
     this.renderer3d = new window.BoardRenderer3D(document.getElementById('canvas-container'));
     this.localPeerId = 'host';
     this.selectedRing = 0;
+    this.ownAuctionDraft = {
+      selectedTileId: null,
+      resetTime: 6,
+      startPrice: 0
+    };
 
     this.tradeDraft = {
       mode: 'create', // 'create' | 'review'
@@ -110,7 +115,7 @@ class GiddMonopolyGame {
         this.buyProperty(action.playerId, action.tileId);
         break;
       case 'START_AUCTION':
-        this.startAuction(action.tileId);
+        this.startAuction(action.tileId, action.startPrice ?? 10, action.resetTime ?? 6, action.sellerId ?? null);
         break;
       case 'PLACE_BID':
         this.placeBid(action.playerId, action.amount);
@@ -398,13 +403,16 @@ class GiddMonopolyGame {
 
     back.classList.toggle('chest-theme', isChest);
     front.classList.toggle('chest-theme', isChest);
-    document.getElementById('card-back-icon').textContent = isChest ? '📦' : '?';
+
+    const chestSvg = `<svg viewBox="0 0 80 56" width="68" height="48"><rect x="10" y="18" width="60" height="32" rx="3" fill="#2563eb" stroke="#111827" stroke-width="3"/><path d="M10 18 Q40 4 70 18" fill="#60a5fa" stroke="#111827" stroke-width="3"/><rect x="34" y="24" width="12" height="10" fill="#facc15" stroke="#111827" stroke-width="2"/></svg>`;
+    const mascotSvg = `<svg viewBox="0 0 80 60" width="68" height="50"><circle cx="40" cy="36" r="16" fill="#fde68a" stroke="#111827" stroke-width="3"/><rect x="22" y="18" width="36" height="5" fill="#111827"/><rect x="28" y="4" width="24" height="15" fill="#111827"/><ellipse cx="40" cy="41" rx="11" ry="4.5" fill="#ffffff" stroke="#111827" stroke-width="2"/></svg>`;
+
+    document.getElementById('card-back-art').innerHTML = isChest ? chestSvg : '?';
     document.getElementById('card-back-label').textContent = isChest ? 'COMMUNITY CHEST' : 'CHANCE';
-    document.getElementById('card-title').textContent = isChest ? '📦 COMMUNITY CHEST' : '❓ CHANCE';
-    document.getElementById('card-emoji').textContent = isChest ? '💰' : '🎩';
+    document.getElementById('card-title').textContent = isChest ? 'COMMUNITY CHEST' : 'CHANCE';
+    document.getElementById('card-svg-art').innerHTML = isChest ? chestSvg : mascotSvg;
     document.getElementById('card-text').textContent = card.text;
 
-    // Restart CSS 3D flip keyframes cleanly
     inner.style.animation = 'none';
     void inner.offsetWidth;
     inner.style.animation = '';
@@ -470,19 +478,25 @@ class GiddMonopolyGame {
     this.broadcastState();
   }
 
-  startAuction(tileId) {
+  startAuction(tileId, customStartPrice = 10, customResetTime = 6, sellerId = null) {
     const tile = window.BOARD_TILES[tileId];
     if (!tile) return;
     this.state.pendingBuyTile = null;
     document.getElementById('modal-buy').classList.add('hidden');
+    document.getElementById('modal-own-auction').classList.add('hidden');
+
+    const resetSec = Number(customResetTime) || 6;
+    const initBid = Math.max(0, Number(customStartPrice) || 0);
 
     this.state.auction = {
       tileId,
-      highBid: 10,
+      sellerId,
+      highBid: initBid,
       highBidderId: null,
       highBidderName: 'No bidder yet',
-      highBidderColor: '#64748b',
-      timeLeft: 8
+      highBidderColor: '#3898c9',
+      resetTime: resetSec,
+      timeLeft: resetSec
     };
     this.broadcastState();
 
@@ -496,16 +510,17 @@ class GiddMonopolyGame {
         if (
           p.isBot &&
           !p.bankrupt &&
+          p.id !== this.state.auction.sellerId &&
           this.state.auction.highBidderId !== p.id &&
-          this.state.auction.highBid < tile.price * 0.9 &&
-          p.cash > this.state.auction.highBid + 40 &&
-          Math.random() < 0.28
+          this.state.auction.highBid < tile.price * 0.95 &&
+          p.cash > this.state.auction.highBid + 30 &&
+          Math.random() < 0.3
         ) {
           this.state.auction.highBid += 10;
           this.state.auction.highBidderId = p.id;
           this.state.auction.highBidderName = p.name;
           this.state.auction.highBidderColor = p.color;
-          this.state.auction.timeLeft = 5;
+          this.state.auction.timeLeft = this.state.auction.resetTime;
         }
       });
 
@@ -529,7 +544,7 @@ class GiddMonopolyGame {
     this.state.auction.highBidderId = player.id;
     this.state.auction.highBidderName = player.name;
     this.state.auction.highBidderColor = player.color;
-    this.state.auction.timeLeft = 5;
+    this.state.auction.timeLeft = this.state.auction.resetTime || 6;
     window.sfx.step();
     this.broadcastState();
   }
@@ -542,6 +557,10 @@ class GiddMonopolyGame {
       const winner = this.state.players.find((p) => p.id === auc.highBidderId);
       if (winner) {
         winner.cash -= auc.highBid;
+        if (auc.sellerId) {
+          const seller = this.state.players.find((p) => p.id === auc.sellerId);
+          if (seller) seller.cash += auc.highBid;
+        }
         this.state.properties[auc.tileId] = { ownerId: winner.id, houses: 0, mortgaged: false };
         window.sfx.cash();
         this.addHistory(winner.color, `${winner.name} won ${tile.name} in auction for $ ${auc.highBid}`);
@@ -843,26 +862,26 @@ class GiddMonopolyGame {
 
     const isMyTurn = active.id === ctrl.id && !active.isBot && !this.state.auction;
 
+    const ownsAny = window.BOARD_TILES.some((t) => this.state.properties[t.id]?.ownerId === ctrl.id);
+    const canOwnAuction = ownsAny || this.state.pendingBuyTile !== null;
+
     if (this.state.hasRolled) {
-      // Exact gidd.io post-roll bar: [Own Auction] [End turn]
       box.innerHTML = `
-        <button id="act-auction" class="gidd-action-btn" ${this.state.pendingBuyTile === null ? 'disabled' : ''}>🔒 Own Auction</button>
+        <button id="act-auction" class="gidd-action-btn" ${!canOwnAuction ? 'disabled' : ''}>🔒 Own Auction</button>
         <button id="act-end" class="gidd-action-btn" ${!isMyTurn ? 'disabled' : ''}>⌛ End turn</button>
       `;
     } else if (ctrl.inJail) {
-      // Exact gidd.io jail bar: [Buy out for $50] [Use pardon card] [Own Auction] [Roll dice]
       box.innerHTML = `
         <button id="act-bailout" class="gidd-action-btn" ${!isMyTurn || ctrl.cash < 50 ? 'disabled' : ''}>💳 Buy out for $50</button>
         <button id="act-pardon" class="gidd-action-btn dark-variant" ${!isMyTurn || ctrl.pardonCards <= 0 ? 'disabled' : ''}>🎫 Use pardon card</button>
-        <button id="act-auction" class="gidd-action-btn" disabled>🔒 Own Auction</button>
+        <button id="act-auction" class="gidd-action-btn" ${!canOwnAuction ? 'disabled' : ''}>🔒 Own Auction</button>
         <button id="act-roll" class="gidd-action-btn" ${!isMyTurn ? 'disabled' : ''}>🎲 Roll dice</button>
       `;
     } else {
-      // Standard pre-roll bar: [Loan] [Properties] [Own Auction] [Roll dice]
       box.innerHTML = `
         <button id="act-loan" class="gidd-action-btn">${ctrl.loan > 0 ? '🏦 Repay ($550)' : '🏦 Loan'}</button>
         <button id="act-props" class="gidd-action-btn">🏠 Properties</button>
-        <button id="act-auction" class="gidd-action-btn" ${this.state.pendingBuyTile === null ? 'disabled' : ''}>🔒 Own Auction</button>
+        <button id="act-auction" class="gidd-action-btn" ${!canOwnAuction ? 'disabled' : ''}>🔒 Own Auction</button>
         <button id="act-roll" class="gidd-action-btn" ${!isMyTurn ? 'disabled' : ''}>🎲 Roll dice</button>
       `;
     }
@@ -881,9 +900,7 @@ class GiddMonopolyGame {
       document.getElementById('modal-manage').classList.remove('hidden');
     });
     document.getElementById('act-auction')?.addEventListener('click', () => {
-      if (this.state.pendingBuyTile !== null) {
-        window.net.sendAction({ type: 'START_AUCTION', tileId: this.state.pendingBuyTile });
-      }
+      this.openOwnAuctionModal();
     });
     document.getElementById('act-bailout')?.addEventListener('click', () => {
       window.net.sendAction({ type: 'BAILOUT_JAIL', playerId: ctrl.id, usePardon: false });
@@ -936,7 +953,10 @@ class GiddMonopolyGame {
     document.getElementById('auc-hotel-val').textContent = tile.houseCost ? `$ ${tile.houseCost}` : '-';
     document.getElementById('auc-rent-table').innerHTML = this.buildRentTableHTML(tile);
 
-    document.getElementById('auc-timer-fill').style.width = `${(auc.timeLeft / 8) * 100}%`;
+    const barEl = document.getElementById('auc-timer-fill');
+    barEl.style.width = `${(auc.timeLeft / (auc.resetTime || 6)) * 100}%`;
+    barEl.classList.toggle('has-bidder', Boolean(auc.highBidderId));
+    barEl.style.setProperty('--bidder-bar-color', auc.highBidderColor || '#facc15');
     document.getElementById('auc-sec-left').textContent = auc.timeLeft;
     document.getElementById('auc-bidder-avatar').style.setProperty('--ring', auc.highBidderColor);
     document.getElementById('auc-bidder-name').textContent = auc.highBidderName;
@@ -1154,6 +1174,64 @@ class GiddMonopolyGame {
     }
   }
 
+  openOwnAuctionModal() {
+    const ctrl = this.getControlledPlayer();
+    if (!ctrl) return;
+    const owned = window.BOARD_TILES.filter((t) => this.state.properties[t.id]?.ownerId === ctrl.id);
+    if (owned.length === 0) {
+      if (this.state.pendingBuyTile !== null) {
+        window.net.sendAction({ type: 'START_AUCTION', tileId: this.state.pendingBuyTile });
+      }
+      return;
+    }
+
+    this.ownAuctionDraft = {
+      selectedTileId: owned[0].id,
+      resetTime: 6,
+      startPrice: 0
+    };
+    this.renderOwnAuctionModal();
+    document.getElementById('modal-own-auction').classList.remove('hidden');
+  }
+
+  renderOwnAuctionModal() {
+    const ctrl = this.getControlledPlayer();
+    if (!ctrl) return;
+    const owned = window.BOARD_TILES.filter((t) => this.state.properties[t.id]?.ownerId === ctrl.id);
+    const list = document.getElementById('own-auc-prop-list');
+    list.innerHTML = '';
+
+    owned.forEach((tile) => {
+      const prop = this.state.properties[tile.id] || { houses: 0 };
+      const isSelected = this.ownAuctionDraft.selectedTileId === tile.id;
+      const card = document.createElement('div');
+      card.className = 'trade-prop-card' + (isSelected ? ' selected' : '');
+      card.innerHTML = `
+        <div class="tp-left">
+          <div class="tp-top">
+            <span style="display:inline-block;width:14px;height:14px;border-radius:2px;background:${tile.color}"></span>
+            <span>${tile.name}</span>
+          </div>
+          <div class="tp-houses">🏠 ${prop.houses}</div>
+        </div>
+        <div class="tp-price">$ ${tile.price}</div>
+      `;
+      card.onclick = () => {
+        this.ownAuctionDraft.selectedTileId = tile.id;
+        this.renderOwnAuctionModal();
+      };
+      list.appendChild(card);
+    });
+
+    document.querySelectorAll('#own-auc-time-btns .reset-time-btn').forEach((btn) => {
+      btn.classList.toggle('active', Number(btn.dataset.sec) === this.ownAuctionDraft.resetTime);
+    });
+
+    const slider = document.getElementById('own-auc-price-slider');
+    slider.value = this.ownAuctionDraft.startPrice;
+    document.getElementById('own-auc-price-lbl').textContent = this.fmtCash(this.ownAuctionDraft.startPrice);
+  }
+
   renderManageModal() {
     const list = document.getElementById('manage-list');
     list.innerHTML = '';
@@ -1254,44 +1332,34 @@ class GiddMonopolyGame {
       this.renderer3d.zoomAtScreenPoint(window.innerWidth * 0.5, window.innerHeight * 0.5, 1.28);
     };
 
-    // Showcase 1–4 Green Houses & Red Hotels across all 4 edges of the board
-    document.getElementById('btn-preview-buildings').onclick = () => {
-      const ownerId = this.state.players[0]?.id || 'host';
-      const sampleBuilds = {
-        1: 1,  // Mediterranean Ave: 1 Green House
-        3: 2,  // Baltic Ave: 2 Green Houses
-        6: 3,  // Oriental Ave: 3 Green Houses
-        9: 4,  // Connecticut Ave: 4 Green Houses
-        11: 5, // St. Charles Place: Red Hotel
-        18: 3, // Tennessee Ave: 3 Green Houses
-        19: 5, // New York Ave: Red Hotel
-        21: 2, // Kentucky Ave: 2 Green Houses
-        24: 5, // Illinois Ave: Red Hotel
-        31: 4, // Pacific Ave: 4 Green Houses
-        37: 5, // Park Place: Red Hotel
-        39: 5  // Boardwalk: Red Hotel
+    // Create own auction controls
+    document.querySelectorAll('#own-auc-time-btns .reset-time-btn').forEach((btn) => {
+      btn.onclick = () => {
+        this.ownAuctionDraft.resetTime = Number(btn.dataset.sec);
+        this.renderOwnAuctionModal();
       };
-      Object.entries(sampleBuilds).forEach(([tid, houses]) => {
-        this.state.properties[Number(tid)] = { ownerId, houses, mortgaged: false };
-      });
-      window.sfx.build();
-      this.broadcastState();
-      // Zoom smoothly toward Boardwalk & Park Place so the houses & red hotels are clearly visible
-      this.renderer3d.goalTarget = new THREE.Vector3(5.2, 0, 2.2);
-      this.renderer3d.goalSpherical = { radius: 13.5, theta: Math.PI * 0.5, phi: 0.58 };
+    });
+
+    document.getElementById('own-auc-price-slider').oninput = (e) => {
+      this.ownAuctionDraft.startPrice = Number(e.target.value);
+      document.getElementById('own-auc-price-lbl').textContent = this.fmtCash(this.ownAuctionDraft.startPrice);
     };
 
-    // Showcase alternating Community Chest & Chance 3D Card Draw + Flip Animation
-    let nextDemoChest = false;
-    document.getElementById('btn-preview-cards').onclick = () => {
-      nextDemoChest = !nextDemoChest;
-      const deckType = nextDemoChest ? 'chest' : 'chance';
-      const pool = window.CHANCE_CARDS.filter((c) =>
-        nextDemoChest ? c.title.includes('COMMUNITY') : c.title.includes('CHANCE')
-      );
-      const card = pool[Math.floor(Math.random() * pool.length)];
-      this.presentCardFlip(deckType, card);
+    document.getElementById('btn-conduct-own-auc').onclick = () => {
+      const ctrl = this.getControlledPlayer();
+      if (!ctrl || this.ownAuctionDraft.selectedTileId === null) return;
+      window.net.sendAction({
+        type: 'START_AUCTION',
+        tileId: this.ownAuctionDraft.selectedTileId,
+        startPrice: this.ownAuctionDraft.startPrice,
+        resetTime: this.ownAuctionDraft.resetTime,
+        sellerId: ctrl.id
+      });
     };
+
+    const closeOwnAuc = () => document.getElementById('modal-own-auction').classList.add('hidden');
+    document.getElementById('btn-close-own-auc-x').onclick = closeOwnAuc;
+    document.getElementById('btn-close-own-auc-pill').onclick = closeOwnAuc;
     document.getElementById('btn-lobby-open').onclick = () => document.getElementById('modal-lobby').classList.remove('hidden');
 
     document.getElementById('input-player-name').oninput = () => this.updateLocalProfile();

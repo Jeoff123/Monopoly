@@ -1061,94 +1061,236 @@ body {
   color: var(--text-muted);
 }
 
-/* 3D Flipping Monopoly Chance / Community Chest Card */
-.monopoly-card-flip-stage {
-  perspective: 1100px;
-  width: 340px;
-  height: 230px;
+
+/* Dynamic Bidder Color on Auction Countdown Bar */
+.auc-progress-bar.has-bidder {
+  background: var(--bidder-bar-color, #facc15);
 }
 
-.monopoly-card-inner {
+/* Exact gidd.io "Create own auction" Split-Pane Modal */
+.gidd-own-auc-wrap {
+  width: 100%;
+  max-width: 900px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+}
+
+.gidd-own-auc-window {
+  width: 100%;
+  background: #1a1f2c;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 4px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  min-height: 360px;
+  position: relative;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.78);
+}
+
+.own-auc-left {
+  padding: 18px 20px;
+  border-right: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+}
+
+.own-auc-right {
+  padding: 20px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.own-auc-title {
+  font-size: 1.15rem;
+  font-weight: 600;
+  color: #f8fafc;
+}
+
+.own-auc-desc {
+  font-size: 0.84rem;
+  line-height: 1.45;
+  color: #cbd5e1;
+}
+
+.own-auc-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.own-auc-field label {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+
+.reset-time-group {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.reset-time-btn {
+  background: #ffffff;
+  color: #0f172a;
+  border: none;
+  border-radius: 3px;
+  padding: 8px 0;
+  font-size: 0.85rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.14s, color 0.14s;
+}
+
+.reset-time-btn.active {
+  background: var(--gidd-cyan);
+  color: #ffffff;
+}
+
+.gidd-close-pill {
+  background: rgba(24, 28, 38, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #e2e8f0;
+  padding: 10px 26px;
+  border-radius: 999px;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+}
+
+.gidd-close-pill:hover {
+  background: #252b38;
+}
+
+/* Authentic Printed Monopoly Chance / Community Chest Card */
+.real-card-stage {
+  perspective: 1200px;
+  width: 380px;
+  height: 235px;
+}
+
+.real-card-inner {
   position: relative;
   width: 100%;
   height: 100%;
   transform-style: preserve-3d;
-  animation: cardFlipReveal 0.75s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: realCardDrawFlip 0.82s cubic-bezier(0.2, 0.88, 0.32, 1) forwards;
 }
 
-@keyframes cardFlipReveal {
-  0%   { transform: scale(0.45) rotateY(180deg) rotateZ(-14deg); opacity: 0; }
-  55%  { transform: scale(1.05) rotateY(90deg) rotateZ(4deg); opacity: 1; }
-  100% { transform: scale(1) rotateY(0deg) rotateZ(0deg); opacity: 1; }
+@keyframes realCardDrawFlip {
+  0%   { transform: translateY(90px) scale(0.35) rotateY(180deg) rotateZ(-28deg); opacity: 0; }
+  45%  { transform: translateY(-12px) scale(0.95) rotateY(90deg) rotateZ(-6deg); opacity: 1; }
+  100% { transform: translateY(0) scale(1) rotateY(0deg) rotateZ(0deg); opacity: 1; }
 }
 
-.monopoly-card-face {
+.real-card-face {
   position: absolute;
   inset: 0;
   backface-visibility: hidden;
-  border-radius: 8px;
-  box-shadow: 0 22px 55px rgba(0, 0, 0, 0.75);
+  border-radius: 6px;
+  padding: 10px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.78);
+}
+
+.real-card-face.back {
+  transform: rotateY(180deg);
+  background: #f97316;
+  color: #ffffff;
+}
+
+.real-card-face.back.chest-theme {
+  background: #2563eb;
+}
+
+.real-card-face.back .real-card-border {
+  width: 100%;
+  height: 100%;
+  border: 3px dashed rgba(255, 255, 255, 0.85);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+.real-back-art {
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 5rem;
+  font-weight: 900;
+  line-height: 1;
+}
+
+.real-back-label {
+  font-size: 0.95rem;
+  font-weight: 800;
+  letter-spacing: 2px;
+}
+
+.real-card-face.front {
+  background: #fbf8e8;
+  color: #111827;
+}
+
+.real-card-face.front .real-card-border {
+  width: 100%;
+  height: 100%;
+  border: 3px solid #c2410c;
+  padding: 12px 16px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: space-between;
-  padding: 16px 20px;
-}
-
-.monopoly-card-face.back {
-  transform: rotateY(180deg);
-  background: #f97316;
-  border: 6px solid #ffffff;
-  color: #ffffff;
-  justify-content: center;
-  gap: 8px;
-}
-
-.monopoly-card-face.back.chest-theme {
-  background: #2563eb;
-}
-
-.card-back-glyph {
-  font-size: 4.2rem;
-  font-weight: 900;
-  font-family: Georgia, serif;
-}
-
-.card-back-title {
-  font-size: 1.05rem;
-  font-weight: 800;
-  letter-spacing: 1.5px;
-}
-
-.monopoly-card-face.front {
-  background: #fefce8;
-  border: 6px solid #c2410c;
-  color: #111827;
   text-align: center;
 }
 
-.monopoly-card-face.front.chest-theme {
+.real-card-face.front.chest-theme .real-card-border {
   border-color: #1d4ed8;
 }
 
-.card-front-banner {
-  font-size: 0.86rem;
+.real-front-header {
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 0.92rem;
   font-weight: 900;
-  letter-spacing: 1px;
+  letter-spacing: 2px;
   color: #c2410c;
 }
 
-.monopoly-card-face.front.chest-theme .card-front-banner {
+.real-card-face.front.chest-theme .real-front-header {
   color: #1d4ed8;
 }
 
-.card-front-art {
-  font-size: 2.3rem;
+.real-front-svg {
+  height: 54px;
+  display: grid;
+  place-items: center;
 }
 
-.card-front-desc {
-  font-size: 0.92rem;
+.real-front-body {
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 0.95rem;
   font-weight: 700;
-  line-height: 1.38;
-  color: #1e293b;
+  line-height: 1.35;
+  color: #111827;
+}
+
+.real-card-ok-btn {
+  background: #111827;
+  color: #fbf8e8;
+  border: none;
+  border-radius: 3px;
+  padding: 6px 26px;
+  font-size: 0.78rem;
+  font-weight: 800;
+  letter-spacing: 1px;
+  cursor: pointer;
+}
+
+.real-card-ok-btn:hover {
+  background: #334155;
 }

@@ -540,15 +540,15 @@ class BoardRenderer3D {
       ctx.stroke();
     }
 
-    // Ownership Highlight Strip at bottom if bought by a player
+    // Ownership Highlight Strip at bottom: bright colored background with bold BLACK rent font
     if (ownerColor) {
       ctx.fillStyle = ownerColor;
-      ctx.fillRect(10, 412, W - 20, 90);
-      ctx.strokeStyle = '#111827';
+      ctx.fillRect(10, 404, W - 20, 98);
+      ctx.strokeStyle = '#000000';
       ctx.lineWidth = 6;
       ctx.beginPath();
-      ctx.moveTo(5, 412);
-      ctx.lineTo(W - 5, 412);
+      ctx.moveTo(5, 404);
+      ctx.lineTo(W - 5, 404);
       ctx.stroke();
     }
 
@@ -561,9 +561,9 @@ class BoardRenderer3D {
         : tile.sub || '';
 
     if (bottomTxt && tile.type !== 'chance' && tile.type !== 'chest') {
-      ctx.fillStyle = ownerColor ? '#ffffff' : '#111827';
-      ctx.font = '800 38px Inter, Arial, sans-serif';
-      ctx.fillText(bottomTxt, W * 0.5, 458, W - 24);
+      ctx.fillStyle = ownerColor ? '#000000' : '#111827';
+      ctx.font = '900 42px Inter, Arial, sans-serif';
+      ctx.fillText(bottomTxt, W * 0.5, 454, W - 24);
     }
 
     const tex = new THREE.CanvasTexture(canvas);
@@ -622,6 +622,18 @@ class BoardRenderer3D {
     });
   }
 
+  toBrightOwnerBg(hex) {
+    const brightMap = {
+      '#22c55e': '#4ade80', // Bright Neon Green
+      '#eab308': '#fde047', // Bright Lemon Yellow
+      '#38bdf8': '#7dd3fc', // Bright Sky Cyan
+      '#ef4444': '#fb7185', // Bright Coral Pink/Red
+      '#a855f7': '#d8b4fe', // Bright Lavender
+      '#ec4899': '#f9a8d4'  // Bright Rose
+    };
+    return brightMap[hex.toLowerCase()] || '#fde047';
+  }
+
   updatePropertyVisuals(propertiesState, players, getRentFn) {
     window.BOARD_TILES.forEach((tile, idx) => {
       const state = propertiesState[idx];
@@ -636,7 +648,8 @@ class BoardRenderer3D {
       if (state && state.ownerId) {
         const owner = players.find((p) => p.id === state.ownerId);
         if (owner) {
-          ownerColor = state.mortgaged ? '#64748b' : owner.color;
+          // Bright high-luminance owner background so black rent text is razor-sharp
+          ownerColor = state.mortgaged ? '#cbd5e1' : this.toBrightOwnerBg(owner.color);
           displayAmt = getRentFn ? getRentFn(tile, state) : tile.price;
         }
       }
@@ -823,40 +836,49 @@ class BoardRenderer3D {
       ? new THREE.Vector3(-3.55, 0.44, -3.50)
       : new THREE.Vector3(3.45, 0.44, 3.40);
 
-    // Back texture (Blue Community Chest or Orange Chance '?')
+    // Authentic Printed Card Back (Blue Community Chest illustration or Orange Chance '?')
     const backCanvas = document.createElement('canvas');
     backCanvas.width = 512;
     backCanvas.height = 320;
     const bctx = backCanvas.getContext('2d');
-    bctx.fillStyle = isChest ? '#3b82f6' : '#f97316';
+    bctx.fillStyle = isChest ? '#2563eb' : '#f97316';
     bctx.fillRect(0, 0, 512, 320);
     bctx.strokeStyle = '#ffffff';
-    bctx.lineWidth = 14;
-    bctx.strokeRect(12, 12, 488, 296);
+    bctx.lineWidth = 8;
+    bctx.setLineDash([12, 8]);
+    bctx.strokeRect(16, 16, 480, 288);
+    bctx.setLineDash([]);
     bctx.fillStyle = '#ffffff';
     bctx.textAlign = 'center';
     bctx.textBaseline = 'middle';
-    bctx.font = '900 130px Georgia, serif';
-    bctx.fillText(isChest ? '📦' : '?', 256, 132);
-    bctx.font = '800 32px Inter, sans-serif';
-    bctx.fillText(isChest ? 'COMMUNITY CHEST' : 'CHANCE', 256, 248);
+    if (isChest) {
+      bctx.fillRect(196, 95, 120, 68);
+      bctx.fillStyle = '#facc15';
+      bctx.fillRect(244, 118, 24, 18);
+      bctx.fillStyle = '#ffffff';
+    } else {
+      bctx.font = '900 155px Georgia, serif';
+      bctx.fillText('?', 256, 134);
+    }
+    bctx.font = '800 30px Georgia, serif';
+    bctx.fillText(isChest ? 'COMMUNITY CHEST' : 'CHANCE', 256, 250);
     const backTex = new THREE.CanvasTexture(backCanvas);
 
-    // Front texture (Classic cream Monopoly instruction card)
+    // Authentic Printed Cream Monopoly Card Front
     const frontCanvas = document.createElement('canvas');
     frontCanvas.width = 512;
     frontCanvas.height = 320;
     const fctx = frontCanvas.getContext('2d');
-    fctx.fillStyle = '#fefce8';
+    fctx.fillStyle = '#fbf8e8';
     fctx.fillRect(0, 0, 512, 320);
     fctx.strokeStyle = isChest ? '#1d4ed8' : '#c2410c';
-    fctx.lineWidth = 16;
-    fctx.strokeRect(10, 10, 492, 300);
+    fctx.lineWidth = 10;
+    fctx.strokeRect(14, 14, 484, 292);
 
     fctx.fillStyle = isChest ? '#1d4ed8' : '#c2410c';
-    fctx.font = '900 30px Inter, sans-serif';
+    fctx.font = '900 28px Georgia, serif';
     fctx.textAlign = 'center';
-    fctx.fillText(isChest ? 'COMMUNITY CHEST' : 'CHANCE', 256, 56);
+    fctx.fillText(isChest ? 'COMMUNITY CHEST' : 'CHANCE', 256, 54);
 
     // Wrap instruction text cleanly
     fctx.fillStyle = '#111827';

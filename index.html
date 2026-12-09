@@ -39,12 +39,7 @@
       </button>
       <button id="btn-zoom-in" class="gidd-dark-btn icon-only" title="Zoom In">＋</button>
       <button id="btn-zoom-out" class="gidd-dark-btn icon-only" title="Zoom Out">－</button>
-      <button id="btn-preview-buildings" class="gidd-dark-btn" title="Showcase 3D Houses & Red Hotels on the Board">
-        <span>🏘️</span> <span>Preview Houses/Hotels</span>
-      </button>
-      <button id="btn-preview-cards" class="gidd-dark-btn" title="Draw & Flip Community Chest / Chance Card">
-        <span>🃏</span> <span>Draw Card</span>
-      </button>
+
       <button id="btn-lobby-open" class="gidd-dark-btn room-pill" title="Multiplayer Room & Bots">
         <span>🌐</span> <span id="hud-room-code">ZRHSTN</span>
       </button>
@@ -172,6 +167,53 @@
     </div>
   </div>
 
+
+  <!-- MODAL 1B: Exact gidd.io "Create own auction" Window -->
+  <div id="modal-own-auction" class="gidd-overlay hidden">
+    <div class="gidd-own-auc-wrap">
+      <div class="gidd-own-auc-window">
+        <button class="trade-close-x" id="btn-close-own-auc-x">✕</button>
+        <!-- Left Column: Selectable Owned Properties -->
+        <div class="own-auc-left">
+          <div id="own-auc-prop-list" class="trade-prop-list"></div>
+        </div>
+
+        <!-- Right Column: Create own auction settings -->
+        <div class="own-auc-right">
+          <h2 class="own-auc-title">Create own auction</h2>
+          <p class="own-auc-desc">
+            You can try to sell one of your properties by conducting an auction with start price and bid reset time.
+          </p>
+
+          <div class="own-auc-field">
+            <label>Reset time in seconds</label>
+            <div class="reset-time-group" id="own-auc-time-btns">
+              <button type="button" class="reset-time-btn" data-sec="3">3</button>
+              <button type="button" class="reset-time-btn active" data-sec="6">6</button>
+              <button type="button" class="reset-time-btn" data-sec="9">9</button>
+            </div>
+          </div>
+
+          <div class="own-auc-field">
+            <label>Start Price</label>
+            <div class="slider-row">
+              <span>$ 0</span>
+              <input type="range" id="own-auc-price-slider" min="0" max="8000" step="10" value="0" />
+              <span>$ 8.000</span>
+            </div>
+            <div class="slider-current" id="own-auc-price-lbl">$ 0</div>
+          </div>
+
+          <div>
+            <button id="btn-conduct-own-auc" class="gidd-cyan-btn">Conduct auction now</button>
+          </div>
+        </div>
+      </div>
+
+      <button id="btn-close-own-auc-pill" class="gidd-close-pill">✕ Close</button>
+    </div>
+  </div>
+
   <!-- MODAL 2: Exact gidd.io Split-Pane Trade & Negotiation Modal -->
   <div id="modal-trade" class="gidd-overlay hidden">
     <div class="gidd-trade-window">
@@ -254,19 +296,25 @@
     </div>
   </div>
 
-  <!-- MODAL 5: Animated Flipping Chance / Community Chest Card -->
+  <!-- MODAL 5: Authentic Physical Monopoly Chance / Community Chest Card -->
   <div id="modal-card" class="gidd-overlay hidden">
-    <div class="monopoly-card-flip-stage">
-      <div id="monopoly-card-inner" class="monopoly-card-inner">
-        <div id="monopoly-card-back" class="monopoly-card-face back">
-          <div id="card-back-icon" class="card-back-glyph">?</div>
-          <div id="card-back-label" class="card-back-title">CHANCE</div>
+    <div class="real-card-stage">
+      <div id="monopoly-card-inner" class="real-card-inner">
+        <!-- Card Back (Classic Orange Chance '?' or Blue Community Chest) -->
+        <div id="monopoly-card-back" class="real-card-face back">
+          <div class="real-card-border">
+            <div id="card-back-art" class="real-back-art">?</div>
+            <div id="card-back-label" class="real-back-label">CHANCE</div>
+          </div>
         </div>
-        <div id="monopoly-card-front" class="monopoly-card-face front">
-          <div id="card-title" class="card-front-banner">❓ CHANCE</div>
-          <div id="card-emoji" class="card-front-art">🎩</div>
-          <p id="card-text" class="card-front-desc">Advance to GO (Collect $200).</p>
-          <button id="btn-card-ok" class="gidd-cyan-btn full">Collect & Continue</button>
+        <!-- Card Front (Classic Cream Printed Monopoly Card with Vector Illustration) -->
+        <div id="monopoly-card-front" class="real-card-face front">
+          <div class="real-card-border">
+            <div id="card-title" class="real-front-header">CHANCE</div>
+            <div id="card-svg-art" class="real-front-svg"></div>
+            <p id="card-text" class="real-front-body">Advance to GO (Collect $200).</p>
+            <button id="btn-card-ok" class="real-card-ok-btn">OK</button>
+          </div>
         </div>
       </div>
     </div>
