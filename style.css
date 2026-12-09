@@ -1773,3 +1773,67 @@ body {
   opacity: 0.35;
   cursor: not-allowed;
 }
+
+/* Active Turn Indicator Banner above Action Stack */
+.turn-status-banner {
+  position: fixed;
+  bottom: 215px;
+  left: 18px;
+  z-index: 10;
+  width: 210px;
+  background: rgba(20, 24, 34, 0.94);
+  border: 1px solid var(--turn-color, rgba(56, 189, 248, 0.45));
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+  border-radius: 6px;
+  padding: 7px 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+.turn-status-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--turn-color, #38bdf8);
+  box-shadow: 0 0 8px var(--turn-color, #38bdf8);
+  flex-shrink: 0;
+}
+
+/* Inline Property Color Badges in History & Trade Summary */
+.prop-badge-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 3px;
+  padding: 1px 5px;
+  font-weight: 700;
+  font-size: 0.68rem;
+  color: #f8fafc;
+  vertical-align: middle;
+}
+
+.prop-badge-swatch {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+
+@media (max-width: 768px) {
+  .turn-status-banner {
+    bottom: calc(max(10px, env(safe-area-inset-bottom)) + 168px);
+    left: max(8px, env(safe-area-inset-left));
+    width: calc(52vw - 12px);
+    max-width: 195px;
+    padding: 6px 9px;
+    font-size: 0.70rem;
+    border-radius: 7px;
+  }
+}

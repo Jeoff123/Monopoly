@@ -61,6 +61,7 @@ class GiddMonopolyGame {
       lastDice: [4, 5],
       rollEventId: 0,
       cardEvent: null,
+      fxEvent: null,
       bailoutPool: 75,
       pendingBuyTile: null,
       auction: null,
@@ -121,6 +122,24 @@ class GiddMonopolyGame {
       }
       used.add(p.color.toLowerCase());
     });
+  }
+
+  formatPropBadge(tile) {
+    if (!tile) return '';
+    const col = tile.color || '#64748b';
+    return `<span class="prop-badge-inline"><span class="prop-badge-swatch" style="background:${col}"></span>${this.esc(tile.name)}</span>`;
+  }
+
+  emitBoardFx(tileIndex, glowColor = null, cashDelta = 0) {
+    this.state.fxEvent = {
+      id: Date.now() + '-' + Math.floor(Math.random() * 10000),
+      tileIndex,
+      glowColor,
+      cashDelta
+    };
+    this._lastSeenFxEventId = this.state.fxEvent.id;
+    if (glowColor) this.renderer3d.highlightLandingTile(tileIndex, glowColor);
+    if (cashDelta) this.renderer3d.spawnFloatingCash(tileIndex, cashDelta);
   }
 
   // Strict HTML/XSS escaping for all user-supplied names & text
@@ -233,6 +252,12 @@ class GiddMonopolyGame {
           title: this.state.cardEvent.title,
           text: this.state.cardEvent.text
         });
+      }
+      if (this.state.fxEvent && this.state.fxEvent.id !== this._lastSeenFxEventId) {
+        this._lastSeenFxEventId = this.state.fxEvent.id;
+        const { tileIndex, glowColor, cashDelta } = this.state.fxEvent;
+        if (glowColor) this.renderer3d.highlightLandingTile(tileIndex, glowColor);
+        if (cashDelta) this.renderer3d.spawnFloatingCash(tileIndex, cashDelta);
       }
       this.ensureClientAuctionTicker();
       if (!this.state.trades.some((t) => t.id === this.tradeDraft.tradeId) && this.tradeDraft.mode === 'review') {
@@ -650,6 +675,7 @@ class GiddMonopolyGame {
       if (player.pos === 0) {
         player.cash += 200;
         window.sfx.cash();
+        this.emitBoardFx(0, '#4ade80', 200);
         this.addHistory(player.color, `${this.esc(player.name)} passed Go and collected $ 200`);
       }
       this.broadcastState();
@@ -677,6 +703,9 @@ class GiddMonopolyGame {
 
   resolveTileLanding(player) {
     const tile = window.BOARD_TILES[player.pos];
+
+    // Highlight the landed tile on the 3D board
+    this.emitBoardFx(player.pos, tile.color || player.color, 0);
 
     if (tile.type === 'property' || tile.type === 'railroad' || tile.type === 'utility') {
       const prop = this.state.properties[tile.id];
@@ -707,13 +736,15 @@ class GiddMonopolyGame {
           this.debitPlayer(player, rent, owner.id);
           owner.cash += rent;
           window.sfx.cash();
-          this.addHistory(player.color, `${this.esc(player.name)} paid $ ${rent} in cash to ${this.esc(owner.name)}`);
+          this.emitBoardFx(player.pos, owner.color, -rent);
+          this.addHistory(player.color, `${this.esc(player.name)} paid $ ${rent} rent on ${this.formatPropBadge(tile)} to ${this.esc(owner.name)}`);
         }
       }
     } else if (tile.type === 'tax') {
       this.debitPlayer(player, tile.amount, null);
       this.state.bailoutPool += tile.amount;
       window.sfx.alert();
+      this.emitBoardFx(player.pos, '#f87171', -tile.amount);
       this.addHistory(player.color, `${this.esc(player.name)} paid $ ${tile.amount} ${this.esc(tile.name)}`);
     } else if (tile.type === 'bailout') {
       const pool = this.state.bailoutPool;
@@ -721,6 +752,7 @@ class GiddMonopolyGame {
       if (player.cash >= 0) player.owedTo = null;
       this.state.bailoutPool = 75;
       window.sfx.cash();
+      this.emitBoardFx(player.pos, '#4ade80', pool);
       this.addHistory(player.color, `${this.esc(player.name)} collected $ ${pool} from Free Parking`);
     } else if (tile.type === 'gotojail') {
       this.sendToJail(player);
@@ -944,6 +976,7 @@ class GiddMonopolyGame {
     if (card.cash) {
       player.cash += card.cash;
       if (player.cash >= 0) player.owedTo = null;
+      this.emitBoardFx(player.pos, card.cash > 0 ? '#4ade80' : '#f87171', card.cash);
       window.sfx.cash();
     } else if (card.pardon) {
       player.pardonCards += 1;
@@ -1009,7 +1042,7 @@ class GiddMonopolyGame {
     this.state.properties[tileId] = { ownerId: player.id, houses: 0, mortgaged: false };
     this.state.pendingBuyTile = null;
     window.sfx.cash();
-    this.addHistory(player.color, `${this.esc(player.name)} bought ${this.esc(tile.name)} for $ ${tile.price}`);
+    this.addHistory(player.color, `${this.esc(player.name)} bought ${this.formatPropBadge(tile)} for $ ${tile.price}`);
     document.getElementById('modal-buy').classList.add('hidden');
     this.broadcastState();
   }
@@ -1167,7 +1200,7 @@ class GiddMonopolyGame {
           mortgaged: Boolean(existingProp?.mortgaged)
         };
         window.sfx.cash();
-        this.addHistory(winner.color, `${this.esc(winner.name)} won ${this.esc(tile.name)} in auction for $ ${auc.highBid}`);
+        this.addHistory(winner.color, `${this.esc(winner.name)} won ${this.formatPropBadge(tile)} in auction for $ ${auc.highBid}`);
       }
     }
     this.state.auction = null;
@@ -1193,7 +1226,7 @@ class GiddMonopolyGame {
     prop.houses += 1;
     window.sfx.build();
     const builtLabel = prop.houses === 5 ? 'a hotel' : `house #${prop.houses}`;
-    this.addHistory(player.color, `${this.esc(player.name)} built ${builtLabel} on ${this.esc(tile.name)}`);
+    this.addHistory(player.color, `${this.esc(player.name)} built ${builtLabel} on ${this.formatPropBadge(tile)}`);
     this.broadcastState();
     this.renderManageModal();
   }
@@ -1211,7 +1244,7 @@ class GiddMonopolyGame {
     player.cash += Math.floor(tile.houseCost * 0.5);
     if (player.cash >= 0) player.owedTo = null;
     window.sfx.cash();
-    this.addHistory(player.color, `${this.esc(player.name)} sold a ${wasHotel ? 'hotel' : 'house'} on ${this.esc(tile.name)}`);
+    this.addHistory(player.color, `${this.esc(player.name)} sold a ${wasHotel ? 'hotel' : 'house'} on ${this.formatPropBadge(tile)}`);
     this.broadcastState();
     this.renderManageModal();
   }
@@ -1229,13 +1262,13 @@ class GiddMonopolyGame {
       prop.mortgaged = true;
       player.cash += half;
       if (player.cash >= 0) player.owedTo = null;
-      this.addHistory(player.color, `${this.esc(player.name)} mortgaged ${this.esc(tile.name)} for $ ${half}`);
+      this.addHistory(player.color, `${this.esc(player.name)} mortgaged ${this.formatPropBadge(tile)} for $ ${half}`);
     } else {
       const cost = Math.floor(half * 1.1);
       if (player.cash < cost) return;
       prop.mortgaged = false;
       player.cash -= cost;
-      this.addHistory(player.color, `${this.esc(player.name)} unmortgaged ${this.esc(tile.name)} for $ ${cost}`);
+      this.addHistory(player.color, `${this.esc(player.name)} unmortgaged ${this.formatPropBadge(tile)} for $ ${cost}`);
     }
     window.sfx.cash();
     this.broadcastState();
@@ -1740,10 +1773,30 @@ class GiddMonopolyGame {
   // after rolling so players in debt ($ < 0) can sell houses or mortgage properties instead of soft-locking!
   renderActionButtons() {
     const box = document.getElementById('action-bar-container');
+    const banner = document.getElementById('turn-status-banner');
     box.innerHTML = '';
     const active = this.getActivePlayer();
     const ctrl = this.getControlledPlayer();
-    if (!this.state.started || this.state.gameOver || !active || !ctrl) return;
+    if (!this.state.started || this.state.gameOver || !active || !ctrl) {
+      if (banner) banner.classList.add('hidden');
+      return;
+    }
+
+    if (banner) {
+      banner.style.setProperty('--turn-color', active.color || '#38bdf8');
+      const isCtrlTurn = active.id === ctrl.id && !active.isBot;
+      const statusMsg = this.state.auction
+        ? 'Auction in progress...'
+        : this.state.isMoving
+        ? `${active.name} is moving...`
+        : isCtrlTurn
+        ? this.state.hasRolled
+          ? 'Your Turn — Finish actions'
+          : 'Your Turn — Roll dice'
+        : `Waiting for ${active.name}...`;
+      document.getElementById('turn-status-text').textContent = statusMsg;
+      banner.classList.remove('hidden');
+    }
 
     const isMyTurn = active.id === ctrl.id && !active.isBot && !this.state.auction && !this.state.isMoving;
     const ownsAny = window.BOARD_TILES.some((t) => this.state.properties[t.id]?.ownerId === ctrl.id);
@@ -2267,7 +2320,18 @@ class GiddMonopolyGame {
     this.state.trades.forEach((tr) => {
       const card = document.createElement('div');
       card.className = 'trade-card-mini';
-      card.innerHTML = `<strong>${this.esc(tr.fromName)}</strong> ➔ <strong>${this.esc(tr.toName)}</strong><div class="muted">Click to review offer</div>`;
+      const offerBadges = (tr.offerProps || [])
+        .map((id) => this.formatPropBadge(window.BOARD_TILES[id]))
+        .join(' ');
+      const reqBadges = (tr.reqProps || [])
+        .map((id) => this.formatPropBadge(window.BOARD_TILES[id]))
+        .join(' ');
+      const previewParts = [offerBadges, reqBadges].filter(Boolean).join(' ⇄ ');
+      card.innerHTML = `
+        <strong>${this.esc(tr.fromName)}</strong> ➔ <strong>${this.esc(tr.toName)}</strong>
+        ${previewParts ? `<div style="margin-top:4px;display:flex;flex-wrap:wrap;gap:3px;">${previewParts}</div>` : ''}
+        <div class="muted" style="margin-top:3px;">Click to review offer</div>
+      `;
       card.onclick = () => this.openReviewTradeModal(tr);
       tList.appendChild(card);
     });

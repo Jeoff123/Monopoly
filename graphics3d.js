@@ -42,6 +42,7 @@ class BoardRenderer3D {
 
     this.initLights();
     this.buildBoard();
+    this.buildCenterCardDecks();
     this.buildDice();
     this.bindControls();
     this.resetCamera(false, false);
@@ -911,6 +912,74 @@ class BoardRenderer3D {
     return new THREE.CanvasTexture(c);
   }
 
+  buildCenterCardDecks() {
+    const createStack = (isChest) => {
+      const group = new THREE.Group();
+      const cardW = 2.95;
+      const cardD = 1.92;
+      const cardH = 0.028;
+      const layers = 10;
+
+      // Top card face canvas matching the board deck artwork
+      const c = document.createElement('canvas');
+      c.width = 512;
+      c.height = 320;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = isChest ? '#3b82f6' : '#f97316';
+      ctx.fillRect(0, 0, 512, 320);
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 8;
+      ctx.setLineDash([12, 8]);
+      ctx.strokeRect(16, 16, 480, 288);
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      if (isChest) {
+        ctx.fillRect(196, 92, 120, 68);
+        ctx.fillStyle = '#facc15';
+        ctx.fillRect(244, 114, 24, 18);
+        ctx.fillStyle = '#ffffff';
+      } else {
+        ctx.font = '900 155px Georgia, serif';
+        ctx.fillText('?', 256, 132);
+      }
+      ctx.font = '800 28px Georgia, serif';
+      ctx.fillText(isChest ? 'COMMUNITY CHEST' : 'CHANCE', 256, 248);
+      const topTex = new THREE.CanvasTexture(c);
+      topTex.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
+
+      const sideMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.55 });
+      const topMat = new THREE.MeshStandardMaterial({ map: topTex, roughness: 0.35 });
+
+      for (let i = 0; i < layers; i++) {
+        const isTop = i === layers - 1;
+        const geo = new THREE.BoxGeometry(cardW, cardH, cardD);
+        const mats = isTop
+          ? [sideMat, sideMat, topMat, sideMat, sideMat, sideMat]
+          : sideMat;
+        const slice = new THREE.Mesh(geo, mats);
+        slice.position.y = i * cardH + cardH * 0.5;
+        slice.position.x = (i % 2 === 0 ? 1 : -1) * 0.012;
+        slice.rotation.y = ((i - layers * 0.5) * 0.008);
+        slice.castShadow = true;
+        slice.receiveShadow = true;
+        group.add(slice);
+      }
+
+      if (isChest) {
+        group.position.set(-3.65, 0.376, -3.60);
+      } else {
+        group.position.set(3.62, 0.376, 3.55);
+      }
+      group.rotation.y = Math.PI / 4;
+      this.scene.add(group);
+      return group;
+    };
+
+    this.deckStacks = [createStack(true), createStack(false)];
+  }
+
   buildDice() {
     const faceOrder = [3, 4, 1, 6, 2, 5];
     const mats = faceOrder.map(
@@ -1054,6 +1123,70 @@ class BoardRenderer3D {
     return Math.max(26, Math.min(46, (boardSpan * 0.60) / Math.tan(minFov / 2)));
   }
 
+  highlightLandingTile(tileIndex, colorHex = '#38bdf8') {
+    const layout = this.tileCoords[tileIndex];
+    if (!layout) return;
+
+    if (this._landingGlow) {
+      this.scene.remove(this._landingGlow.mesh);
+      this._landingGlow.geo.dispose();
+      this._landingGlow.mat.dispose();
+      this._landingGlow = null;
+    }
+
+    const geo = new THREE.PlaneGeometry(layout.w + 0.14, layout.d + 0.14);
+    const mat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(colorHex),
+      transparent: true,
+      opacity: 0.65,
+      side: THREE.DoubleSide
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.set(layout.x, 0.382, layout.z);
+    this.scene.add(mesh);
+
+    this._landingGlow = { mesh, geo, mat, age: 0 };
+  }
+
+  spawnFloatingCash(tileIndex, deltaAmount) {
+    if (!deltaAmount || deltaAmount === 0) return;
+    const layout = this.tileCoords[tileIndex] || { x: 0, z: 0 };
+    const isGain = deltaAmount > 0;
+    const label = `${isGain ? '+' : '-'}$${Math.abs(Math.round(deltaAmount))}`;
+
+    const c = document.createElement('canvas');
+    c.width = 320;
+    c.height = 110;
+    const ctx = c.getContext('2d');
+
+    ctx.font = '900 54px Inter, Arial, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    // Crisp dark pill background for readability against any tile color
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+    ctx.beginPath();
+    ctx.roundRect(24, 16, 272, 78, 22);
+    ctx.fill();
+    ctx.strokeStyle = isGain ? '#4ade80' : '#f87171';
+    ctx.lineWidth = 5;
+    ctx.stroke();
+
+    ctx.fillStyle = isGain ? '#4ade80' : '#f87171';
+    ctx.fillText(label, 160, 56);
+
+    const tex = new THREE.CanvasTexture(c);
+    const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, opacity: 1 });
+    const sprite = new THREE.Sprite(mat);
+    sprite.position.set(layout.x, 1.35, layout.z);
+    sprite.scale.set(2.35, 0.82, 1);
+    this.scene.add(sprite);
+
+    if (!this.floatingPopups) this.floatingPopups = [];
+    this.floatingPopups.push({ sprite, mat, tex, age: 0 });
+  }
+
   focusOnPlayer(player) {
     if (!player) return;
     const coord = this.tileCoords[player.pos] || { x: 0, z: 0 };
@@ -1069,6 +1202,18 @@ class BoardRenderer3D {
     if (this.cardAnim && this.cardAnim.mesh) {
       this.scene.remove(this.cardAnim.mesh);
       this.cardAnim = null;
+    }
+    if (this._landingGlow) {
+      this.scene.remove(this._landingGlow.mesh);
+      this._landingGlow = null;
+    }
+    if (Array.isArray(this.floatingPopups)) {
+      this.floatingPopups.forEach((fp) => {
+        this.scene.remove(fp.sprite);
+        fp.tex.dispose();
+        fp.mat.dispose();
+      });
+      this.floatingPopups = [];
     }
     this.diceAnim = null;
 
@@ -1098,6 +1243,7 @@ class BoardRenderer3D {
 
     this.initLights();
     this.buildBoard();
+    this.buildCenterCardDecks();
     this.buildDice();
     this.resetCamera(false, false);
   }
@@ -1445,6 +1591,37 @@ class BoardRenderer3D {
       this.raycaster.setFromCamera(this.mouseNDC, this.camera);
       const hits = this.raycaster.intersectObjects(this.tileMeshes);
       this.onTileHover(hits.length > 0 ? hits[0].object.userData.tileIndex : null);
+    }
+
+    if (this._landingGlow) {
+      this._landingGlow.age += 1;
+      const pulse = 0.25 + Math.abs(Math.sin(this._landingGlow.age * 0.09)) * 0.45;
+      this._landingGlow.mat.opacity = this._landingGlow.age > 120
+        ? Math.max(0, this._landingGlow.mat.opacity - 0.03)
+        : pulse;
+      if (this._landingGlow.age > 150) {
+        this.scene.remove(this._landingGlow.mesh);
+        this._landingGlow.geo.dispose();
+        this._landingGlow.mat.dispose();
+        this._landingGlow = null;
+      }
+    }
+
+    if (Array.isArray(this.floatingPopups) && this.floatingPopups.length > 0) {
+      for (let i = this.floatingPopups.length - 1; i >= 0; i--) {
+        const fp = this.floatingPopups[i];
+        fp.age += 1;
+        fp.sprite.position.y += 0.022;
+        if (fp.age > 55) {
+          fp.mat.opacity = Math.max(0, 1 - (fp.age - 55) / 35);
+        }
+        if (fp.age >= 90) {
+          this.scene.remove(fp.sprite);
+          fp.tex.dispose();
+          fp.mat.dispose();
+          this.floatingPopups.splice(i, 1);
+        }
+      }
     }
 
     this.renderer.render(this.scene, this.camera);
