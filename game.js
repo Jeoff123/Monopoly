@@ -1038,8 +1038,8 @@ class GiddMonopolyGame {
 
     const resetSec = Math.max(3, Number(customResetTime) || 6);
     const initBid = Math.max(0, Number(customStartPrice) || 0);
-    const hasRemotePeers = window.net.connections.size > 0 || Boolean(window.net.bc);
-    const syncGraceMs = hasRemotePeers ? 1800 : 300;
+    const hasRemotePeers = window.net.connections.size > 0;
+    const syncGraceMs = hasRemotePeers ? 350 : 80;
     const now = Date.now();
     const startsAt = now + syncGraceMs;
     const endsAt = startsAt + resetSec * 1000;
@@ -1109,7 +1109,7 @@ class GiddMonopolyGame {
       } else {
         this.renderAuctionModal();
       }
-    }, 250);
+    }, 150);
   }
 
   placeBid(playerId, increment) {
