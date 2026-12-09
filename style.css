@@ -1406,60 +1406,136 @@ body {
 /* Mobile Responsive Layout: Stack action buttons & icon-only Fullscreen/Settings */
 @media (max-width: 768px) {
   .hud-top-left {
-    top: 8px;
-    left: 10px;
+    top: max(8px, env(safe-area-inset-top));
+    left: max(10px, env(safe-area-inset-left));
     gap: 6px;
+    max-width: calc(100vw - 20px);
+  }
+
+  .brand-row {
+    gap: 7px;
+  }
+
+  .gidd-swirl svg {
+    width: 30px;
+    height: 30px;
   }
 
   .gidd-wordmark {
-    font-size: 1.55rem;
+    font-size: 1.45rem;
+  }
+
+  .cam-bar {
+    gap: 5px;
+    max-width: 210px;
   }
 
   .cam-bar .gidd-dark-btn {
-    padding: 6px 9px;
-    font-size: 0.74rem;
+    padding: 6px 8px;
+    font-size: 0.72rem;
+    border-radius: 5px;
+    min-height: 32px;
+  }
+
+  .cam-bar .gidd-dark-btn.icon-only {
+    min-width: 32px;
+    padding: 6px 8px;
   }
 
   .hud-top-right {
-    top: 8px;
-    right: 10px;
-    width: 245px;
+    top: max(8px, env(safe-area-inset-top));
+    right: max(10px, env(safe-area-inset-right));
+    width: 216px;
+    max-height: 44vh;
+    overflow-y: auto;
     gap: 5px;
+    padding-right: 2px;
+  }
+
+  .gidd-player-row {
+    gap: 6px;
+  }
+
+  .p-left-controls {
+    min-width: 76px;
+    gap: 4px;
+  }
+
+  .p-target-btn {
+    width: 24px;
+    height: 24px;
+    font-size: 0.85rem;
+  }
+
+  .p-cash-val {
+    font-size: 0.76rem;
+  }
+
+  .gidd-cyan-mini {
+    font-size: 0.68rem;
+    padding: 4px 8px;
+    min-width: 54px;
+    border-radius: 4px;
+  }
+
+  .p-card-box {
+    padding: 5px 7px;
+    gap: 7px;
+    border-radius: 5px;
   }
 
   .gidd-oct-avatar {
-    width: 42px;
-    height: 42px;
+    width: 38px;
+    height: 38px;
   }
 
   .gidd-oct-avatar::after {
-    width: 36px;
-    height: 36px;
-    font-size: 1.3rem;
+    width: 32px;
+    height: 32px;
+    font-size: 1.15rem;
+  }
+
+  .p-username {
+    font-size: 0.8rem;
+  }
+
+  .p-level {
+    font-size: 0.58rem;
+  }
+
+  .p-level strong {
+    font-size: 0.74rem;
+  }
+
+  .p-status-line {
+    font-size: 0.65rem;
   }
 
   .hud-bottom-left {
-    bottom: 10px;
-    left: 10px;
+    bottom: max(10px, env(safe-area-inset-bottom));
+    left: max(10px, env(safe-area-inset-left));
     display: flex;
     flex-direction: column;
     gap: 6px;
-    width: 175px;
+    width: 174px;
+    max-width: calc(52vw - 14px);
   }
 
   .hud-bottom-left .gidd-action-btn {
     width: 100%;
-    padding: 9px 10px;
+    padding: 9px 11px;
+    min-height: 38px;
     font-size: 0.78rem;
+    border-radius: 5px;
   }
 
   .hud-bottom-center {
-    top: 10px;
+    top: max(8px, env(safe-area-inset-top));
     bottom: auto;
     left: auto;
-    right: 264px;
+    right: 232px;
     transform: none;
-    gap: 6px;
+    gap: 5px;
   }
 
   .hud-bottom-center .util-btn-label {
@@ -1467,28 +1543,115 @@ body {
   }
 
   .hud-bottom-center .gidd-dark-btn.large-util {
-    padding: 8px;
-    width: 36px;
-    height: 36px;
+    padding: 7px;
+    width: 34px;
+    height: 34px;
+    border-radius: 5px;
     justify-content: center;
   }
 
   .hud-bottom-right {
-    bottom: 10px;
-    right: 10px;
-    width: 150px;
-    height: 155px;
+    bottom: max(10px, env(safe-area-inset-bottom));
+    right: max(10px, env(safe-area-inset-right));
+    width: 156px;
+    max-width: calc(44vw - 12px);
+    height: 152px;
+    border-radius: 5px;
+  }
+
+  .ping-bar {
+    font-size: 0.58rem;
+    top: -16px;
+  }
+
+  .feed-tab {
+    font-size: 0.66rem;
+    padding: 6px 3px;
+  }
+
+  .gidd-deed-float {
+    top: auto;
+    bottom: max(172px, calc(env(safe-area-inset-bottom) + 162px));
+    left: max(10px, env(safe-area-inset-left));
+    width: 210px;
+    max-width: calc(100vw - 20px);
+    font-size: 0.85em;
+  }
+
+  .waiting-host-pill {
+    top: auto;
+    bottom: max(172px, calc(env(safe-area-inset-bottom) + 162px));
+    left: 50%;
+    transform: translateX(-50%);
+    width: max-content;
+    max-width: calc(100vw - 20px);
+    padding: 6px 12px;
+    font-size: 0.72rem;
+    gap: 7px;
+  }
+
+  .gidd-overlay {
+    padding: 10px;
+    align-items: flex-start;
+    overflow-y: auto;
   }
 
   .gidd-auction-window {
     grid-template-columns: 1fr;
-    max-height: 90vh;
+    max-height: 88vh;
     overflow-y: auto;
+    margin: auto;
+  }
+
+  .auc-col-left {
+    border-right: none;
+    border-bottom: 1px solid var(--border-subtle);
+    padding: 12px 14px;
+  }
+
+  .auc-col-mid {
+    padding: 14px;
+  }
+
+  .auc-col-right {
+    border-left: none;
+    border-top: 1px solid var(--border-subtle);
+    padding: 12px 14px;
   }
 
   .trade-split,
   .gidd-own-auc-window,
   .lobby-cols {
     grid-template-columns: 1fr;
+  }
+
+  .own-auc-left {
+    border-right: none;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .trade-pane:first-child {
+    border-right: none;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .gidd-lobby-window,
+  .gidd-trade-window,
+  .gidd-own-auc-wrap {
+    margin: auto;
+    max-height: 92vh;
+    overflow-y: auto;
+  }
+
+  .lobby-footer {
+    flex-direction: column;
+    gap: 10px;
+    align-items: stretch;
+  }
+
+  .real-card-stage {
+    width: min(340px, calc(100vw - 24px));
+    height: 215px;
+    margin: auto;
   }
 }
