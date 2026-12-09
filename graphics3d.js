@@ -872,10 +872,36 @@ class BoardRenderer3D {
 
       token.visible = !p.bankrupt;
       const coord = this.tileCoords[p.pos] || { x: 0, z: 0 };
-      const angle = (idx / Math.max(players.length, 1)) * Math.PI * 2;
-      const spread = 0.32;
-      const targetX = coord.x + Math.cos(angle) * spread;
-      const targetZ = coord.z + Math.sin(angle) * spread;
+      let targetX;
+      let targetZ;
+
+      if (p.pos === 10) {
+        if (p.inJail) {
+          // Inside the orange IN JAIL quadrant (top-right area of corner tile 10)
+          const angle = (idx / Math.max(players.length, 1)) * Math.PI * 2;
+          const jailSpread = 0.22;
+          targetX = coord.x + 0.30 + Math.cos(angle) * jailSpread;
+          targetZ = coord.z - 0.30 + Math.sin(angle) * jailSpread;
+        } else {
+          // Along the outer L-shaped JUST VISITING lane (left edge & bottom edge of tile 10)
+          const visitingSlots = [
+            { dx: -0.82, dz: -0.55 },
+            { dx: -0.82, dz: 0.05 },
+            { dx: -0.82, dz: 0.68 },
+            { dx: -0.25, dz: 0.82 },
+            { dx: 0.35, dz: 0.82 },
+            { dx: 0.80, dz: 0.82 }
+          ];
+          const slot = visitingSlots[idx % visitingSlots.length];
+          targetX = coord.x + slot.dx;
+          targetZ = coord.z + slot.dz;
+        }
+      } else {
+        const angle = (idx / Math.max(players.length, 1)) * Math.PI * 2;
+        const spread = 0.32;
+        targetX = coord.x + Math.cos(angle) * spread;
+        targetZ = coord.z + Math.sin(angle) * spread;
+      }
 
       if (!token.userData.initialized) {
         token.position.set(targetX, 0.38, targetZ);
