@@ -2266,6 +2266,8 @@ class GiddMonopolyGame {
     if (hotEl) hotEl.textContent = supply.hotelsLeft;
 
     const list = document.getElementById('manage-list');
+    const statsEl = document.getElementById('manage-plan-stats');
+    const buildEvenBtn = document.getElementById('btn-build-even-set');
     list.innerHTML = '';
     const ctrl = this.getControlledPlayer();
     if (!ctrl) return;
@@ -2276,18 +2278,74 @@ class GiddMonopolyGame {
       cashEl.style.color = ctrl.cash < 0 ? '#f87171' : '#4ade80';
     }
 
+    const activeFilter = this._manageFilter || 'all';
     const owned = window.BOARD_TILES.filter((t) => this.state.properties[t.id]?.ownerId === ctrl.id);
+
+    const uniqueGroups = Array.from(new Set(owned.map((t) => t.group).filter(Boolean)));
+    const fullSetCount = uniqueGroups.filter((g) => this.playerOwnsGroup(ctrl.id, g)).length;
+    const mortgagedCount = owned.filter((t) => this.state.properties[t.id]?.mortgaged).length;
+    const mortgagePotential = owned.reduce((sum, t) => {
+      const p = this.state.properties[t.id];
+      if (!p || p.mortgaged) return sum;
+      if (this.canMortgageTile(ctrl.id, t.id).ok) return sum + Math.floor(t.price * 0.5);
+      return sum;
+    }, 0);
+
+    if (statsEl) {
+      statsEl.innerHTML = `
+        <span class="plan-chip">Owned: <strong>${owned.length}</strong></span>
+        <span class="plan-chip">Full Sets: <strong>${fullSetCount}</strong></span>
+        <span class="plan-chip">Mortgaged: <strong>${mortgagedCount}</strong></span>
+        <span class="plan-chip">Can Raise via Mortgage: <strong>+${this.fmtCash(mortgagePotential)}</strong></span>
+      `;
+    }
+
+    const buildableNow = owned.filter((t) => this.canBuildOnTile(ctrl.id, t.id).ok);
+    if (buildEvenBtn) {
+      buildEvenBtn.disabled = buildableNow.length === 0;
+      buildEvenBtn.onclick = () => {
+        if (buildableNow.length === 0) return;
+        const target = buildableNow[0];
+        window.net.sendAction({ type: 'BUILD_HOUSE', playerId: ctrl.id, tileId: Number(target.id) });
+      };
+    }
+
     if (owned.length === 0) {
       list.innerHTML = '<p class="muted">No properties owned yet.</p>';
       return;
     }
 
-    owned.forEach((tile) => {
+    const filtered = owned.filter((t) => {
+      const p = this.state.properties[t.id];
+      const hasFullSet = Boolean(t.group && this.playerOwnsGroup(ctrl.id, t.group));
+      if (activeFilter === 'set') return hasFullSet;
+      if (activeFilter === 'mortgaged') return Boolean(p?.mortgaged);
+      return true;
+    });
+
+    if (filtered.length === 0) {
+      list.innerHTML = '<p class="muted">No properties match this filter.</p>';
+      return;
+    }
+
+    filtered.forEach((tile) => {
       const prop = this.state.properties[tile.id];
       const ownsSet = tile.houseCost && this.playerOwnsGroup(ctrl.id, tile.group);
       const buildCheck = this.canBuildOnTile(ctrl.id, tile.id);
       const sellCheck = this.canSellOnTile(ctrl.id, tile.id);
       const mortCheck = this.canMortgageTile(ctrl.id, tile.id);
+
+      const curRent = this.calculateRent(tile, prop);
+      const nextRent =
+        tile.type === 'property' && tile.rent && !prop.mortgaged && prop.houses < 5
+          ? tile.rent[prop.houses + 1]
+          : null;
+
+      const setBadge = tile.group
+        ? ownsSet
+          ? '✓ Set'
+          : `${this.getGroupTiles(tile.group).filter((gt) => this.state.properties[gt.id]?.ownerId === ctrl.id).length}/${this.getGroupTiles(tile.group).length}`
+        : tile.type.toUpperCase();
 
       const hintText = !buildCheck.ok && ownsSet && prop.houses < 5
         ? buildCheck.reason
@@ -2301,9 +2359,13 @@ class GiddMonopolyGame {
       item.className = 'manage-item';
       item.style.borderTop = `3px solid ${tile.color}`;
       item.innerHTML = `
-        <div style="display:flex;justify-content:space-between;font-weight:700;font-size:0.85rem;">
-          <span>${this.esc(tile.name)}</span>
+        <div style="display:flex;justify-content:space-between;align-items:center;font-weight:700;font-size:0.85rem;">
+          <span>${this.esc(tile.name)} <span class="muted" style="font-size:0.7rem;">(${this.esc(setBadge)})</span></span>
           <span>${prop.mortgaged ? 'Mortgaged' : prop.houses === 5 ? '🏨 Hotel' : `🏠 ${prop.houses}`}</span>
+        </div>
+        <div class="manage-rent-meta">
+          <span>Rent: <strong>$${curRent}</strong>${nextRent !== null ? ` ➔ <strong>$${nextRent}</strong>` : ''}</span>
+          <span>${prop.mortgaged ? `Unmortgage: <strong>$${Math.floor(Math.floor(tile.price * 0.5) * 1.1)}</strong>` : `Mortgage: <strong>+$${Math.floor(tile.price * 0.5)}</strong>`}</span>
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
           ${
@@ -2539,6 +2601,14 @@ class GiddMonopolyGame {
         document.querySelectorAll('.feed-list').forEach((l) => l.classList.remove('active'));
         tab.classList.add('active');
         document.getElementById(`feed-${tab.dataset.feed}`).classList.add('active');
+      };
+    });
+
+    document.querySelectorAll('[data-mfilter]').forEach((btn) => {
+      btn.onclick = () => {
+        this._manageFilter = btn.dataset.mfilter;
+        document.querySelectorAll('[data-mfilter]').forEach((b) => b.classList.toggle('active', b === btn));
+        this.renderManageModal();
       };
     });
 

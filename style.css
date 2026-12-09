@@ -1837,3 +1837,78 @@ body {
     border-radius: 7px;
   }
 }
+
+/* Property Planning & Strategy Controls inside Manage Modal */
+.manage-plan-bar {
+  background: #141823;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.manage-plan-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 0.74rem;
+  color: #cbd5e1;
+}
+
+.plan-chip {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 4px;
+  padding: 3px 8px;
+}
+
+.plan-chip strong {
+  color: #7dd3fc;
+}
+
+.manage-plan-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.manage-filter-tabs {
+  display: flex;
+  gap: 5px;
+}
+
+.manage-filter-btn {
+  background: #222836;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #cbd5e1;
+  border-radius: 4px;
+  padding: 4px 10px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.manage-filter-btn.active {
+  background: var(--gidd-cyan);
+  border-color: var(--gidd-cyan);
+  color: #ffffff;
+}
+
+.manage-rent-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.72rem;
+  color: #94a3b8;
+  background: rgba(0, 0, 0, 0.22);
+  padding: 5px 8px;
+  border-radius: 4px;
+}
+
+.manage-rent-meta strong {
+  color: #f8fafc;
+}
