@@ -50,6 +50,18 @@
     </div>
   </header>
 
+  <!-- Reload Resume Ongoing Game Banner (shown for 5 seconds on reload when saved state exists) -->
+  <div id="resume-game-banner" class="resume-game-banner hidden">
+    <div class="resume-banner-copy">
+      <strong id="resume-banner-title">Resume ongoing game?</strong>
+      <span id="resume-banner-sub" class="muted">Saved state found in local storage</span>
+    </div>
+    <div class="resume-banner-btns">
+      <button type="button" id="btn-resume-now" class="monopoly-cyan-mini">Resume Now</button>
+      <button type="button" id="btn-dismiss-resume" class="monopoly-dark-btn">✕</button>
+    </div>
+  </div>
+
   <!-- Waiting-for-Host Floating Pill (Visible when joined in lobby before host starts) -->
   <div id="waiting-host-pill" class="waiting-host-pill hidden">
     <span class="pulse-dot"></span>

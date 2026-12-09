@@ -1912,3 +1912,44 @@ body {
 .manage-rent-meta strong {
   color: #f8fafc;
 }
+
+/* Reload Resume Banner (5-second prompt from localStorage) */
+.resume-game-banner {
+  position: fixed;
+  top: 62px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 45;
+  background: rgba(18, 22, 32, 0.96);
+  border: 1px solid var(--monopoly-cyan);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+  border-radius: 8px;
+  padding: 10px 14px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: calc(100vw - 24px);
+}
+
+.resume-banner-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.78rem;
+  color: #f8fafc;
+}
+
+.resume-banner-btns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+@media (max-width: 768px) {
+  .resume-game-banner {
+    top: calc(max(8px, env(safe-area-inset-top)) + 52px);
+    padding: 8px 10px;
+    gap: 8px;
+    font-size: 0.72rem;
+  }
+}

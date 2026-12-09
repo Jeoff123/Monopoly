@@ -103,7 +103,10 @@ class MonopolyGame {
       const roomCode = String(window.net.roomId || '').trim().toUpperCase();
       if (!roomCode) return;
       const key = this.getRoomStorageKey('monopoly_host_state', roomCode);
-      localStorage.setItem(key, JSON.stringify(this.state));
+      localStorage.setItem(key, JSON.stringify({
+        state: this.state,
+        savedAt: Date.now()
+      }));
       localStorage.setItem('monopoly_active_host_room', roomCode);
     } catch (_) {}
   }
@@ -115,7 +118,8 @@ class MonopolyGame {
       const key = this.getRoomStorageKey('monopoly_host_state', cleanRoom);
       const raw = localStorage.getItem(key);
       if (!raw) return false;
-      const saved = JSON.parse(raw);
+      const parsed = JSON.parse(raw);
+      const saved = parsed && parsed.state && Array.isArray(parsed.state.players) ? parsed.state : parsed;
       if (!saved || !saved.started || saved.gameOver || !Array.isArray(saved.players) || saved.players.length === 0) {
         return false;
       }
@@ -156,7 +160,8 @@ class MonopolyGame {
       const key = this.getRoomStorageKey('monopoly_guest_state', cleanRoom);
       localStorage.setItem(key, JSON.stringify({
         state: this.state,
-        sessionToken: this.mySessionToken
+        sessionToken: this.mySessionToken,
+        savedAt: Date.now()
       }));
     } catch (_) {}
   }
@@ -290,6 +295,71 @@ class MonopolyGame {
     return `$ ${sign}${abs.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.')}`;
   }
 
+  showReloadResumePrompt(role, roomCode) {
+    const banner = document.getElementById('resume-game-banner');
+    const titleEl = document.getElementById('resume-banner-title');
+    const subEl = document.getElementById('resume-banner-sub');
+    const resumeBtn = document.getElementById('btn-resume-now');
+    const dismissBtn = document.getElementById('btn-dismiss-resume');
+    if (!banner || !resumeBtn || !dismissBtn) return;
+
+    const cleanRoom = String(roomCode || window.net?.roomId || '').trim().toUpperCase();
+    const storageKey = this.getRoomStorageKey(
+      role === 'host' ? 'monopoly_host_state' : 'monopoly_guest_state',
+      cleanRoom
+    );
+
+    let summary = `Room ${cleanRoom} saved locally`;
+    try {
+      const raw = localStorage.getItem(storageKey);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      const st = parsed?.state || parsed;
+      if (!st || !st.started || st.gameOver) return;
+      const pCount = Array.isArray(st.players) ? st.players.filter((p) => !p.bankrupt).length : 0;
+      const propCount = st.properties ? Object.keys(st.properties).length : 0;
+      summary = `Room ${cleanRoom} • ${pCount} players • ${propCount} owned props`;
+    } catch (_) {
+      return;
+    }
+
+    if (titleEl) titleEl.textContent = 'Resume ongoing game?';
+    if (subEl) subEl.textContent = summary;
+
+    resumeBtn.onclick = () => {
+      if (this._resumePromptTimer) {
+        clearTimeout(this._resumePromptTimer);
+        this._resumePromptTimer = null;
+      }
+      banner.classList.add('hidden');
+      if (role === 'host') {
+        if (this.restoreHostSnapshot(cleanRoom)) {
+          this.broadcastState();
+          this.checkBotTurn();
+        }
+      } else {
+        this.restoreGuestSnapshot(cleanRoom);
+        this.sendJoinRequest();
+        this.renderAll();
+      }
+    };
+
+    dismissBtn.onclick = () => {
+      if (this._resumePromptTimer) {
+        clearTimeout(this._resumePromptTimer);
+        this._resumePromptTimer = null;
+      }
+      banner.classList.add('hidden');
+    };
+
+    banner.classList.remove('hidden');
+    if (this._resumePromptTimer) clearTimeout(this._resumePromptTimer);
+    this._resumePromptTimer = setTimeout(() => {
+      this._resumePromptTimer = null;
+      banner.classList.add('hidden');
+    }, 5000);
+  }
+
   setupNetwork() {
     window.net.onStatusChange = (txt) => {
       document.getElementById('peer-status-text').textContent = txt;
@@ -397,13 +467,17 @@ class MonopolyGame {
     if (urlRoom) {
       const cleanUrlRoom = urlRoom.trim().toUpperCase();
       this.mySessionToken = this.loadOrCreateSessionToken(cleanUrlRoom);
-      this.restoreGuestSnapshot(cleanUrlRoom);
+      const restoredGuest = this.restoreGuestSnapshot(cleanUrlRoom);
       document.getElementById('modal-lobby').classList.add('hidden');
+      if (restoredGuest) {
+        this.showReloadResumePrompt('guest', cleanUrlRoom);
+      }
       // Also send an early join/resume request over BroadcastChannel for same-browser tab reloads
       setTimeout(() => this.sendJoinRequest(), 250);
     } else if (window.net.isHost) {
       const restored = this.restoreHostSnapshot(window.net.roomId);
       if (restored) {
+        this.showReloadResumePrompt('host', window.net.roomId);
         setTimeout(() => {
           this.broadcastState();
           this.checkBotTurn();
