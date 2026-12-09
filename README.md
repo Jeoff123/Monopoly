@@ -1,12 +1,12 @@
-# gidd.io 3D Clone — Serverless Online Board Game for GitHub Pages
+# gidd.io 3D — Serverless Online Classic Monopoly for GitHub Pages
 
 Built with **HTML5, CSS3, Three.js, and PeerJS (WebRTC)**—zero backend server required.
 
-## Files
-- `index.html` — Exact gidd.io HUD, 3-column live auction window, split-pane trade & negotiation modal, and lobby.
-- `style.css` — Dark-slate styling, octagonal `?` player avatars, angled cyan auction timer bar, and responsive layout.
-- `board-data.js` — Authentic 40-tile Balkan/European board (`Peja`, `Pristina`, `Tetovo`, `Skopje`, `Bar`, `Nikšić`, `Podgorica`, `Berat`, `Fier`, `Tirana`, `Tuzla`, `Banja Luka`, `Sarajevo`, `Odessa`, `Kharkiv`, `Kyiv`, `Niš`, `Novi Sad`, `Belgrade`, `Mykonos`, `Athens`, railroads & utilities).
-- `graphics3d.js` — Three.js 3D isometric board with center character watermark, glowing colored property rent bars, 3D houses & skyscrapers, blue 3D dice, full-board `Reset camera`, and cursor-targeted zoom anywhere.
-- `game.js` — Full rules engine, live auctions (`+$2` to `+$200`), split-pane cash-slider trading & counter-negotiation, jail buyout/pardon cards, bank loans, and AI bots.
-- `network.js` — PeerJS WebRTC P2P (`?u=ROOMCODE`) + `BroadcastChannel` multi-tab sync.
-- `sound.js` — Procedural Web Audio API sound effects.
+## Project Files
+- `index.html` — HUD layout, 3-column live auction window, "Create own auction" window, split-pane trade & negotiation modal, property manager, and lobby.
+- `style.css` — Dark-slate styling, octagonal `?` player avatars, angled auction countdown bar, and vintage printed card flip animations.
+- `board-data.js` — Classic 40-tile Monopoly board (`Go`, `Mediterranean Avenue` through `Boardwalk`, four railroads, `Electric Company`, `Water Works`, `Chance`, `Community Chest`, `In Jail / Just Visiting`, `Free Parking`, and `Go to Jail`).
+- `graphics3d.js` — Three.js 3D board with mint-cream center field, diagonal red MONOPOLY banner, 3D green houses & red hotels, 3D Chance & Community Chest card draw/flip animation, single-direction upright tile text, and touchscreen pinch-to-zoom & pan.
+- `game.js` — Authoritative Monopoly rules engine: even building & selling, 32-house / 12-hotel bank supply cap, turn-locked auctions & building, creditor bankruptcy transfers, win detection, and smart AI bots.
+- `network.js` — Room-scoped `BroadcastChannel` + PeerJS WebRTC P2P (`?u=ROOMCODE`) with unforgeable local host sender verification.
+- `sound.js` — Procedural Web Audio API sound synthesizer.

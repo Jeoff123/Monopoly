@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>gidd.io — Serverless Online Board Game</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -84,7 +84,7 @@
   <section class="hud-bottom-left" id="action-bar-container">
     <!-- Rendered dynamically based on turn state:
          - In Jail: [Buy out for $50] [Use pardon card] [Own Auction] [Roll dice]
-         - Pre-roll: [Loan] [Properties] [Own Auction] [Roll dice]
+         - Pre-roll: [Properties] [Own Auction] [Roll dice]
          - Post-roll: [Own Auction] [End turn] -->
   </section>
 
@@ -365,7 +365,10 @@
 
           <div class="local-btns">
             <button id="btn-add-bot" class="gidd-dark-btn full">+ Add AI Bot (Romeo / Binith)</button>
-            <button id="btn-add-local" class="gidd-dark-btn full">+ Add Pass & Play Human</button>
+            <div class="copy-row">
+              <input type="text" id="local-human-name" class="gidd-input" placeholder="Pass & Play name" maxlength="16" />
+              <button id="btn-add-local" class="gidd-dark-btn">+ Human</button>
+            </div>
           </div>
 
           <div class="roster-box">

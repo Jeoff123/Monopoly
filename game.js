@@ -9,6 +9,7 @@ class GiddMonopolyGame {
     this.selectedRing = 0;
     this.moveTimer = null;
     this.auctionInterval = null;
+    this.clientAuctionTicker = null;
 
     this.ownAuctionDraft = {
       selectedTileId: null,
@@ -151,6 +152,7 @@ class GiddMonopolyGame {
       if (this.state.started) {
         document.getElementById('modal-lobby').classList.add('hidden');
       }
+      this.ensureClientAuctionTicker();
       this.renderLobby();
       this.renderAll();
     };
@@ -184,11 +186,16 @@ class GiddMonopolyGame {
   }
 
   // Authoritative Sender Verification:
-  // Host never trusts client-supplied playerId—binds actions strictly to `senderId` (or local pass-and-play on host).
+  // Requires private unforgeable Symbol `LOCAL_HOST_SENDER` for host/local actions,
+  // and rejects any remote string ID matching 'host', 'local-*', or 'bot-*'.
   isAuthorizedSender(senderId, claimedPlayerId) {
     if (!claimedPlayerId) return false;
-    if (senderId === 'host') {
+    if (senderId === window.LOCAL_HOST_SENDER) {
       return claimedPlayerId === 'host' || String(claimedPlayerId).startsWith('local-');
+    }
+    if (typeof senderId !== 'string') return false;
+    if (senderId === 'host' || senderId.startsWith('local-') || senderId.startsWith('bot-')) {
+      return false;
     }
     return senderId === claimedPlayerId;
   }
@@ -199,7 +206,8 @@ class GiddMonopolyGame {
     // 1. Guest Join: Host builds the guest player object itself (prevents forged cash/level/jail payloads)
     if (action.type === 'JOIN_PLAYER') {
       if (this.state.started || this.state.players.length >= 6) return;
-      const guestId = senderId && senderId !== 'host' ? senderId : 'peer-' + Math.floor(Math.random() * 99999);
+      if (typeof senderId === 'string' && (senderId === 'host' || senderId.startsWith('local-') || senderId.startsWith('bot-'))) return;
+      const guestId = typeof senderId === 'string' ? senderId : 'peer-' + Math.floor(Math.random() * 99999);
       if (this.state.players.some((p) => p.id === guestId)) return;
 
       const safeName = this.sanitizeName(action.name, `Player ${this.state.players.length + 1}`);
@@ -363,8 +371,9 @@ class GiddMonopolyGame {
     if (this.state.players.length >= 6) return;
     const idx = this.state.players.length;
     const color = window.RING_COLORS[idx % window.RING_COLORS.length];
-    const raw = prompt('Enter Pass & Play player name:', `Player ${idx + 1}`);
-    const name = this.sanitizeName(raw, `Player ${idx + 1}`);
+    const inputEl = document.getElementById('local-human-name');
+    const name = this.sanitizeName(inputEl?.value, `Player ${idx + 1}`);
+    if (inputEl) inputEl.value = '';
     this.state.players.push({
       id: 'local-' + idx,
       name,
@@ -461,6 +470,12 @@ class GiddMonopolyGame {
 
     let remaining = steps;
     this.moveTimer = setInterval(() => {
+      if (player.bankrupt || this.state.gameOver) {
+        clearInterval(this.moveTimer);
+        this.moveTimer = null;
+        this.state.isMoving = false;
+        return;
+      }
       if (remaining <= 0) {
         clearInterval(this.moveTimer);
         this.moveTimer = null;
@@ -827,8 +842,26 @@ class GiddMonopolyGame {
     this.broadcastState();
   }
 
-  // Fix #8 & #9: Prevent overwriting a running auction, preserve mortgaged state on sold properties,
-  // and verify winner still has enough cash when the timer expires!
+  ensureClientAuctionTicker() {
+    if (this.state.auction && !this.clientAuctionTicker) {
+      this.clientAuctionTicker = setInterval(() => {
+        if (!this.state.auction) {
+          clearInterval(this.clientAuctionTicker);
+          this.clientAuctionTicker = null;
+          document.getElementById('modal-auction').classList.add('hidden');
+          return;
+        }
+        this.renderAuctionModal();
+      }, 200);
+    } else if (!this.state.auction && this.clientAuctionTicker) {
+      clearInterval(this.clientAuctionTicker);
+      this.clientAuctionTicker = null;
+    }
+  }
+
+  // Synchronized Multi-Device Auction:
+  // Includes a 1.8s warm-up sync window (`startsAt`) so every remote device opens the auction modal
+  // BEFORE the countdown timer begins, plus absolute `endsAt` timestamps and instant broadcasts.
   startAuction(tileId, customStartPrice = 10, customResetTime = 6, sellerId = null) {
     if (this.state.auction) return;
     const tile = window.BOARD_TILES[tileId];
@@ -838,8 +871,13 @@ class GiddMonopolyGame {
     document.getElementById('modal-buy').classList.add('hidden');
     document.getElementById('modal-own-auction').classList.add('hidden');
 
-    const resetSec = Number(customResetTime) || 6;
+    const resetSec = Math.max(3, Number(customResetTime) || 6);
     const initBid = Math.max(0, Number(customStartPrice) || 0);
+    const hasRemotePeers = window.net.connections.size > 0 || Boolean(window.net.bc);
+    const syncGraceMs = hasRemotePeers ? 1800 : 300;
+    const now = Date.now();
+    const startsAt = now + syncGraceMs;
+    const endsAt = startsAt + resetSec * 1000;
 
     this.state.auction = {
       tileId,
@@ -849,61 +887,86 @@ class GiddMonopolyGame {
       highBidderName: 'No bidder yet',
       highBidderColor: '#3898c9',
       resetTime: resetSec,
+      startsAt,
+      endsAt,
       timeLeft: resetSec
     };
+
+    this.ensureClientAuctionTicker();
     this.broadcastState();
 
     if (this.auctionInterval) clearInterval(this.auctionInterval);
     this.auctionInterval = setInterval(() => {
-      if (!this.state.auction) {
+      const auc = this.state.auction;
+      if (!auc) {
         clearInterval(this.auctionInterval);
         this.auctionInterval = null;
         return;
       }
+
+      const tickNow = Date.now();
+      // Do not count down or allow bot bids until the sync warm-up finishes so all players see the modal open first
+      if (tickNow < auc.startsAt) {
+        return;
+      }
+
+      let botBidPlaced = false;
       this.state.players.forEach((p) => {
         if (
+          !botBidPlaced &&
           p.isBot &&
           !p.bankrupt &&
-          p.id !== this.state.auction.sellerId &&
-          this.state.auction.highBidderId !== p.id &&
-          this.state.auction.highBid < tile.price * 0.95 &&
-          p.cash >= this.state.auction.highBid + 30 &&
-          Math.random() < 0.3
+          p.id !== auc.sellerId &&
+          auc.highBidderId !== p.id &&
+          auc.highBid < tile.price * 0.95 &&
+          p.cash >= auc.highBid + 30 &&
+          Math.random() < 0.22
         ) {
-          this.state.auction.highBid += 10;
-          this.state.auction.highBidderId = p.id;
-          this.state.auction.highBidderName = p.name;
-          this.state.auction.highBidderColor = p.color;
-          this.state.auction.timeLeft = this.state.auction.resetTime;
+          auc.highBid += 10;
+          auc.highBidderId = p.id;
+          auc.highBidderName = p.name;
+          auc.highBidderColor = p.color;
+          auc.endsAt = Date.now() + auc.resetTime * 1000;
+          auc.timeLeft = auc.resetTime;
+          botBidPlaced = true;
         }
       });
 
-      this.state.auction.timeLeft -= 1;
-      if (this.state.auction.timeLeft <= 0) {
+      const remainingMs = auc.endsAt - Date.now();
+      auc.timeLeft = Math.max(0, Math.ceil(remainingMs / 1000));
+
+      if (remainingMs <= 0) {
         clearInterval(this.auctionInterval);
         this.auctionInterval = null;
         this.finalizeAuction();
-      } else {
+      } else if (botBidPlaced) {
         this.broadcastState();
+      } else {
+        this.renderAuctionModal();
       }
-    }, 1000);
+    }, 250);
   }
 
   placeBid(playerId, increment) {
-    if (!this.state.auction) return;
+    const auc = this.state.auction;
+    if (!auc) return;
     const validIncrements = [2, 10, 20, 50, 100, 200];
     if (!validIncrements.includes(increment)) return;
-    if (playerId === this.state.auction.sellerId) return;
+    if (playerId === auc.sellerId) return;
 
     const player = this.state.players.find((p) => p.id === playerId);
-    const nextBid = this.state.auction.highBid + increment;
+    const nextBid = auc.highBid + increment;
     if (!player || player.bankrupt || player.cash < nextBid) return;
 
-    this.state.auction.highBid = nextBid;
-    this.state.auction.highBidderId = player.id;
-    this.state.auction.highBidderName = player.name;
-    this.state.auction.highBidderColor = player.color;
-    this.state.auction.timeLeft = this.state.auction.resetTime || 6;
+    auc.highBid = nextBid;
+    auc.highBidderId = player.id;
+    auc.highBidderName = player.name;
+    auc.highBidderColor = player.color;
+    // If someone bids during the sync warm-up, transition immediately into active countdown
+    const now = Date.now();
+    if (now < auc.startsAt) auc.startsAt = now;
+    auc.endsAt = now + (auc.resetTime || 6) * 1000;
+    auc.timeLeft = auc.resetTime || 6;
     window.sfx.step();
     this.broadcastState();
   }
@@ -936,6 +999,7 @@ class GiddMonopolyGame {
       }
     }
     this.state.auction = null;
+    this.ensureClientAuctionTicker();
     document.getElementById('modal-auction').classList.add('hidden');
     this.broadcastState();
   }
@@ -1117,11 +1181,39 @@ class GiddMonopolyGame {
     this.broadcastState();
   }
 
-  // Real Monopoly Bankruptcy: Transfers remaining cash, Pardon cards & properties to the creditor
-  // (or returns unmortgaged properties to the Bank if owed to Bank/taxes), and checks for match victory!
+  // Real Monopoly Bankruptcy: Clears active move timers & auctions cleanly,
+  // transfers remaining cash, Pardon cards & properties to the creditor, and checks for match victory!
   declareBankruptcy(playerId) {
     const player = this.state.players.find((p) => p.id === playerId);
     if (!player || player.bankrupt) return;
+
+    const isActiveTurn = this.getActivePlayer()?.id === player.id;
+
+    // Fix #2: Clear any in-flight movement timer immediately so it cannot fire a stale landing
+    if (isActiveTurn && this.moveTimer) {
+      clearInterval(this.moveTimer);
+      this.moveTimer = null;
+    }
+    if (isActiveTurn) {
+      this.state.isMoving = false;
+      this.state.pendingBuyTile = null;
+      document.getElementById('modal-buy').classList.add('hidden');
+    }
+
+    // Fix #1: Cancel any running auction involving the active/bankrupt player so endTurn() never freezes
+    if (
+      this.state.auction &&
+      (isActiveTurn ||
+        this.state.auction.sellerId === player.id ||
+        this.state.auction.highBidderId === player.id)
+    ) {
+      if (this.auctionInterval) {
+        clearInterval(this.auctionInterval);
+        this.auctionInterval = null;
+      }
+      this.state.auction = null;
+      document.getElementById('modal-auction').classList.add('hidden');
+    }
 
     const creditor = player.owedTo
       ? this.state.players.find((p) => p.id === player.owedTo && !p.bankrupt)
@@ -1371,8 +1463,8 @@ class GiddMonopolyGame {
             <div class="p-cash-val ${p.cash < 0 ? 'negative' : ''}">${this.fmtCash(p.cash)}</div>
             ${
               isMe
-                ? `<button class="gidd-cyan-mini" data-bankrupt="${this.esc(p.id)}">Bankrupt</button>`
-                : `<button class="gidd-cyan-mini" data-trade="${this.esc(p.id)}">Trade</button>`
+                ? `<button class="gidd-cyan-mini" data-bankrupt="${this.esc(p.id)}" ${p.bankrupt || this.state.isMoving ? 'disabled' : ''}>Bankrupt</button>`
+                : `<button class="gidd-cyan-mini" data-trade="${this.esc(p.id)}" ${p.bankrupt ? 'disabled' : ''}>Trade</button>`
             }
           </div>
         </div>
@@ -1395,8 +1487,19 @@ class GiddMonopolyGame {
 
     panel.querySelectorAll('[data-bankrupt]').forEach((b) => {
       b.onclick = () => {
-        if (confirm('Declare bankruptcy?')) {
+        if (b.dataset.armed === '1') {
           window.net.sendAction({ type: 'BANKRUPT', playerId: b.dataset.bankrupt });
+        } else {
+          b.dataset.armed = '1';
+          b.textContent = 'Confirm?';
+          b.style.background = '#dc2626';
+          setTimeout(() => {
+            if (b.isConnected) {
+              b.dataset.armed = '';
+              b.textContent = 'Bankrupt';
+              b.style.background = '';
+            }
+          }, 3000);
         }
       };
     });
@@ -1512,10 +1615,17 @@ class GiddMonopolyGame {
     document.getElementById('auc-rent-table').innerHTML = this.buildRentTableHTML(tile);
 
     const barEl = document.getElementById('auc-timer-fill');
-    barEl.style.width = `${(auc.timeLeft / (auc.resetTime || 6)) * 100}%`;
+    const now = Date.now();
+    const totalMs = (auc.resetTime || 6) * 1000;
+    const isWarmingUp = auc.startsAt && now < auc.startsAt;
+    const remMs = isWarmingUp ? totalMs : Math.max(0, (auc.endsAt || now) - now);
+    const pct = Math.max(0, Math.min(100, (remMs / totalMs) * 100));
+    const secDisplay = Math.max(1, Math.ceil(remMs / 1000));
+
+    barEl.style.width = `${pct}%`;
     barEl.classList.toggle('has-bidder', Boolean(auc.highBidderId));
     barEl.style.setProperty('--bidder-bar-color', auc.highBidderColor || '#facc15');
-    document.getElementById('auc-sec-left').textContent = auc.timeLeft;
+    document.getElementById('auc-sec-left').textContent = isWarmingUp ? `${auc.resetTime} (syncing...)` : secDisplay;
     document.getElementById('auc-bidder-avatar').style.setProperty('--ring', auc.highBidderColor);
     document.getElementById('auc-bidder-name').textContent = auc.highBidderName;
     document.getElementById('auc-current-bid').textContent = this.fmtCash(auc.highBid);
@@ -1882,6 +1992,9 @@ class GiddMonopolyGame {
 
   addHistory(color, html) {
     this.state.history.unshift({ color, html });
+    if (this.state.history.length > 40) {
+      this.state.history.length = 40;
+    }
   }
 
   bindUI() {
@@ -1961,11 +2074,14 @@ class GiddMonopolyGame {
     document.getElementById('btn-add-local').onclick = () => this.addLocalHuman();
     document.getElementById('btn-start-game').onclick = () => this.startGame();
 
-    document.getElementById('btn-copy-link').onclick = () => {
+    document.getElementById('btn-copy-link').onclick = (e) => {
       const url = `${window.location.origin}${window.location.pathname}?u=${window.net.roomId}`;
       navigator.clipboard?.writeText(url);
-      alert(`Room Invite Link Copied:
-${url}`);
+      const btn = e.currentTarget;
+      const orig = btn.textContent;
+      btn.textContent = 'Copied!';
+      document.getElementById('peer-status-text').textContent = `Invite link copied: ${url}`;
+      setTimeout(() => { btn.textContent = orig; }, 2200);
     };
 
     document.getElementById('btn-join-room').onclick = () => {
