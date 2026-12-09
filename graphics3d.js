@@ -853,15 +853,34 @@ class BoardRenderer3D {
       if (!token) {
         token = new THREE.Group();
         const mat = new THREE.MeshStandardMaterial({ color: p.color, metalness: 0.3, roughness: 0.25 });
-        const base = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.28, 0.16, 20), mat);
-        base.position.y = 0.08;
+        const contactShadow = new THREE.Mesh(
+          new THREE.CircleGeometry(0.32, 24),
+          new THREE.MeshBasicMaterial({
+            color: 0x090d16,
+            transparent: true,
+            opacity: 0.48,
+            depthWrite: false
+          })
+        );
+        contactShadow.rotation.x = -Math.PI / 2;
+        contactShadow.position.y = 0.004;
+
+        const baseRim = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.285, 0.295, 0.03, 24),
+          new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.5 })
+        );
+        baseRim.position.y = 0.015;
+
+        const base = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.28, 0.15, 20), mat);
+        base.position.y = 0.095;
         const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.18, 0.4, 20), mat);
         stem.position.y = 0.34;
         const head = new THREE.Mesh(new THREE.SphereGeometry(0.17, 20, 20), mat);
         head.position.y = 0.6;
         base.castShadow = stem.castShadow = head.castShadow = true;
-        token.add(base, stem, head);
+        token.add(contactShadow, baseRim, base, stem, head);
         token.userData.mat = mat;
+        token.userData.contactShadow = contactShadow;
         token.userData.color = p.color;
         this.scene.add(token);
         this.tokenMeshes.set(p.id, token);
@@ -904,10 +923,10 @@ class BoardRenderer3D {
       }
 
       if (!token.userData.initialized) {
-        token.position.set(targetX, 0.38, targetZ);
+        token.position.set(targetX, 0.37, targetZ);
         token.userData.initialized = true;
       } else {
-        token.userData.targetPos = new THREE.Vector3(targetX, 0.38, targetZ);
+        token.userData.targetPos = new THREE.Vector3(targetX, 0.37, targetZ);
       }
     });
   }
@@ -1621,10 +1640,20 @@ class BoardRenderer3D {
         const dist = token.position.distanceTo(token.userData.targetPos);
         if (dist > 0.015) {
           token.position.lerp(token.userData.targetPos, 0.18);
-          token.position.y = 0.38 + Math.sin(Math.min(dist, 1.5) * Math.PI) * 0.45;
+          const hop = Math.sin(Math.min(dist, 1.5) * Math.PI) * 0.42;
+          token.position.y = 0.37 + hop;
+          if (token.userData.contactShadow) {
+            token.userData.contactShadow.position.y = 0.004 - hop;
+            const s = Math.max(0.65, 1 - hop * 0.55);
+            token.userData.contactShadow.scale.set(s, s, 1);
+          }
         } else {
           token.position.copy(token.userData.targetPos);
           token.userData.targetPos = null;
+          if (token.userData.contactShadow) {
+            token.userData.contactShadow.position.y = 0.004;
+            token.userData.contactShadow.scale.set(1, 1, 1);
+          }
         }
       }
     });
