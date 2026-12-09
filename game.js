@@ -99,6 +99,8 @@ class MonopolyGame {
 
   saveHostSnapshot() {
     if (!window.net?.isHost || !this.state.started || this.state.gameOver) return;
+    const hostPlayer = this.state.players.find((p) => p.id === 'host');
+    if (hostPlayer && hostPlayer.bankrupt) return;
     try {
       const roomCode = String(window.net.roomId || '').trim().toUpperCase();
       if (!roomCode) return;
@@ -183,6 +185,10 @@ class MonopolyGame {
       this.state = saved;
       this.ensureUniquePlayerColors();
       const myPlayer = this.state.players.find((p) => p.sessionToken === this.mySessionToken);
+      if (myPlayer && myPlayer.bankrupt) {
+        this.clearBankruptedPlayerStorage(cleanRoom, false);
+        return false;
+      }
       if (myPlayer) {
         this.localPeerId = myPlayer.id;
       }
@@ -194,6 +200,26 @@ class MonopolyGame {
     } catch (_) {
       return false;
     }
+  }
+
+  clearBankruptedPlayerStorage(roomCode, includeHostRoom = false) {
+    const cleanRoom = String(roomCode || window.net?.roomId || '').trim().toUpperCase();
+    this.clearGuestSnapshot(cleanRoom);
+    try {
+      if (cleanRoom) {
+        localStorage.removeItem(this.getRoomStorageKey('monopoly_session', cleanRoom));
+      }
+      if (includeHostRoom) {
+        localStorage.removeItem('monopoly_active_host_room');
+        if (this.state.gameOver && cleanRoom) {
+          localStorage.removeItem(this.getRoomStorageKey('monopoly_host_state', cleanRoom));
+        }
+      }
+    } catch (_) {}
+  }
+
+  clearPlayerLocalStorage(roomCode) {
+    this.clearBankruptedPlayerStorage(roomCode, Boolean(window.net?.isHost));
   }
 
   clearGuestSnapshot(roomCode) {
@@ -397,8 +423,13 @@ class MonopolyGame {
       }
       if (this.state.started) {
         document.getElementById('modal-lobby').classList.add('hidden');
+        const myGuestPlayer = !window.net.isHost
+          ? this.state.players.find((p) => p.sessionToken === this.mySessionToken || p.id === this.localPeerId)
+          : null;
         if (this.state.gameOver) {
           this.clearGuestSnapshot(window.net.roomId);
+        } else if (myGuestPlayer && myGuestPlayer.bankrupt) {
+          this.clearBankruptedPlayerStorage(window.net.roomId, false);
         } else {
           this.saveGuestSnapshot(window.net.roomId);
         }
@@ -547,7 +578,7 @@ class MonopolyGame {
           (safeToken && this.state.players.find((p) => p.sessionToken === safeToken && !p.isBot)) ||
           (this.state.started && reqName && this.state.players.find((p) => !p.isBot && p.id !== 'host' && p.name.toLowerCase() === reqName.toLowerCase()));
 
-        if (existingPlayer) {
+        if (existingPlayer && !existingPlayer.bankrupt) {
           const oldId = existingPlayer.id;
           if (oldId !== guestId) {
             existingPlayer.id = guestId;
@@ -716,6 +747,10 @@ class MonopolyGame {
   getControlledPlayer() {
     if (!window.net.isHost) {
       const myPlayer = this.state.players.find((p) => p.sessionToken === this.mySessionToken);
+      if (myPlayer && myPlayer.bankrupt) {
+        this.clearBankruptedPlayerStorage(cleanRoom, false);
+        return false;
+      }
       if (myPlayer) {
         this.localPeerId = myPlayer.id;
       } else {
@@ -1723,6 +1758,12 @@ class MonopolyGame {
     player.bankrupt = true;
     const remainingCash = Math.max(0, player.cash);
     player.cash = 0;
+
+    if (player.id === 'host') {
+      this.clearBankruptedPlayerStorage(window.net?.roomId, true);
+    } else if (player.id === this.localPeerId) {
+      this.clearBankruptedPlayerStorage(window.net?.roomId, false);
+    }
 
     // Cancel any open trades involving the bankrupt player
     this.state.trades = this.state.trades.filter((t) => t.fromId !== player.id && t.toId !== player.id);
