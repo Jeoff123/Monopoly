@@ -247,7 +247,7 @@ class MonopolyGame {
         window.sfx.diceRoll();
         this.renderer3d.rollDiceVisual(d1, d2);
         const roller = this.getActivePlayer();
-        if (roller) {
+        if (roller && this.shouldFollowPawn(roller.id)) {
           this.renderer3d.startFollowPawn(roller.id);
           if (!this.state.isMoving) {
             this.renderer3d.stopFollowPawn(750);
@@ -487,6 +487,12 @@ class MonopolyGame {
     }
   }
 
+  shouldFollowPawn(playerId) {
+    if (!playerId) return false;
+    const ctrl = this.getControlledPlayer();
+    return Boolean(ctrl && ctrl.id === playerId);
+  }
+
   getActivePlayer() {
     return this.state.players[this.state.turnIndex] || this.state.players[0];
   }
@@ -609,7 +615,9 @@ class MonopolyGame {
     this._lastSeenRollEventId = this.state.rollEventId;
     window.sfx.diceRoll();
     this.renderer3d.rollDiceVisual(d1, d2);
-    this.renderer3d.startFollowPawn(player.id);
+    if (this.shouldFollowPawn(player.id)) {
+      this.renderer3d.startFollowPawn(player.id);
+    }
     this.addHistory(player.color, `${this.esc(player.name)} rolled ${d1} & ${d2}`);
 
     // Official Monopoly Jail Rule:
@@ -716,7 +724,9 @@ class MonopolyGame {
 
   resolveTileLanding(player) {
     const tile = window.BOARD_TILES[player.pos];
-    this.renderer3d.stopFollowPawn(750);
+    if (this.shouldFollowPawn(player.id)) {
+      this.renderer3d.stopFollowPawn(750);
+    }
 
     // Highlight the landed tile on the 3D board
     this.emitBoardFx(player.pos, tile.color || player.color, 0);
