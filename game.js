@@ -1273,7 +1273,9 @@ class MonopolyGame {
     const tile = window.BOARD_TILES[tileId];
     if (!tile) return;
 
-    this.state.pendingBuyTile = null;
+    if (!sellerId || this.state.pendingBuyTile === tileId) {
+      this.state.pendingBuyTile = null;
+    }
     document.getElementById('modal-buy').classList.add('hidden');
     document.getElementById('modal-own-auction').classList.add('hidden');
 
@@ -2141,8 +2143,9 @@ class MonopolyGame {
     const isSeller = ctrl && auc.sellerId === ctrl.id;
     [2, 10, 20, 50, 100, 200].forEach((inc) => {
       const nextVal = auc.highBid + inc;
-      document.getElementById(`bid-val-${inc}`).textContent = this.fmtCash(nextVal);
-      const btn = document.querySelector(`.auc-bid-btn[data-inc="${inc}"]`);
+      const valEl = modal.querySelector(`#bid-val-${inc}`);
+      if (valEl) valEl.textContent = this.fmtCash(nextVal);
+      const btn = modal.querySelector(`.auc-bid-btn[data-inc="${inc}"]`);
       if (btn) btn.disabled = !ctrl || ctrl.bankrupt || isSeller || ctrl.cash < nextVal;
     });
 
