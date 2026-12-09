@@ -34,6 +34,7 @@ class BoardRenderer3D {
     this.tokenMeshes = new Map();
     this.diceMeshes = [];
     this.diceAnim = null;
+    this.cardAnim = null;
 
     this.raycaster = new THREE.Raycaster();
     this.mouseNDC = new THREE.Vector2(-99, -99);
@@ -651,29 +652,75 @@ class BoardRenderer3D {
 
       if (!state || !state.ownerId) return;
 
-      // 3D Green Houses & Red Hotel placed neatly on top of the property's color band
+      // Detailed Classic 3D Green Houses & Red Hotels positioned cleanly on each tile's color band
+      // Side 0 (Bottom): inner band is at -Z; Side 1 (Left): +X; Side 2 (Top): +Z; Side 3 (Right): -X
+      const bandOffsets = [
+        { bx: 0, bz: -layout.d * 0.36, alongX: true,  rotY: 0 },
+        { bx: layout.w * 0.36, bz: 0,  alongX: false, rotY: Math.PI * 0.5 },
+        { bx: 0, bz: layout.d * 0.36,  alongX: true,  rotY: Math.PI },
+        { bx: -layout.w * 0.36, bz: 0, alongX: false, rotY: -Math.PI * 0.5 }
+      ];
+      const bPos = bandOffsets[layout.side] || bandOffsets[0];
+
       if (state.houses > 0 && state.houses < 5) {
-        const houseMat = new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.35 });
-        const roofMat = new THREE.MeshStandardMaterial({ color: 0x14532d, roughness: 0.4 });
+        const wallMat = new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.32 });
+        const roofMat = new THREE.MeshStandardMaterial({ color: 0x14532d, roughness: 0.38 });
+        const trimMat = new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0x854d0e, emissiveIntensity: 0.25 });
+
         for (let h = 0; h < state.houses; h++) {
-          const offset = (h - (state.houses - 1) / 2) * 0.28;
-          const body = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.2, 0.22), houseMat);
-          body.position.set(offset, 0.1, -layout.d * 0.36);
+          const shift = (h - (state.houses - 1) / 2) * 0.31;
+          const house = new THREE.Group();
+
+          const body = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.22, 0.25), wallMat);
+          body.position.y = 0.11;
           body.castShadow = true;
-          const roof = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.15, 4), roofMat);
-          roof.position.set(offset, 0.27, -layout.d * 0.36);
+
+          const roof = new THREE.Mesh(new THREE.ConeGeometry(0.20, 0.17, 4), roofMat);
+          roof.position.y = 0.30;
           roof.rotation.y = Math.PI * 0.25;
-          bGroup.add(body, roof);
+          roof.castShadow = true;
+
+          const chimney = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.11, 0.05), roofMat);
+          chimney.position.set(0.06, 0.32, 0.04);
+
+          const win = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.26), trimMat);
+          win.position.set(0, 0.12, 0);
+
+          house.add(body, roof, chimney, win);
+          house.rotation.y = bPos.rotY;
+          house.position.set(
+            bPos.bx + (bPos.alongX ? shift : 0),
+            0,
+            bPos.bz + (bPos.alongX ? 0 : shift)
+          );
+          bGroup.add(house);
         }
       } else if (state.houses === 5) {
-        const hotelMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.3 });
-        const roofMat = new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.35 });
-        const body = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.34, 0.32), hotelMat);
-        body.position.set(0, 0.17, -layout.d * 0.36);
-        body.castShadow = true;
-        const roof = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.1, 0.36), roofMat);
-        roof.position.set(0, 0.38, -layout.d * 0.36);
-        bGroup.add(body, roof);
+        // Classic Red Monopoly Hotel with gabled roof, entrance awning & lit windows
+        const hotel = new THREE.Group();
+        const wallMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.28 });
+        const roofMat = new THREE.MeshStandardMaterial({ color: 0x7f1d1d, roughness: 0.35 });
+        const goldMat = new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0xca8a04, emissiveIntensity: 0.35 });
+
+        const mainBody = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.38, 0.36), wallMat);
+        mainBody.position.y = 0.19;
+        mainBody.castShadow = true;
+
+        const roofPrism = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.80, 3), roofMat);
+        roofPrism.rotation.z = Math.PI * 0.5;
+        roofPrism.position.y = 0.45;
+        roofPrism.castShadow = true;
+
+        const awning = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.06, 0.44), goldMat);
+        awning.position.set(0, 0.12, 0);
+
+        const winBand = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.09, 0.38), goldMat);
+        winBand.position.set(0, 0.26, 0);
+
+        hotel.add(mainBody, roofPrism, awning, winBand);
+        hotel.rotation.y = bPos.rotY;
+        hotel.position.set(bPos.bx, 0, bPos.bz);
+        bGroup.add(hotel);
       }
     });
   }
@@ -761,6 +808,96 @@ class BoardRenderer3D {
       this.scene.add(die);
       this.diceMeshes.push(die);
     }
+  }
+
+  playCardDrawAnimation(deckType, title, text) {
+    // Remove any existing animated card mesh
+    if (this.cardAnim && this.cardAnim.mesh) {
+      this.scene.remove(this.cardAnim.mesh);
+    }
+
+    const isChest = deckType === 'chest';
+    // Deck origins on the board surface matching the drawn deck slots:
+    // Community Chest is top-left (-3.55, 0.42, -3.50); Chance is bottom-right (3.45, 0.42, 3.40)
+    const startPos = isChest
+      ? new THREE.Vector3(-3.55, 0.44, -3.50)
+      : new THREE.Vector3(3.45, 0.44, 3.40);
+
+    // Back texture (Blue Community Chest or Orange Chance '?')
+    const backCanvas = document.createElement('canvas');
+    backCanvas.width = 512;
+    backCanvas.height = 320;
+    const bctx = backCanvas.getContext('2d');
+    bctx.fillStyle = isChest ? '#3b82f6' : '#f97316';
+    bctx.fillRect(0, 0, 512, 320);
+    bctx.strokeStyle = '#ffffff';
+    bctx.lineWidth = 14;
+    bctx.strokeRect(12, 12, 488, 296);
+    bctx.fillStyle = '#ffffff';
+    bctx.textAlign = 'center';
+    bctx.textBaseline = 'middle';
+    bctx.font = '900 130px Georgia, serif';
+    bctx.fillText(isChest ? '📦' : '?', 256, 132);
+    bctx.font = '800 32px Inter, sans-serif';
+    bctx.fillText(isChest ? 'COMMUNITY CHEST' : 'CHANCE', 256, 248);
+    const backTex = new THREE.CanvasTexture(backCanvas);
+
+    // Front texture (Classic cream Monopoly instruction card)
+    const frontCanvas = document.createElement('canvas');
+    frontCanvas.width = 512;
+    frontCanvas.height = 320;
+    const fctx = frontCanvas.getContext('2d');
+    fctx.fillStyle = '#fefce8';
+    fctx.fillRect(0, 0, 512, 320);
+    fctx.strokeStyle = isChest ? '#1d4ed8' : '#c2410c';
+    fctx.lineWidth = 16;
+    fctx.strokeRect(10, 10, 492, 300);
+
+    fctx.fillStyle = isChest ? '#1d4ed8' : '#c2410c';
+    fctx.font = '900 30px Inter, sans-serif';
+    fctx.textAlign = 'center';
+    fctx.fillText(isChest ? 'COMMUNITY CHEST' : 'CHANCE', 256, 56);
+
+    // Wrap instruction text cleanly
+    fctx.fillStyle = '#111827';
+    fctx.font = '700 26px Inter, sans-serif';
+    const words = text.split(' ');
+    const lines = [];
+    let cur = '';
+    words.forEach((w) => {
+      if ((cur + ' ' + w).trim().length > 28) {
+        lines.push(cur.trim());
+        cur = w;
+      } else {
+        cur = (cur + ' ' + w).trim();
+      }
+    });
+    if (cur) lines.push(cur);
+    lines.slice(0, 4).forEach((ln, i) => {
+      fctx.fillText(ln, 256, 132 + i * 36);
+    });
+    const frontTex = new THREE.CanvasTexture(frontCanvas);
+
+    const edgeMat = new THREE.MeshStandardMaterial({ color: 0xffffff });
+    const topFrontMat = new THREE.MeshStandardMaterial({ map: frontTex, roughness: 0.35 });
+    const botBackMat = new THREE.MeshStandardMaterial({ map: backTex, roughness: 0.35 });
+
+    // BoxGeometry faces: +X, -X, +Y (front), -Y (back), +Z, -Z
+    const cardGeo = new THREE.BoxGeometry(3.2, 0.04, 2.05);
+    const cardMesh = new THREE.Mesh(cardGeo, [edgeMat, edgeMat, topFrontMat, botBackMat, edgeMat, edgeMat]);
+    cardMesh.position.copy(startPos);
+    // Start face-down (flipped on X by PI) and angled at -45deg like the board deck
+    cardMesh.rotation.set(Math.PI, -Math.PI / 4, 0);
+    cardMesh.castShadow = true;
+    this.scene.add(cardMesh);
+
+    this.cardAnim = {
+      mesh: cardMesh,
+      startPos,
+      endPos: new THREE.Vector3(0, 6.2, 1.4),
+      progress: 0,
+      holdTimer: 0
+    };
   }
 
   rollDiceVisual(d1, d2) {
@@ -1107,6 +1244,27 @@ class BoardRenderer3D {
         }
       });
       if (t >= 1) this.diceAnim = null;
+    }
+
+    // 3D Chance / Community Chest Card Draw & Flip Animation
+    if (this.cardAnim) {
+      const ca = this.cardAnim;
+      if (ca.progress < 1) {
+        ca.progress = Math.min(1, ca.progress + 0.032);
+        const ease = 1 - Math.pow(1 - ca.progress, 3);
+        ca.mesh.position.lerpVectors(ca.startPos, ca.endPos, ease);
+        ca.mesh.position.y += Math.sin(ease * Math.PI) * 2.2;
+        // Flip from face-down (PI) to face-up tilted toward viewer (0.38 rad)
+        ca.mesh.rotation.x = Math.PI * (1 - ease) + 0.38 * ease;
+        ca.mesh.rotation.y = (-Math.PI / 4) * (1 - ease);
+      } else {
+        ca.holdTimer += 1;
+        ca.mesh.position.y = ca.endPos.y + Math.sin(ca.holdTimer * 0.06) * 0.08;
+        if (ca.holdTimer > 165) {
+          this.scene.remove(ca.mesh);
+          this.cardAnim = null;
+        }
+      }
     }
 
     if (this.onTileHover && !this.isDragging) {

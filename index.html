@@ -39,6 +39,12 @@
       </button>
       <button id="btn-zoom-in" class="gidd-dark-btn icon-only" title="Zoom In">＋</button>
       <button id="btn-zoom-out" class="gidd-dark-btn icon-only" title="Zoom Out">－</button>
+      <button id="btn-preview-buildings" class="gidd-dark-btn" title="Showcase 3D Houses & Red Hotels on the Board">
+        <span>🏘️</span> <span>Preview Houses/Hotels</span>
+      </button>
+      <button id="btn-preview-cards" class="gidd-dark-btn" title="Draw & Flip Community Chest / Chance Card">
+        <span>🃏</span> <span>Draw Card</span>
+      </button>
       <button id="btn-lobby-open" class="gidd-dark-btn room-pill" title="Multiplayer Room & Bots">
         <span>🌐</span> <span id="hud-room-code">ZRHSTN</span>
       </button>
@@ -248,18 +254,20 @@
     </div>
   </div>
 
-  <!-- MODAL 5: Lucky Wheel / Happy Birthday Card Event -->
+  <!-- MODAL 5: Animated Flipping Chance / Community Chest Card -->
   <div id="modal-card" class="gidd-overlay hidden">
-    <div class="gidd-compact-window">
-      <div class="modal-bar">
-        <h3 id="card-title">🎡 Lucky Wheel</h3>
-      </div>
-      <div class="buy-body center">
-        <div id="card-emoji" style="font-size:3rem;">🎁</div>
-        <p id="card-text" style="font-size:0.95rem;line-height:1.45;"></p>
-      </div>
-      <div class="buy-footer">
-        <button id="btn-card-ok" class="gidd-cyan-btn full">Continue</button>
+    <div class="monopoly-card-flip-stage">
+      <div id="monopoly-card-inner" class="monopoly-card-inner">
+        <div id="monopoly-card-back" class="monopoly-card-face back">
+          <div id="card-back-icon" class="card-back-glyph">?</div>
+          <div id="card-back-label" class="card-back-title">CHANCE</div>
+        </div>
+        <div id="monopoly-card-front" class="monopoly-card-face front">
+          <div id="card-title" class="card-front-banner">❓ CHANCE</div>
+          <div id="card-emoji" class="card-front-art">🎩</div>
+          <p id="card-text" class="card-front-desc">Advance to GO (Collect $200).</p>
+          <button id="btn-card-ok" class="gidd-cyan-btn full">Collect & Continue</button>
+        </div>
       </div>
     </div>
   </div>

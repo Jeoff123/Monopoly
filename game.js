@@ -387,8 +387,36 @@ class GiddMonopolyGame {
     return groupTiles.every((t) => this.state.properties[t.id]?.ownerId === playerId);
   }
 
+  presentCardFlip(deckType, card) {
+    const isChest = deckType === 'chest';
+    window.sfx.step();
+    this.renderer3d.playCardDrawAnimation(deckType, card.title, card.text);
+
+    const inner = document.getElementById('monopoly-card-inner');
+    const back = document.getElementById('monopoly-card-back');
+    const front = document.getElementById('monopoly-card-front');
+
+    back.classList.toggle('chest-theme', isChest);
+    front.classList.toggle('chest-theme', isChest);
+    document.getElementById('card-back-icon').textContent = isChest ? '📦' : '?';
+    document.getElementById('card-back-label').textContent = isChest ? 'COMMUNITY CHEST' : 'CHANCE';
+    document.getElementById('card-title').textContent = isChest ? '📦 COMMUNITY CHEST' : '❓ CHANCE';
+    document.getElementById('card-emoji').textContent = isChest ? '💰' : '🎩';
+    document.getElementById('card-text').textContent = card.text;
+
+    // Restart CSS 3D flip keyframes cleanly
+    inner.style.animation = 'none';
+    void inner.offsetWidth;
+    inner.style.animation = '';
+    document.getElementById('modal-card').classList.remove('hidden');
+  }
+
   triggerCardEvent(player, tile) {
-    const card = window.CHANCE_CARDS[Math.floor(Math.random() * window.CHANCE_CARDS.length)];
+    const isChest = tile.type === 'chest';
+    const pool = window.CHANCE_CARDS.filter((c) =>
+      isChest ? c.title.includes('COMMUNITY') : c.title.includes('CHANCE')
+    );
+    const card = (pool.length ? pool : window.CHANCE_CARDS)[Math.floor(Math.random() * (pool.length || window.CHANCE_CARDS.length))];
     this.addHistory(player.color, `${player.name}: ${card.text}`);
 
     if (card.cash) {
@@ -422,10 +450,9 @@ class GiddMonopolyGame {
     }
 
     if (!player.isBot && (player.id === this.localPeerId || player.id.startsWith('local-'))) {
-      document.getElementById('card-title').textContent = card.title;
-      document.getElementById('card-emoji').textContent = tile.type === 'chest' ? '📦' : '❓';
-      document.getElementById('card-text').textContent = card.text;
-      document.getElementById('modal-card').classList.remove('hidden');
+      this.presentCardFlip(isChest ? 'chest' : 'chance', card);
+    } else {
+      this.renderer3d.playCardDrawAnimation(isChest ? 'chest' : 'chance', card.title, card.text);
     }
   }
 
@@ -1225,6 +1252,45 @@ class GiddMonopolyGame {
     };
     document.getElementById('btn-zoom-out').onclick = () => {
       this.renderer3d.zoomAtScreenPoint(window.innerWidth * 0.5, window.innerHeight * 0.5, 1.28);
+    };
+
+    // Showcase 1–4 Green Houses & Red Hotels across all 4 edges of the board
+    document.getElementById('btn-preview-buildings').onclick = () => {
+      const ownerId = this.state.players[0]?.id || 'host';
+      const sampleBuilds = {
+        1: 1,  // Mediterranean Ave: 1 Green House
+        3: 2,  // Baltic Ave: 2 Green Houses
+        6: 3,  // Oriental Ave: 3 Green Houses
+        9: 4,  // Connecticut Ave: 4 Green Houses
+        11: 5, // St. Charles Place: Red Hotel
+        18: 3, // Tennessee Ave: 3 Green Houses
+        19: 5, // New York Ave: Red Hotel
+        21: 2, // Kentucky Ave: 2 Green Houses
+        24: 5, // Illinois Ave: Red Hotel
+        31: 4, // Pacific Ave: 4 Green Houses
+        37: 5, // Park Place: Red Hotel
+        39: 5  // Boardwalk: Red Hotel
+      };
+      Object.entries(sampleBuilds).forEach(([tid, houses]) => {
+        this.state.properties[Number(tid)] = { ownerId, houses, mortgaged: false };
+      });
+      window.sfx.build();
+      this.broadcastState();
+      // Zoom smoothly toward Boardwalk & Park Place so the houses & red hotels are clearly visible
+      this.renderer3d.goalTarget = new THREE.Vector3(5.2, 0, 2.2);
+      this.renderer3d.goalSpherical = { radius: 13.5, theta: Math.PI * 0.5, phi: 0.58 };
+    };
+
+    // Showcase alternating Community Chest & Chance 3D Card Draw + Flip Animation
+    let nextDemoChest = false;
+    document.getElementById('btn-preview-cards').onclick = () => {
+      nextDemoChest = !nextDemoChest;
+      const deckType = nextDemoChest ? 'chest' : 'chance';
+      const pool = window.CHANCE_CARDS.filter((c) =>
+        nextDemoChest ? c.title.includes('COMMUNITY') : c.title.includes('CHANCE')
+      );
+      const card = pool[Math.floor(Math.random() * pool.length)];
+      this.presentCardFlip(deckType, card);
     };
     document.getElementById('btn-lobby-open').onclick = () => document.getElementById('modal-lobby').classList.remove('hidden');
 

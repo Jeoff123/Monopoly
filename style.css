@@ -1060,3 +1060,95 @@ body {
 .muted {
   color: var(--text-muted);
 }
+
+/* 3D Flipping Monopoly Chance / Community Chest Card */
+.monopoly-card-flip-stage {
+  perspective: 1100px;
+  width: 340px;
+  height: 230px;
+}
+
+.monopoly-card-inner {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+  animation: cardFlipReveal 0.75s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes cardFlipReveal {
+  0%   { transform: scale(0.45) rotateY(180deg) rotateZ(-14deg); opacity: 0; }
+  55%  { transform: scale(1.05) rotateY(90deg) rotateZ(4deg); opacity: 1; }
+  100% { transform: scale(1) rotateY(0deg) rotateZ(0deg); opacity: 1; }
+}
+
+.monopoly-card-face {
+  position: absolute;
+  inset: 0;
+  backface-visibility: hidden;
+  border-radius: 8px;
+  box-shadow: 0 22px 55px rgba(0, 0, 0, 0.75);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 20px;
+}
+
+.monopoly-card-face.back {
+  transform: rotateY(180deg);
+  background: #f97316;
+  border: 6px solid #ffffff;
+  color: #ffffff;
+  justify-content: center;
+  gap: 8px;
+}
+
+.monopoly-card-face.back.chest-theme {
+  background: #2563eb;
+}
+
+.card-back-glyph {
+  font-size: 4.2rem;
+  font-weight: 900;
+  font-family: Georgia, serif;
+}
+
+.card-back-title {
+  font-size: 1.05rem;
+  font-weight: 800;
+  letter-spacing: 1.5px;
+}
+
+.monopoly-card-face.front {
+  background: #fefce8;
+  border: 6px solid #c2410c;
+  color: #111827;
+  text-align: center;
+}
+
+.monopoly-card-face.front.chest-theme {
+  border-color: #1d4ed8;
+}
+
+.card-front-banner {
+  font-size: 0.86rem;
+  font-weight: 900;
+  letter-spacing: 1px;
+  color: #c2410c;
+}
+
+.monopoly-card-face.front.chest-theme .card-front-banner {
+  color: #1d4ed8;
+}
+
+.card-front-art {
+  font-size: 2.3rem;
+}
+
+.card-front-desc {
+  font-size: 0.92rem;
+  font-weight: 700;
+  line-height: 1.38;
+  color: #1e293b;
+}
