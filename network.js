@@ -43,7 +43,7 @@ class NetworkManager {
       this.bc.close();
       this.bc = null;
     }
-    this.bc = new BroadcastChannel(`gidd_io_sync_${this.roomId}`);
+    this.bc = new BroadcastChannel(`monopoly_io_sync_${this.roomId}`);
     this.bc.onmessage = (ev) => {
       const data = ev.data;
       if (!data || typeof data !== 'object') return;

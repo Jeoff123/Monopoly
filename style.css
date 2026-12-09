@@ -3,9 +3,9 @@
   --panel-dark: #181c26;
   --panel-mid: #1e2330;
   --panel-card: #232938;
-  --gidd-cyan: #3898c9;
-  --gidd-cyan-hover: #47aadD;
-  --gidd-btn-dark: #252b38;
+  --monopoly-cyan: #3898c9;
+  --monopoly-cyan-hover: #47aadD;
+  --monopoly-btn-dark: #252b38;
   --border-subtle: rgba(255, 255, 255, 0.08);
   --text-main: #f1f5f9;
   --text-muted: #94a3b8;
@@ -45,7 +45,7 @@ body {
   cursor: grabbing;
 }
 
-/* Top-Left gidd.io Logo & Reset Camera */
+/* Top-Left Monopoly Logo & Reset Camera */
 .hud-top-left {
   position: fixed;
   top: 14px;
@@ -62,7 +62,7 @@ body {
   gap: 10px;
 }
 
-.gidd-wordmark {
+.monopoly-wordmark {
   font-family: 'Fredoka', sans-serif;
   font-size: 2.15rem;
   font-weight: 700;
@@ -77,7 +77,7 @@ body {
   gap: 6px;
 }
 
-.gidd-dark-btn.icon-only {
+.monopoly-dark-btn.icon-only {
   padding: 8px 12px;
   font-size: 1rem;
   font-weight: 800;
@@ -85,12 +85,12 @@ body {
   justify-content: center;
 }
 
-.gidd-dark-btn.mode-active {
-  border-color: var(--gidd-cyan);
+.monopoly-dark-btn.mode-active {
+  border-color: var(--monopoly-cyan);
   color: #7dd3fc;
 }
 
-.gidd-dark-btn {
+.monopoly-dark-btn {
   background: rgba(34, 40, 52, 0.92);
   border: 1px solid var(--border-subtle);
   color: #e2e8f0;
@@ -105,16 +105,16 @@ body {
   transition: background 0.15s;
 }
 
-.gidd-dark-btn:hover {
+.monopoly-dark-btn:hover {
   background: #2f3749;
 }
 
-.gidd-dark-btn.large-util {
+.monopoly-dark-btn.large-util {
   padding: 11px 22px;
   font-size: 0.86rem;
 }
 
-.gidd-dark-btn.full {
+.monopoly-dark-btn.full {
   width: 100%;
   justify-content: center;
 }
@@ -123,8 +123,8 @@ body {
   color: #7dd3fc;
 }
 
-/* Octagonal Avatar Ring (Exact gidd.io '?' clipped octagon) */
-.gidd-oct-avatar {
+/* Octagonal Avatar Ring (Exact Monopoly '?' clipped octagon) */
+.monopoly-oct-avatar {
   width: 58px;
   height: 58px;
   background: var(--ring, #22c55e);
@@ -135,7 +135,7 @@ body {
   position: relative;
 }
 
-.gidd-oct-avatar::after {
+.monopoly-oct-avatar::after {
   content: attr(data-glyph);
   width: 50px;
   height: 50px;
@@ -148,23 +148,23 @@ body {
   color: #ffffff;
 }
 
-.gidd-oct-avatar.sm {
+.monopoly-oct-avatar.sm {
   width: 44px;
   height: 44px;
 }
 
-.gidd-oct-avatar.sm::after {
+.monopoly-oct-avatar.sm::after {
   width: 38px;
   height: 38px;
   font-size: 1.35rem;
 }
 
-.gidd-oct-avatar.lg {
+.monopoly-oct-avatar.lg {
   width: 68px;
   height: 68px;
 }
 
-.gidd-oct-avatar.lg::after {
+.monopoly-oct-avatar.lg::after {
   width: 58px;
   height: 58px;
   font-size: 2.2rem;
@@ -182,7 +182,7 @@ body {
   width: 350px;
 }
 
-.gidd-player-row {
+.monopoly-player-row {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -219,8 +219,8 @@ body {
   color: #f87171;
 }
 
-.gidd-cyan-mini {
-  background: var(--gidd-cyan);
+.monopoly-cyan-mini {
+  background: var(--monopoly-cyan);
   border: none;
   color: #ffffff;
   font-size: 0.74rem;
@@ -231,8 +231,8 @@ body {
   min-width: 68px;
 }
 
-.gidd-cyan-mini:hover {
-  background: var(--gidd-cyan-hover);
+.monopoly-cyan-mini:hover {
+  background: var(--monopoly-cyan-hover);
 }
 
 .p-card-box {
@@ -317,13 +317,13 @@ body {
   width: 210px;
 }
 
-.hud-bottom-left .gidd-action-btn {
+.hud-bottom-left .monopoly-action-btn {
   width: 100%;
   justify-content: center;
 }
 
-.gidd-action-btn {
-  background: var(--gidd-cyan);
+.monopoly-action-btn {
+  background: var(--monopoly-cyan);
   border: none;
   border-radius: 3px;
   color: #ffffff;
@@ -338,16 +338,16 @@ body {
   transition: background 0.15s, opacity 0.15s;
 }
 
-.gidd-action-btn:hover:not(:disabled) {
-  background: var(--gidd-cyan-hover);
+.monopoly-action-btn:hover:not(:disabled) {
+  background: var(--monopoly-cyan-hover);
 }
 
-.gidd-action-btn:disabled {
+.monopoly-action-btn:disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }
 
-.gidd-action-btn.dark-variant {
+.monopoly-action-btn.dark-variant {
   background: rgba(34, 40, 52, 0.94);
   border: 1px solid var(--border-subtle);
 }
@@ -442,11 +442,11 @@ body {
   border-radius: 3px;
   padding: 7px;
   cursor: pointer;
-  border-left: 3px solid var(--gidd-cyan);
+  border-left: 3px solid var(--monopoly-cyan);
 }
 
 /* Floating Tile Hover Deed Card */
-.gidd-deed-float {
+.monopoly-deed-float {
   position: fixed;
   top: 112px;
   left: 18px;
@@ -519,7 +519,7 @@ body {
 }
 
 /* Overlays & Modals */
-.gidd-overlay {
+.monopoly-overlay {
   position: fixed;
   inset: 0;
   z-index: 50;
@@ -534,8 +534,8 @@ body {
   display: none !important;
 }
 
-/* EXACT GIDD.IO 3-COLUMN AUCTION WINDOW */
-.gidd-auction-window {
+/* EXACT Monopoly 3-COLUMN AUCTION WINDOW */
+.monopoly-auction-window {
   width: 100%;
   max-width: 920px;
   background: #1a1f2c;
@@ -610,7 +610,7 @@ body {
   font-weight: 600;
 }
 
-/* Angled cyan countdown bar matching gidd.io screenshot */
+/* Angled cyan countdown bar matching Monopoly screenshot */
 .auc-progress-wrap {
   width: 100%;
   height: 36px;
@@ -622,7 +622,7 @@ body {
 .auc-progress-bar {
   height: 100%;
   width: 85%;
-  background: var(--gidd-cyan);
+  background: var(--monopoly-cyan);
   clip-path: polygon(0 0, 100% 0, 96% 100%, 0% 100%);
   transition: width 0.25s linear;
 }
@@ -662,7 +662,7 @@ body {
 }
 
 .auc-bid-btn {
-  background: var(--gidd-cyan);
+  background: var(--monopoly-cyan);
   border: none;
   border-radius: 3px;
   color: #ffffff;
@@ -707,8 +707,8 @@ body {
   border-radius: 3px;
 }
 
-/* EXACT GIDD.IO SPLIT-PANE TRADE MODAL */
-.gidd-trade-window {
+/* EXACT Monopoly SPLIT-PANE TRADE MODAL */
+.monopoly-trade-window {
   width: 100%;
   max-width: 900px;
   background: #1a1f2c;
@@ -783,7 +783,7 @@ body {
 
 .slider-row input[type="range"] {
   flex: 1;
-  accent-color: var(--gidd-cyan);
+  accent-color: var(--monopoly-cyan);
   cursor: pointer;
 }
 
@@ -849,8 +849,8 @@ body {
   border-top: 1px solid var(--border-subtle);
 }
 
-.gidd-cyan-btn {
-  background: var(--gidd-cyan);
+.monopoly-cyan-btn {
+  background: var(--monopoly-cyan);
   border: none;
   border-radius: 3px;
   color: #ffffff;
@@ -860,26 +860,26 @@ body {
   cursor: pointer;
 }
 
-.gidd-cyan-btn:hover:not(:disabled) {
-  background: var(--gidd-cyan-hover);
+.monopoly-cyan-btn:hover:not(:disabled) {
+  background: var(--monopoly-cyan-hover);
 }
 
-.gidd-cyan-btn:disabled {
+.monopoly-cyan-btn:disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }
 
-.gidd-cyan-btn.full {
+.monopoly-cyan-btn.full {
   width: 100%;
 }
 
-.gidd-cyan-btn.large {
+.monopoly-cyan-btn.large {
   padding: 12px 26px;
   font-size: 0.92rem;
 }
 
 /* Compact & Lobby Modals */
-.gidd-compact-window {
+.monopoly-compact-window {
   width: 100%;
   max-width: 380px;
   background: #1a1f2c;
@@ -892,7 +892,7 @@ body {
   box-shadow: 0 20px 50px rgba(0, 0, 0, 0.75);
 }
 
-.gidd-compact-window.wide-manage {
+.monopoly-compact-window.wide-manage {
   max-width: 620px;
 }
 
@@ -931,7 +931,7 @@ body {
   flex: 1;
 }
 
-.gidd-lobby-window {
+.monopoly-lobby-window {
   width: 100%;
   max-width: 680px;
   background: #1a1f2c;
@@ -970,7 +970,7 @@ body {
   color: var(--text-muted);
 }
 
-.gidd-input, .gidd-select {
+.monopoly-input, .monopoly-select {
   background: #10131c;
   border: 1px solid rgba(255, 255, 255, 0.14);
   color: #ffffff;
@@ -1079,8 +1079,8 @@ body {
   background: var(--bidder-bar-color, #facc15);
 }
 
-/* Exact gidd.io "Create own auction" Split-Pane Modal */
-.gidd-own-auc-wrap {
+/* Exact Monopoly "Create own auction" Split-Pane Modal */
+.monopoly-own-auc-wrap {
   width: 100%;
   max-width: 900px;
   display: flex;
@@ -1089,7 +1089,7 @@ body {
   gap: 16px;
 }
 
-.gidd-own-auc-window {
+.monopoly-own-auc-window {
   width: 100%;
   background: #1a1f2c;
   border: 1px solid rgba(255, 255, 255, 0.1);
@@ -1157,11 +1157,11 @@ body {
 }
 
 .reset-time-btn.active {
-  background: var(--gidd-cyan);
+  background: var(--monopoly-cyan);
   color: #ffffff;
 }
 
-.gidd-close-pill {
+.monopoly-close-pill {
   background: rgba(24, 28, 38, 0.94);
   border: 1px solid rgba(255, 255, 255, 0.12);
   color: #e2e8f0;
@@ -1176,7 +1176,7 @@ body {
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
 }
 
-.gidd-close-pill:hover {
+.monopoly-close-pill:hover {
   background: #252b38;
 }
 
@@ -1361,7 +1361,7 @@ body {
   color: #4ade80;
 }
 
-.gidd-cyan-mini:disabled {
+.monopoly-cyan-mini:disabled {
   background: #2b3242;
   color: #64748b;
   cursor: not-allowed;
@@ -1388,7 +1388,7 @@ body {
 
 .p-target-btn:hover {
   background: rgba(56, 152, 201, 0.25);
-  border-color: var(--gidd-cyan);
+  border-color: var(--monopoly-cyan);
   color: #7dd3fc;
 }
 
@@ -1434,12 +1434,12 @@ body {
     flex-shrink: 0;
   }
 
-  .gidd-swirl svg {
+  .monopoly-swirl svg {
     width: 24px;
     height: 24px;
   }
 
-  .gidd-wordmark {
+  .monopoly-wordmark {
     font-size: 1.15rem;
   }
 
@@ -1456,7 +1456,7 @@ body {
     display: none;
   }
 
-  .cam-bar .gidd-dark-btn {
+  .cam-bar .monopoly-dark-btn {
     padding: 5px 7px;
     font-size: 0.68rem;
     border-radius: 6px;
@@ -1486,7 +1486,7 @@ body {
     display: none;
   }
 
-  .hud-bottom-center .gidd-dark-btn.large-util {
+  .hud-bottom-center .monopoly-dark-btn.large-util {
     padding: 0;
     width: 30px;
     height: 28px;
@@ -1514,7 +1514,7 @@ body {
     display: none;
   }
 
-  .gidd-player-row {
+  .monopoly-player-row {
     flex-direction: column-reverse;
     align-items: stretch;
     background: rgba(22, 26, 36, 0.92);
@@ -1537,17 +1537,17 @@ body {
     box-shadow: none;
   }
 
-  .gidd-player-row:has(.p-card-box.active-turn) {
+  .monopoly-player-row:has(.p-card-box.active-turn) {
     border-color: #38bdf8;
     box-shadow: 0 0 12px rgba(56, 189, 248, 0.28);
   }
 
-  .gidd-oct-avatar {
+  .monopoly-oct-avatar {
     width: 32px;
     height: 32px;
   }
 
-  .gidd-oct-avatar::after {
+  .monopoly-oct-avatar::after {
     width: 26px;
     height: 26px;
     font-size: 1rem;
@@ -1599,7 +1599,7 @@ body {
     font-size: 0.72rem;
   }
 
-  .gidd-cyan-mini {
+  .monopoly-cyan-mini {
     font-size: 0.64rem;
     padding: 3px 6px;
     min-width: 46px;
@@ -1617,7 +1617,7 @@ body {
     max-width: 195px;
   }
 
-  .hud-bottom-left .gidd-action-btn {
+  .hud-bottom-left .monopoly-action-btn {
     width: 100%;
     padding: 10px 11px;
     min-height: 40px;
@@ -1650,7 +1650,7 @@ body {
   }
 
   /* 4. FLOATING DEED CARD & WAITING BANNER ABOVE THUMB ZONE */
-  .gidd-deed-float {
+  .monopoly-deed-float {
     top: auto;
     bottom: calc(max(10px, env(safe-area-inset-bottom)) + 178px);
     left: 50%;
@@ -1672,13 +1672,13 @@ body {
   }
 
   /* 5. FULL-SCREEN / BOTTOM-SHEET FRIENDLY MODALS FOR HANDHELD SCREENS */
-  .gidd-overlay {
+  .monopoly-overlay {
     padding: 10px;
     align-items: flex-end;
     overflow-y: auto;
   }
 
-  .gidd-auction-window {
+  .monopoly-auction-window {
     grid-template-columns: 1fr;
     max-height: 86vh;
     overflow-y: auto;
@@ -1702,7 +1702,7 @@ body {
   }
 
   .trade-split,
-  .gidd-own-auc-window,
+  .monopoly-own-auc-window,
   .lobby-cols {
     grid-template-columns: 1fr;
   }
@@ -1717,10 +1717,10 @@ body {
     border-bottom: 1px solid var(--border-subtle);
   }
 
-  .gidd-lobby-window,
-  .gidd-trade-window,
-  .gidd-own-auc-wrap,
-  .gidd-compact-window {
+  .monopoly-lobby-window,
+  .monopoly-trade-window,
+  .monopoly-own-auc-wrap,
+  .monopoly-compact-window {
     max-height: 88vh;
     overflow-y: auto;
     border-radius: 12px;
@@ -1893,8 +1893,8 @@ body {
 }
 
 .manage-filter-btn.active {
-  background: var(--gidd-cyan);
-  border-color: var(--gidd-cyan);
+  background: var(--monopoly-cyan);
+  border-color: var(--monopoly-cyan);
   color: #ffffff;
 }
 

@@ -1,4 +1,4 @@
-# gidd.io 3D — Serverless Online Classic Monopoly for GitHub Pages
+# Monopoly 3D — Serverless Online Classic Monopoly for GitHub Pages
 
 Built with **HTML5, CSS3, Three.js, and PeerJS (WebRTC)**—zero backend server required.
 

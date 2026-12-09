@@ -1,8 +1,8 @@
-// Complete, Hardened gidd.io Classic Monopoly Game Engine
+// Complete, Hardened Monopoly Classic Monopoly Game Engine
 // Fixes all turn-flow race conditions, card landing resolution, jail doubles rules,
 // trade/auction exploits, PeerJS sender authentication, XSS sanitization,
 // deck-without-replacement, Fisher-Yates shuffle, creditor bankruptcy transfers, and win detection.
-class GiddMonopolyGame {
+class MonopolyGame {
   constructor() {
     this.renderer3d = new window.BoardRenderer3D(document.getElementById('canvas-container'));
     const initParams = new URLSearchParams(window.location.search);
@@ -85,7 +85,7 @@ class GiddMonopolyGame {
 
   loadOrCreateSessionToken(roomCode) {
     try {
-      const key = this.getRoomStorageKey('gidd_session', roomCode);
+      const key = this.getRoomStorageKey('monopoly_session', roomCode);
       let tok = localStorage.getItem(key);
       if (!tok) {
         tok = 'tok-' + Math.random().toString(36).slice(2, 12);
@@ -100,14 +100,14 @@ class GiddMonopolyGame {
   saveHostSnapshot() {
     if (!window.net?.isHost || !this.state.started || this.state.gameOver) return;
     try {
-      const key = this.getRoomStorageKey('gidd_host_state', window.net.roomId);
+      const key = this.getRoomStorageKey('monopoly_host_state', window.net.roomId);
       localStorage.setItem(key, JSON.stringify(this.state));
     } catch (_) {}
   }
 
   clearHostSnapshot() {
     try {
-      const key = this.getRoomStorageKey('gidd_host_state', window.net?.roomId);
+      const key = this.getRoomStorageKey('monopoly_host_state', window.net?.roomId);
       localStorage.removeItem(key);
     } catch (_) {}
   }
@@ -1722,7 +1722,7 @@ class GiddMonopolyGame {
 
     this.state.players.forEach((p) => {
       const row = document.createElement('div');
-      row.className = 'gidd-player-row';
+      row.className = 'monopoly-player-row';
       const isMe = p.id === this.localPeerId || String(p.id).startsWith('local-');
       const roleTxt = p.isBot ? 'Bot' : p.id === 'host' ? 'Owner' : 'User';
 
@@ -1733,13 +1733,13 @@ class GiddMonopolyGame {
             <div class="p-cash-val ${p.cash < 0 ? 'negative' : ''}">${this.fmtCash(p.cash)}</div>
             ${
               isMe
-                ? `<button class="gidd-cyan-mini" data-bankrupt="${this.esc(p.id)}" ${p.bankrupt || this.state.isMoving ? 'disabled' : ''}>Bankrupt</button>`
-                : `<button class="gidd-cyan-mini" data-trade="${this.esc(p.id)}" ${p.bankrupt ? 'disabled' : ''}>Trade</button>`
+                ? `<button class="monopoly-cyan-mini" data-bankrupt="${this.esc(p.id)}" ${p.bankrupt || this.state.isMoving ? 'disabled' : ''}>Bankrupt</button>`
+                : `<button class="monopoly-cyan-mini" data-trade="${this.esc(p.id)}" ${p.bankrupt ? 'disabled' : ''}>Trade</button>`
             }
           </div>
         </div>
         <div class="p-card-box ${active?.id === p.id ? 'active-turn' : ''} ${p.bankrupt ? 'bankrupt' : ''}">
-          <div class="gidd-oct-avatar" style="--ring:${p.color}" data-glyph="?"></div>
+          <div class="monopoly-oct-avatar" style="--ring:${p.color}" data-glyph="?"></div>
           <div class="p-details">
             <div class="p-top-line">
               <span class="p-username">${this.esc(p.name)}</span>
@@ -1828,12 +1828,12 @@ class GiddMonopolyGame {
 
     if (pendingTile && isMyTurn) {
       const rightActionBtn = this.state.hasRolled
-        ? `<button id="act-end" class="gidd-action-btn" ${inDebt ? 'disabled' : ''}>⌛ End turn</button>`
-        : `<button id="act-roll" class="gidd-action-btn" ${inDebt ? 'disabled' : ''}>🎲 Roll dice</button>`;
+        ? `<button id="act-end" class="monopoly-action-btn" ${inDebt ? 'disabled' : ''}>⌛ End turn</button>`
+        : `<button id="act-roll" class="monopoly-action-btn" ${inDebt ? 'disabled' : ''}>🎲 Roll dice</button>`;
       box.innerHTML = `
-        <button id="act-props" class="gidd-action-btn">🏠 Properties</button>
-        <button id="act-auction" class="gidd-action-btn">🔒 Own Auction</button>
-        <button id="act-buy-now" class="gidd-action-btn" ${!canBuyPending ? 'disabled' : ''}>💰 Buy ${this.esc(pendingTile.name)} ($${pendingTile.price})</button>
+        <button id="act-props" class="monopoly-action-btn">🏠 Properties</button>
+        <button id="act-auction" class="monopoly-action-btn">🔒 Own Auction</button>
+        <button id="act-buy-now" class="monopoly-action-btn" ${!canBuyPending ? 'disabled' : ''}>💰 Buy ${this.esc(pendingTile.name)} ($${pendingTile.price})</button>
         ${rightActionBtn}
       `;
     } else if (this.state.hasRolled) {
@@ -1842,22 +1842,22 @@ class GiddMonopolyGame {
         : '⌛ End turn';
 
       box.innerHTML = `
-        <button id="act-props" class="gidd-action-btn">🏠 Properties</button>
-        <button id="act-auction" class="gidd-action-btn" ${!canOwnAuction ? 'disabled' : ''}>🔒 Own Auction</button>
-        <button id="act-end" class="gidd-action-btn" ${!isMyTurn || inDebt ? 'disabled' : ''}>${endLabel}</button>
+        <button id="act-props" class="monopoly-action-btn">🏠 Properties</button>
+        <button id="act-auction" class="monopoly-action-btn" ${!canOwnAuction ? 'disabled' : ''}>🔒 Own Auction</button>
+        <button id="act-end" class="monopoly-action-btn" ${!isMyTurn || inDebt ? 'disabled' : ''}>${endLabel}</button>
       `;
     } else if (ctrl.inJail) {
       box.innerHTML = `
-        <button id="act-bailout" class="gidd-action-btn" ${!isMyTurn || ctrl.cash < 50 ? 'disabled' : ''}>💳 Buy out for $50</button>
-        <button id="act-pardon" class="gidd-action-btn dark-variant" ${!isMyTurn || ctrl.pardonCards <= 0 ? 'disabled' : ''}>🎫 Use pardon card</button>
-        <button id="act-props" class="gidd-action-btn">🏠 Properties</button>
-        <button id="act-roll" class="gidd-action-btn" ${!isMyTurn ? 'disabled' : ''}>🎲 Roll dice</button>
+        <button id="act-bailout" class="monopoly-action-btn" ${!isMyTurn || ctrl.cash < 50 ? 'disabled' : ''}>💳 Buy out for $50</button>
+        <button id="act-pardon" class="monopoly-action-btn dark-variant" ${!isMyTurn || ctrl.pardonCards <= 0 ? 'disabled' : ''}>🎫 Use pardon card</button>
+        <button id="act-props" class="monopoly-action-btn">🏠 Properties</button>
+        <button id="act-roll" class="monopoly-action-btn" ${!isMyTurn ? 'disabled' : ''}>🎲 Roll dice</button>
       `;
     } else {
       box.innerHTML = `
-        <button id="act-props" class="gidd-action-btn">🏠 Properties</button>
-        <button id="act-auction" class="gidd-action-btn" ${!canOwnAuction ? 'disabled' : ''}>🔒 Own Auction</button>
-        <button id="act-roll" class="gidd-action-btn" ${!isMyTurn ? 'disabled' : ''}>🎲 Roll dice</button>
+        <button id="act-props" class="monopoly-action-btn">🏠 Properties</button>
+        <button id="act-auction" class="monopoly-action-btn" ${!canOwnAuction ? 'disabled' : ''}>🔒 Own Auction</button>
+        <button id="act-roll" class="monopoly-action-btn" ${!isMyTurn ? 'disabled' : ''}>🎲 Roll dice</button>
       `;
     }
 
@@ -1970,7 +1970,7 @@ class GiddMonopolyGame {
       const div = document.createElement('div');
       div.className = 'auc-participant';
       div.innerHTML = `
-        <div class="gidd-oct-avatar sm" style="--ring:${p.color}" data-glyph="?"></div>
+        <div class="monopoly-oct-avatar sm" style="--ring:${p.color}" data-glyph="?"></div>
         <div>
           <div style="font-size:0.84rem;font-weight:700;">${this.esc(p.name)}</div>
           <div style="font-size:0.8rem;color:#cbd5e1;">${this.fmtCash(p.cash)}</div>
@@ -2199,18 +2199,18 @@ class GiddMonopolyGame {
     const footer = document.getElementById('trade-footer-btns');
     if (isCreate) {
       footer.innerHTML = `
-        <button id="tr-btn-offer" class="gidd-cyan-btn">Make offer</button>
-        <button id="tr-btn-close" class="gidd-cyan-btn">Close</button>
+        <button id="tr-btn-offer" class="monopoly-cyan-btn">Make offer</button>
+        <button id="tr-btn-close" class="monopoly-cyan-btn">Close</button>
       `;
       document.getElementById('tr-btn-offer').onclick = () => this.submitTradeOffer();
       document.getElementById('tr-btn-close').onclick = () => document.getElementById('modal-trade').classList.add('hidden');
     } else {
       const canAccept = ctrl && ctrl.id === d.rightId;
       footer.innerHTML = `
-        ${canAccept ? `<button id="tr-btn-accept" class="gidd-cyan-btn">Accept</button>` : ''}
-        ${canAccept ? `<button id="tr-btn-negotiate" class="gidd-cyan-btn">Negotiate</button>` : ''}
-        <button id="tr-btn-decline" class="gidd-cyan-btn">${canAccept ? 'Decline' : 'Cancel Offer'}</button>
-        <button id="tr-btn-close" class="gidd-cyan-btn">Close</button>
+        ${canAccept ? `<button id="tr-btn-accept" class="monopoly-cyan-btn">Accept</button>` : ''}
+        ${canAccept ? `<button id="tr-btn-negotiate" class="monopoly-cyan-btn">Negotiate</button>` : ''}
+        <button id="tr-btn-decline" class="monopoly-cyan-btn">${canAccept ? 'Decline' : 'Cancel Offer'}</button>
+        <button id="tr-btn-close" class="monopoly-cyan-btn">Close</button>
       `;
       document.getElementById('tr-btn-accept')?.addEventListener('click', () => {
         window.net.sendAction({ type: 'RESPOND_TRADE', playerId: ctrl.id, tradeId: d.tradeId, accept: true });
@@ -2379,13 +2379,13 @@ class GiddMonopolyGame {
         <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
           ${
             ownsSet && prop.houses < 5
-              ? `<button class="gidd-cyan-mini" data-b="${tile.id}" ${!buildCheck.ok ? 'disabled' : ''} title="${this.esc(buildCheck.reason)}">+ Build ($${tile.houseCost})</button>`
+              ? `<button class="monopoly-cyan-mini" data-b="${tile.id}" ${!buildCheck.ok ? 'disabled' : ''} title="${this.esc(buildCheck.reason)}">+ Build ($${tile.houseCost})</button>`
               : ''
           }
           ${
             prop.houses > 0
-              ? `<button class="gidd-cyan-mini" data-s="${tile.id}" ${!sellCheck.ok ? 'disabled' : ''} title="${this.esc(sellCheck.reason)}">- Sell ($${Math.floor(tile.houseCost * 0.5)})</button>`
-              : `<button class="gidd-cyan-mini" data-m="${tile.id}" ${!mortCheck.ok ? 'disabled' : ''} title="${this.esc(mortCheck.reason)}">${prop.mortgaged ? `Unmortgage ($${Math.floor(Math.floor(tile.price * 0.5) * 1.1)})` : `Mortgage (+$${Math.floor(tile.price * 0.5)})`}</button>`
+              ? `<button class="monopoly-cyan-mini" data-s="${tile.id}" ${!sellCheck.ok ? 'disabled' : ''} title="${this.esc(sellCheck.reason)}">- Sell ($${Math.floor(tile.houseCost * 0.5)})</button>`
+              : `<button class="monopoly-cyan-mini" data-m="${tile.id}" ${!mortCheck.ok ? 'disabled' : ''} title="${this.esc(mortCheck.reason)}">${prop.mortgaged ? `Unmortgage ($${Math.floor(Math.floor(tile.price * 0.5) * 1.1)})` : `Mortgage (+$${Math.floor(tile.price * 0.5)})`}</button>`
           }
         </div>
         ${hintText ? `<div class="manage-hint">${this.esc(hintText)}</div>` : ''}
@@ -2642,5 +2642,5 @@ class GiddMonopolyGame {
 }
 
 window.addEventListener('DOMContentLoaded', () => {
-  window.game = new GiddMonopolyGame();
+  window.game = new MonopolyGame();
 });
