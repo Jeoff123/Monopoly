@@ -854,16 +854,16 @@ class BoardRenderer3D {
         token = new THREE.Group();
         const mat = new THREE.MeshStandardMaterial({ color: p.color, metalness: 0.3, roughness: 0.25 });
         const contactShadow = new THREE.Mesh(
-          new THREE.CircleGeometry(0.32, 24),
+          new THREE.CircleGeometry(0.35, 24),
           new THREE.MeshBasicMaterial({
             color: 0x090d16,
             transparent: true,
-            opacity: 0.48,
+            opacity: 0.55,
             depthWrite: false
           })
         );
         contactShadow.rotation.x = -Math.PI / 2;
-        contactShadow.position.y = 0.004;
+        contactShadow.position.y = 0.002;
 
         const baseRim = new THREE.Mesh(
           new THREE.CylinderGeometry(0.285, 0.295, 0.03, 24),
@@ -1643,17 +1643,24 @@ class BoardRenderer3D {
           const hop = Math.sin(Math.min(dist, 1.5) * Math.PI) * 0.42;
           token.position.y = 0.37 + hop;
           if (token.userData.contactShadow) {
-            token.userData.contactShadow.position.y = 0.004 - hop;
+            token.userData.contactShadow.position.y = 0.002 - hop;
             const s = Math.max(0.65, 1 - hop * 0.55);
             token.userData.contactShadow.scale.set(s, s, 1);
           }
         } else {
           token.position.copy(token.userData.targetPos);
+          token.position.y = 0.37;
           token.userData.targetPos = null;
           if (token.userData.contactShadow) {
-            token.userData.contactShadow.position.y = 0.004;
+            token.userData.contactShadow.position.y = 0.002;
             token.userData.contactShadow.scale.set(1, 1, 1);
           }
+        }
+      } else {
+        token.position.y = 0.37;
+        if (token.userData.contactShadow) {
+          token.userData.contactShadow.position.y = 0.002;
+          token.userData.contactShadow.scale.set(1, 1, 1);
         }
       }
     });
