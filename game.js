@@ -2104,6 +2104,7 @@ class MonopolyGame {
 
   renderAuctionModal() {
     const modal = document.getElementById('modal-auction');
+    if (!modal) return;
     const auc = this.state.auction;
     if (!auc) {
       modal.classList.add('hidden');
@@ -2111,20 +2112,27 @@ class MonopolyGame {
     }
 
     const tile = window.BOARD_TILES[auc.tileId];
+    if (!tile) return;
     const ctrl = this.getControlledPlayer();
     const propColor = tile.color || '#475569';
-    const bannerEl = document.getElementById('auc-prop-color-bar');
-    const swatchEl = document.getElementById('auc-prop-swatch');
+    const bannerEl = modal.querySelector('#auc-prop-color-bar');
+    const swatchEl = modal.querySelector('#auc-prop-swatch');
     if (bannerEl) bannerEl.style.background = propColor;
     if (swatchEl) swatchEl.style.background = propColor;
-    document.getElementById('auc-prop-flag').textContent = '';
-    document.getElementById('auc-prop-title').textContent = tile.name;
-    document.getElementById('auc-base-price').textContent = `$ ${tile.price}`;
-    document.getElementById('auc-house-val').textContent = tile.houseCost ? `$ ${tile.houseCost}` : '-';
-    document.getElementById('auc-hotel-val').textContent = tile.houseCost ? `$ ${tile.houseCost}` : '-';
-    document.getElementById('auc-rent-table').innerHTML = this.buildRentTableHTML(tile);
+    const flagEl = modal.querySelector('#auc-prop-flag');
+    if (flagEl) flagEl.textContent = '';
+    const titleEl = modal.querySelector('#auc-prop-title');
+    if (titleEl) titleEl.textContent = tile.name;
+    const baseEl = modal.querySelector('#auc-base-price');
+    if (baseEl) baseEl.textContent = `$ ${tile.price}`;
+    const houseEl = modal.querySelector('#auc-house-val');
+    if (houseEl) houseEl.textContent = tile.houseCost ? `$ ${tile.houseCost}` : '-';
+    const hotelEl = modal.querySelector('#auc-hotel-val');
+    if (hotelEl) hotelEl.textContent = tile.houseCost ? `$ ${tile.houseCost}` : '-';
+    const rentEl = modal.querySelector('#auc-rent-table');
+    if (rentEl) rentEl.innerHTML = this.buildRentTableHTML(tile);
 
-    const barEl = document.getElementById('auc-timer-fill');
+    const barEl = modal.querySelector('#auc-timer-fill');
     const now = Date.now();
     const totalMs = (auc.resetTime || 6) * 1000;
     const isWarmingUp = auc.startsAt && now < auc.startsAt;
@@ -2132,13 +2140,19 @@ class MonopolyGame {
     const pct = Math.max(0, Math.min(100, (remMs / totalMs) * 100));
     const secDisplay = Math.max(1, Math.ceil(remMs / 1000));
 
-    barEl.style.width = `${pct}%`;
-    barEl.classList.toggle('has-bidder', Boolean(auc.highBidderId));
-    barEl.style.setProperty('--bidder-bar-color', auc.highBidderColor || '#facc15');
-    document.getElementById('auc-sec-left').textContent = isWarmingUp ? `${auc.resetTime} (syncing...)` : secDisplay;
-    document.getElementById('auc-bidder-avatar').style.setProperty('--ring', auc.highBidderColor);
-    document.getElementById('auc-bidder-name').textContent = auc.highBidderName;
-    document.getElementById('auc-current-bid').textContent = this.fmtCash(auc.highBid);
+    if (barEl) {
+      barEl.style.width = `${pct}%`;
+      barEl.classList.toggle('has-bidder', Boolean(auc.highBidderId));
+      barEl.style.setProperty('--bidder-bar-color', auc.highBidderColor || '#facc15');
+    }
+    const secEl = modal.querySelector('#auc-sec-left');
+    if (secEl) secEl.textContent = isWarmingUp ? `${auc.resetTime} (syncing...)` : secDisplay;
+    const avatarEl = modal.querySelector('#auc-bidder-avatar');
+    if (avatarEl) avatarEl.style.setProperty('--ring', auc.highBidderColor);
+    const bidderNameEl = modal.querySelector('#auc-bidder-name');
+    if (bidderNameEl) bidderNameEl.textContent = auc.highBidderName;
+    const curBidEl = modal.querySelector('#auc-current-bid');
+    if (curBidEl) curBidEl.textContent = this.fmtCash(auc.highBid);
 
     const isSeller = ctrl && auc.sellerId === ctrl.id;
     [2, 10, 20, 50, 100, 200].forEach((inc) => {
@@ -2149,20 +2163,22 @@ class MonopolyGame {
       if (btn) btn.disabled = !ctrl || ctrl.bankrupt || isSeller || ctrl.cash < nextVal;
     });
 
-    const pList = document.getElementById('auc-players-list');
-    pList.innerHTML = '';
-    this.state.players.filter((p) => !p.bankrupt).forEach((p) => {
-      const div = document.createElement('div');
-      div.className = 'auc-participant';
-      div.innerHTML = `
-        <div class="monopoly-oct-avatar sm" style="--ring:${p.color}" data-glyph="?"></div>
-        <div>
-          <div style="font-size:0.84rem;font-weight:700;">${this.esc(p.name)}</div>
-          <div style="font-size:0.8rem;color:#cbd5e1;">${this.fmtCash(p.cash)}</div>
-        </div>
-      `;
-      pList.appendChild(div);
-    });
+    const pList = modal.querySelector('#auc-players-list');
+    if (pList) {
+      pList.innerHTML = '';
+      this.state.players.filter((p) => !p.bankrupt).forEach((p) => {
+        const div = document.createElement('div');
+        div.className = 'auc-participant';
+        div.innerHTML = `
+          <div class="monopoly-oct-avatar sm" style="--ring:${p.color}" data-glyph="?"></div>
+          <div>
+            <div style="font-size:0.84rem;font-weight:700;">${this.esc(p.name)}</div>
+            <div style="font-size:0.8rem;color:#cbd5e1;">${this.fmtCash(p.cash)}</div>
+          </div>
+        `;
+        pList.appendChild(div);
+      });
+    }
 
     modal.classList.remove('hidden');
   }
