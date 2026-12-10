@@ -482,8 +482,13 @@ class MonopolyGame {
         if (cashDelta) this.renderer3d.spawnFloatingCash(tileIndex, cashDelta);
       }
       this.ensureClientAuctionTicker();
-      if (!this.state.trades.some((t) => t.id === this.tradeDraft.tradeId) && this.tradeDraft.mode === 'review') {
-        document.getElementById('modal-trade').classList.add('hidden');
+      if (this.tradeDraft.mode === 'review') {
+        const liveTrade = this.state.trades.find((t) => t.id === this.tradeDraft.tradeId);
+        if (!liveTrade) {
+          document.getElementById('modal-trade').classList.add('hidden');
+        } else if (!document.getElementById('modal-trade').classList.contains('hidden')) {
+          this.openReviewTradeModal(liveTrade);
+        }
       }
       this.renderLobby();
       this.renderAll();
@@ -516,6 +521,8 @@ class MonopolyGame {
         this.showReloadResumePrompt('guest', cleanUrlRoom);
       }
     } else if (window.net.isHost) {
+      window.addEventListener('pagehide', () => this.saveHostSnapshot());
+      window.addEventListener('beforeunload', () => this.saveHostSnapshot());
       const restored = this.restoreHostSnapshot(window.net.roomId);
       if (restored) {
         this.showReloadResumePrompt('host', window.net.roomId);
@@ -553,13 +560,24 @@ class MonopolyGame {
       } else if (window.net.isHost) {
         if (window.net.serverAvailable) {
           const srv = await window.net.resumeFromServer({ roomId: window.net.roomId });
-          if (srv?.role === 'host' && srv?.room?.state && srv.room.state.started && !srv.room.state.gameOver) {
-            srv.room.state.isMoving = false;
-            this.state = srv.room.state;
-            this.ensureUniquePlayerColors();
-            this.saveHostSnapshot();
+          const srvState = srv?.room?.state;
+          if (srv?.role === 'host' && srvState && srvState.started && !srvState.gameOver) {
+            const localHistLen = Array.isArray(this.state?.history) ? this.state.history.length : 0;
+            const srvHistLen = Array.isArray(srvState.history) ? srvState.history.length : 0;
+            if (!this.state.started || srvHistLen >= localHistLen) {
+              srvState.isMoving = false;
+              this.state = srvState;
+              this.ensureUniquePlayerColors();
+              this._lastSeenRollEventId = this.state.rollEventId || 0;
+              this._lastSeenCardEventId = this.state.cardEvent?.id || null;
+              this._lastSeenFxEventId = this.state.fxEvent?.id || null;
+              this.saveHostSnapshot();
+            }
             document.getElementById('modal-lobby')?.classList.add('hidden');
             this.showReloadResumePrompt('host', window.net.roomId);
+          } else if (this.state.started && !this.state.gameOver) {
+            await window.net.ensureServerRoomCreated(this.state);
+            await window.net.pushStateToServer(this.state);
           } else {
             await window.net.ensureServerRoomCreated(this.state);
           }
@@ -775,9 +793,19 @@ class MonopolyGame {
         this.broadcastState();
         break;
       }
-      case 'BANKRUPT':
-        this.declareBankruptcy(actorId);
+      case 'BANKRUPT': {
+        let targetBankruptId = actorId;
+        if (senderId === window.LOCAL_HOST_SENDER && action.playerId) {
+          if (action.playerId === 'host' || String(action.playerId).startsWith('local-')) {
+            targetBankruptId = action.playerId;
+          }
+        } else if (action.sessionToken) {
+          const byTok = this.state.players.find((pl) => pl.sessionToken === action.sessionToken);
+          if (byTok) targetBankruptId = byTok.id;
+        }
+        this.declareBankruptcy(targetBankruptId);
         break;
+      }
     }
   }
 
@@ -1462,8 +1490,9 @@ class MonopolyGame {
     const endsAt = startsAt + resetSec * 1000;
 
     this.state.auction = {
-      tileId,
+      tileId: Number(tileId),
       sellerId,
+      startPrice: initBid,
       highBid: initBid,
       highBidderId: null,
       highBidderName: 'No bidder yet',
@@ -1475,6 +1504,7 @@ class MonopolyGame {
     };
 
     this.ensureClientAuctionTicker();
+    this.renderAuctionModal();
     this.broadcastState();
 
     if (this.auctionInterval) clearInterval(this.auctionInterval);
@@ -1750,8 +1780,10 @@ class MonopolyGame {
     const trade = {
       id: 'tr-' + Date.now() + '-' + Math.floor(Math.random() * 1000),
       fromId: fromP.id,
+      fromToken: fromP.sessionToken || null,
       fromName: fromP.name,
       toId: toP.id,
+      toToken: toP.sessionToken || null,
       toName: toP.name,
       offerCash,
       reqCash,
@@ -1761,7 +1793,7 @@ class MonopolyGame {
       reqProps
     };
 
-    this.state.trades.push(trade);
+    this.state.trades.unshift(trade);
     this.addHistory(
       fromP.color,
       `${this.esc(fromP.name)} sent <span style="color:${toP.color}">●</span> ${this.esc(toP.name)} a trade offer`
@@ -1784,8 +1816,11 @@ class MonopolyGame {
     if (idx === -1) return;
     const tr = this.state.trades[idx];
 
-    if (accept && responderId !== tr.toId) return;
-    if (!accept && responderId !== tr.toId && responderId !== tr.fromId) return;
+    const responderPlayer = this.state.players.find((p) => p.id === responderId);
+    const isRecipient = responderId === tr.toId || (responderPlayer && tr.toToken && responderPlayer.sessionToken === tr.toToken);
+    const isSender = responderId === tr.fromId || (responderPlayer && tr.fromToken && responderPlayer.sessionToken === tr.fromToken);
+    if (accept && !isRecipient) return;
+    if (!accept && !isRecipient && !isSender) return;
 
     this.state.trades.splice(idx, 1);
 
@@ -1837,6 +1872,90 @@ class MonopolyGame {
 
   // Real Monopoly Bankruptcy: Clears active move timers & auctions cleanly,
   // transfers remaining cash, Pardon cards & properties to the creditor, and checks for match victory!
+  removePlayerByHost(targetPlayerId) {
+    if (!window.net?.isHost || !targetPlayerId || targetPlayerId === 'host') return;
+    const idx = this.state.players.findIndex((p) => p.id === targetPlayerId);
+    if (idx === -1) return;
+
+    const target = this.state.players[idx];
+    const wasActiveTurn = this.getActivePlayer()?.id === target.id;
+
+    if (wasActiveTurn && this.moveTimer) {
+      clearInterval(this.moveTimer);
+      this.moveTimer = null;
+      this.state.isMoving = false;
+    }
+    if (wasActiveTurn && this.state.pendingBuyTile !== null) {
+      this.state.pendingBuyTile = null;
+      document.getElementById('modal-buy')?.classList.add('hidden');
+    }
+
+    if (
+      this.state.auction &&
+      (wasActiveTurn ||
+        this.state.auction.sellerId === target.id ||
+        this.state.auction.highBidderId === target.id)
+    ) {
+      if (this.auctionInterval) {
+        clearInterval(this.auctionInterval);
+        this.auctionInterval = null;
+      }
+      this.state.auction = null;
+      document.getElementById('modal-auction')?.classList.add('hidden');
+    }
+
+    // Return removed player's properties to the bank & clear open trades
+    Object.keys(this.state.properties).forEach((tid) => {
+      if (this.state.properties[tid].ownerId === target.id) {
+        delete this.state.properties[tid];
+      }
+    });
+    this.state.trades = this.state.trades.filter((t) => t.fromId !== target.id && t.toId !== target.id);
+
+    this.state.players.splice(idx, 1);
+
+    if (this.state.players.length === 0) {
+      this.state.turnIndex = 0;
+    } else if (idx < this.state.turnIndex) {
+      this.state.turnIndex = Math.max(0, this.state.turnIndex - 1);
+    } else if (this.state.turnIndex >= this.state.players.length) {
+      this.state.turnIndex = 0;
+    }
+
+    this.addHistory(target.color, `${this.esc(target.name)} was removed from the room by the host`);
+
+    if (this.state.started && !this.state.gameOver) {
+      const alive = this.state.players.filter((p) => !p.bankrupt);
+      if (alive.length === 1) {
+        this.state.gameOver = true;
+        this.state.winnerName = alive[0].name;
+        this.state.isMoving = false;
+        this.state.pendingBuyTile = null;
+        window.sfx.cash();
+        this.addHistory(alive[0].color, `🏆 ${this.esc(alive[0].name)} won the game!`);
+        this.broadcastState();
+        return;
+      }
+      if (wasActiveTurn) {
+        this.state.hasRolled = false;
+        this.state.doublesCount = 0;
+        const total = this.state.players.length;
+        for (let i = 0; i < total; i++) {
+          const candIdx = (this.state.turnIndex + i) % total;
+          if (!this.state.players[candIdx].bankrupt) {
+            this.state.turnIndex = candIdx;
+            break;
+          }
+        }
+      }
+    }
+
+    this.broadcastState();
+    if (this.state.started && !this.state.gameOver) {
+      this.checkBotTurn();
+    }
+  }
+
   declareBankruptcy(playerId) {
     const player = this.state.players.find((p) => p.id === playerId);
     if (!player || player.bankrupt) return;
@@ -2058,8 +2177,18 @@ class MonopolyGame {
     roster.innerHTML = '';
     this.state.players.forEach((p) => {
       const li = document.createElement('li');
-      li.innerHTML = `<span><span style="color:${p.color}">●</span> <strong>${this.esc(p.name)}</strong></span><span class="muted">${p.isBot ? 'Bot' : 'User'}</span>`;
+      const canKick = window.net.isHost && p.id !== 'host';
+      li.innerHTML = `
+        <span><span style="color:${p.color}">●</span> <strong>${this.esc(p.name)}</strong></span>
+        <span style="display:flex;align-items:center;gap:8px;">
+          <span class="muted">${p.isBot ? 'Bot' : p.id === 'host' ? 'Host' : 'User'}</span>
+          ${canKick ? `<button type="button" class="monopoly-dark-btn" data-kick-player="${this.esc(p.id)}" title="Remove player" style="padding:2px 7px;font-size:0.7rem;color:#fca5a5;">✕</button>` : ''}
+        </span>
+      `;
       roster.appendChild(li);
+    });
+    roster.querySelectorAll('[data-kick-player]').forEach((btn) => {
+      btn.onclick = () => this.removePlayerByHost(btn.dataset.kickPlayer);
     });
     document.getElementById('lobby-count').textContent = this.state.players.length;
   }
@@ -2139,6 +2268,11 @@ class MonopolyGame {
                 ? `<button class="monopoly-cyan-mini" data-bankrupt="${this.esc(p.id)}" ${p.bankrupt || this.state.isMoving ? 'disabled' : ''}>Bankrupt</button>`
                 : `<button class="monopoly-cyan-mini" data-trade="${this.esc(p.id)}" ${p.bankrupt ? 'disabled' : ''}>Trade</button>`
             }
+            ${
+              window.net.isHost && p.id !== 'host'
+                ? `<button class="monopoly-dark-btn" data-kick-hud="${this.esc(p.id)}" title="Remove player from game" style="padding:2px 6px;font-size:0.68rem;color:#fca5a5;">✕</button>`
+                : ''
+            }
           </div>
         </div>
         <div class="p-card-box ${active?.id === p.id ? 'active-turn' : ''} ${p.bankrupt ? 'bankrupt' : ''}">
@@ -2148,7 +2282,7 @@ class MonopolyGame {
               <span class="p-username">${this.esc(p.name)}</span>
             </div>
             <div class="p-status-line">
-              <span class="status-dot"></span> ${roleTxt}
+              <span class="status-dot"></span> ${p.bankrupt ? '<strong style="color:#f87171;">BANKRUPT</strong>' : roleTxt}
             </div>
             <div class="p-underline"></div>
           </div>
@@ -2160,7 +2294,11 @@ class MonopolyGame {
     panel.querySelectorAll('[data-bankrupt]').forEach((b) => {
       b.onclick = () => {
         if (b.dataset.armed === '1') {
-          window.net.sendAction({ type: 'BANKRUPT', playerId: b.dataset.bankrupt });
+          window.net.sendAction({
+            type: 'BANKRUPT',
+            playerId: b.dataset.bankrupt,
+            sessionToken: this.mySessionToken || null
+          });
         } else {
           b.dataset.armed = '1';
           b.textContent = 'Confirm?';
@@ -2186,6 +2324,26 @@ class MonopolyGame {
         const targetP = this.state.players.find((pl) => pl.id === pid);
         if (targetP && !targetP.bankrupt) {
           this.renderer3d.focusOnPlayer(targetP);
+        }
+      };
+    });
+    panel.querySelectorAll('[data-kick-hud]').forEach((b) => {
+      b.onclick = () => {
+        if (b.dataset.armed === '1') {
+          this.removePlayerByHost(b.dataset.kickHud);
+        } else {
+          b.dataset.armed = '1';
+          b.textContent = 'Kick?';
+          b.style.background = '#dc2626';
+          b.style.color = '#fff';
+          setTimeout(() => {
+            if (b.isConnected) {
+              b.dataset.armed = '';
+              b.textContent = '✕';
+              b.style.background = '';
+              b.style.color = '#fca5a5';
+            }
+          }, 2600);
         }
       };
     });
@@ -2624,17 +2782,20 @@ class MonopolyGame {
       document.getElementById('tr-btn-offer').onclick = () => this.submitTradeOffer();
       document.getElementById('tr-btn-close').onclick = () => document.getElementById('modal-trade').classList.add('hidden');
     } else {
-      const canAccept = ctrl && ctrl.id === d.rightId;
+      const canAccept = Boolean(ctrl && ctrl.id === d.rightId);
+      const canCancel = Boolean(ctrl && ctrl.id === d.leftId);
       footer.innerHTML = `
         ${canAccept ? `<button id="tr-btn-accept" class="monopoly-cyan-btn">Accept</button>` : ''}
         ${canAccept ? `<button id="tr-btn-negotiate" class="monopoly-cyan-btn">Negotiate</button>` : ''}
-        <button id="tr-btn-decline" class="monopoly-cyan-btn">${canAccept ? 'Decline' : 'Cancel Offer'}</button>
+        ${canAccept || canCancel ? `<button id="tr-btn-decline" class="monopoly-cyan-btn">${canAccept ? 'Decline' : 'Cancel Offer'}</button>` : ''}
         <button id="tr-btn-close" class="monopoly-cyan-btn">Close</button>
       `;
       document.getElementById('tr-btn-accept')?.addEventListener('click', () => {
+        document.getElementById('modal-trade')?.classList.add('hidden');
         window.net.sendAction({ type: 'RESPOND_TRADE', playerId: ctrl.id, tradeId: d.tradeId, accept: true });
       });
       document.getElementById('tr-btn-decline')?.addEventListener('click', () => {
+        document.getElementById('modal-trade')?.classList.add('hidden');
         window.net.sendAction({ type: 'RESPOND_TRADE', playerId: ctrl.id, tradeId: d.tradeId, accept: false });
       });
       document.getElementById('tr-btn-negotiate')?.addEventListener('click', () => {
@@ -2823,20 +2984,30 @@ class MonopolyGame {
     document.getElementById('trade-count-lbl').textContent = this.state.trades.length;
     const tList = document.getElementById('feed-trades');
     tList.innerHTML = '';
+    const ctrl = this.getControlledPlayer();
     this.state.trades.forEach((tr) => {
+      const isForMe = Boolean(ctrl && tr.toId === ctrl.id);
+      const isFromMe = Boolean(ctrl && tr.fromId === ctrl.id);
       const card = document.createElement('div');
-      card.className = 'trade-card-mini';
-      const offerBadges = (tr.offerProps || [])
-        .map((id) => this.formatPropBadge(window.BOARD_TILES[id]))
-        .join(' ');
-      const reqBadges = (tr.reqProps || [])
-        .map((id) => this.formatPropBadge(window.BOARD_TILES[id]))
-        .join(' ');
-      const previewParts = [offerBadges, reqBadges].filter(Boolean).join(' ⇄ ');
+      card.className = 'trade-card-mini' + (isForMe ? ' incoming-for-me' : '');
+      const offerList = [
+        tr.offerCash > 0 ? `<span class="prop-badge-inline">$ ${tr.offerCash}</span>` : '',
+        (tr.offerPardons || 0) > 0 ? `<span class="prop-badge-inline">🎫 ×${tr.offerPardons}</span>` : '',
+        ...(tr.offerProps || []).map((id) => this.formatPropBadge(window.BOARD_TILES[id]))
+      ].filter(Boolean).join(' ');
+      const reqList = [
+        tr.reqCash > 0 ? `<span class="prop-badge-inline">$ ${tr.reqCash}</span>` : '',
+        (tr.reqPardons || 0) > 0 ? `<span class="prop-badge-inline">🎫 ×${tr.reqPardons}</span>` : '',
+        ...(tr.reqProps || []).map((id) => this.formatPropBadge(window.BOARD_TILES[id]))
+      ].filter(Boolean).join(' ');
+      const previewParts = [offerList || '<span class="muted">Nothing</span>', reqList || '<span class="muted">Nothing</span>'].join(' ⇄ ');
       card.innerHTML = `
-        <strong>${this.esc(tr.fromName)}</strong> ➔ <strong>${this.esc(tr.toName)}</strong>
-        ${previewParts ? `<div style="margin-top:4px;display:flex;flex-wrap:wrap;gap:3px;">${previewParts}</div>` : ''}
-        <div class="muted" style="margin-top:3px;">Click to review offer</div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+          <span><strong>${this.esc(tr.fromName)}</strong> ➔ <strong>${this.esc(tr.toName)}</strong></span>
+          ${isForMe ? '<span class="trade-for-me-badge">FOR YOU</span>' : isFromMe ? '<span class="muted" style="font-size:0.65rem;">SENT</span>' : ''}
+        </div>
+        <div style="margin-top:4px;display:flex;flex-wrap:wrap;align-items:center;gap:3px;">${previewParts}</div>
+        <div class="muted" style="margin-top:3px;">${isForMe ? 'Tap to accept, decline or negotiate' : 'Click to inspect offer'}</div>
       `;
       card.onclick = () => this.openReviewTradeModal(tr);
       tList.appendChild(card);
@@ -2883,8 +3054,9 @@ class MonopolyGame {
     };
 
     document.getElementById('btn-reset-cam').onclick = () => this.renderer3d.resetCamera(false, true);
+    this.renderer3d.onGraphicsReloaded = () => this.renderAll();
     document.getElementById('btn-reset-gfx').onclick = () => {
-      this.renderer3d.reloadGraphics();
+      this.renderer3d.reloadGraphics(true);
       this.renderAll();
     };
     document.getElementById('btn-top-view').onclick = () => this.renderer3d.resetCamera(true, true);
@@ -2908,24 +3080,32 @@ class MonopolyGame {
       };
     });
 
-    document.getElementById('own-auc-price-slider').oninput = (e) => {
-      this.ownAuctionDraft.startPrice = Number(e.target.value);
-      document.getElementById('own-auc-price-lbl').textContent = this.fmtCash(this.ownAuctionDraft.startPrice);
+    const syncOwnAucSlider = (val) => {
+      const parsed = Math.max(0, Math.min(8000, Math.floor(Number(val) || 0)));
+      this.ownAuctionDraft.startPrice = parsed;
+      document.getElementById('own-auc-price-lbl').textContent = this.fmtCash(parsed);
     };
+    const ownAucSlider = document.getElementById('own-auc-price-slider');
+    ownAucSlider.oninput = (e) => syncOwnAucSlider(e.target.value);
+    ownAucSlider.onchange = (e) => syncOwnAucSlider(e.target.value);
 
     document.getElementById('btn-conduct-own-auc').onclick = () => {
       const ctrl = this.getControlledPlayer();
-      const ids = this.ownAuctionDraft.selectedTileIds || [];
+      const ids = Array.isArray(this.ownAuctionDraft.selectedTileIds)
+        ? this.ownAuctionDraft.selectedTileIds.map(Number)
+        : [];
       if (!ctrl || ids.length === 0) return;
+      const sliderVal = document.getElementById('own-auc-price-slider')?.value;
+      const exactStartPrice = Math.max(0, Math.min(8000, Math.floor(Number(sliderVal ?? this.ownAuctionDraft.startPrice) || 0)));
+      const exactResetTime = [3, 6, 9].includes(Number(this.ownAuctionDraft.resetTime)) ? Number(this.ownAuctionDraft.resetTime) : 6;
       document.getElementById('modal-own-auction').classList.add('hidden');
-      document.getElementById('modal-auction').classList.remove('hidden');
       window.net.sendAction({
         type: 'START_AUCTION',
         playerId: ctrl.id,
         tileId: ids[0],
         tileIds: ids,
-        startPrice: this.ownAuctionDraft.startPrice,
-        resetTime: this.ownAuctionDraft.resetTime,
+        startPrice: exactStartPrice,
+        resetTime: exactResetTime,
         sellerId: ctrl.id
       });
     };

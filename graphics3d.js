@@ -7,12 +7,8 @@ class BoardRenderer3D {
     this.container = container;
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(34, window.innerWidth / window.innerHeight, 0.1, 260);
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-    this.renderer.setSize(window.innerWidth, window.innerHeight);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    container.appendChild(this.renderer.domElement);
+    this.onGraphicsReloaded = null;
+    this.initWebGLRenderer();
 
     this.camSpherical = { radius: 31, theta: Math.PI * 0.5, phi: 0.52 };
     this.camTarget = new THREE.Vector3(0, 0, 0);
@@ -49,6 +45,29 @@ class BoardRenderer3D {
     this.bindControls();
     this.resetCamera(false, false);
     this.animate();
+  }
+
+  initWebGLRenderer() {
+    if (this.renderer && this.renderer.domElement && this.renderer.domElement.parentNode === this.container) {
+      this.container.removeChild(this.renderer.domElement);
+    }
+    try {
+      this.renderer?.dispose();
+    } catch (_) {}
+
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.container.appendChild(this.renderer.domElement);
+
+    this.renderer.domElement.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+    }, false);
+    this.renderer.domElement.addEventListener('webglcontextrestored', () => {
+      this.reloadGraphics(false);
+    }, false);
   }
 
   initLights() {
@@ -1278,7 +1297,7 @@ class BoardRenderer3D {
     };
   }
 
-  reloadGraphics() {
+  reloadGraphics(recreateContext = true) {
     if (this.cardAnim && this.cardAnim.mesh) {
       this.scene.remove(this.cardAnim.mesh);
       this.cardAnim = null;
@@ -1290,8 +1309,8 @@ class BoardRenderer3D {
     if (Array.isArray(this.floatingPopups)) {
       this.floatingPopups.forEach((fp) => {
         this.scene.remove(fp.sprite);
-        fp.tex.dispose();
-        fp.mat.dispose();
+        fp.tex?.dispose();
+        fp.mat?.dispose();
       });
       this.floatingPopups = [];
     }
@@ -1301,6 +1320,7 @@ class BoardRenderer3D {
 
     this.tileMeshes.forEach((m) => {
       if (m.userData?.topMat?.map) m.userData.topMat.map.dispose();
+      if (m.userData?.topMat) m.userData.topMat.dispose();
       m.geometry?.dispose();
       this.scene.remove(m);
     });
@@ -1308,7 +1328,6 @@ class BoardRenderer3D {
     this.tokenMeshes.forEach((t) => this.scene.remove(t));
     this.diceMeshes.forEach((d) => this.scene.remove(d));
 
-    // Remove remaining meshes (outer board & center plane)
     while (this.scene.children.length > 0) {
       this.scene.remove(this.scene.children[0]);
     }
@@ -1320,14 +1339,24 @@ class BoardRenderer3D {
     this.tokenMeshes.clear();
     this.diceMeshes = [];
 
-    this.renderer.setSize(window.innerWidth, window.innerHeight);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    const ctxLost = Boolean(this.renderer?.getContext?.()?.isContextLost?.());
+    if (recreateContext || ctxLost) {
+      this.initWebGLRenderer();
+      this.bindControls();
+    } else {
+      this.renderer.setSize(window.innerWidth, window.innerHeight);
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    }
 
     this.initLights();
     this.buildBoard();
     this.buildCenterCardDecks();
     this.buildDice();
     this.resetCamera(false, false);
+    this.renderer.render(this.scene, this.camera);
+    if (typeof this.onGraphicsReloaded === 'function') {
+      this.onGraphicsReloaded();
+    }
   }
 
   resetCamera(topDown = false, smooth = true) {
@@ -1398,6 +1427,8 @@ class BoardRenderer3D {
 
   bindControls() {
     const dom = this.renderer.domElement;
+    if (this._boundDom === dom) return;
+    this._boundDom = dom;
     dom.style.touchAction = 'none';
     dom.addEventListener('contextmenu', (e) => e.preventDefault());
 
@@ -1433,7 +1464,9 @@ class BoardRenderer3D {
       this.isPanning = false;
     });
 
-    window.addEventListener('mousemove', (e) => {
+    if (!this._windowControlsBound) {
+      this._windowControlsBound = true;
+      window.addEventListener('mousemove', (e) => {
       this.mouseNDC.x = (e.clientX / window.innerWidth) * 2 - 1;
       this.mouseNDC.y = -(e.clientY / window.innerHeight) * 2 + 1;
 
@@ -1583,6 +1616,7 @@ class BoardRenderer3D {
       this.camera.updateProjectionMatrix();
       this.renderer.setSize(window.innerWidth, window.innerHeight);
     });
+    }
   }
 
   animate() {

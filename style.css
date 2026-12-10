@@ -1953,3 +1953,20 @@ body {
     font-size: 0.72rem;
   }
 }
+
+/* Highlight incoming trades addressed to the current player */
+.trade-card-mini.incoming-for-me {
+  border: 1.5px solid #22c55e;
+  background: linear-gradient(135deg, rgba(34, 197, 94, 0.22), rgba(15, 23, 42, 0.94));
+  box-shadow: 0 0 14px rgba(34, 197, 94, 0.32);
+}
+
+.trade-for-me-badge {
+  background: #22c55e;
+  color: #052e16;
+  font-size: 0.62rem;
+  font-weight: 800;
+  padding: 2px 6px;
+  border-radius: 4px;
+  letter-spacing: 0.04em;
+}

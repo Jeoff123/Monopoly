@@ -97,7 +97,25 @@ class NetworkManager {
       this.pendingJoinRoom = this.roomId;
     } else {
       try {
-        const savedHostRoom = localStorage.getItem('monopoly_active_host_room');
+        let savedHostRoom = localStorage.getItem('monopoly_active_host_room');
+        if (!savedHostRoom) {
+          for (let i = 0; i < localStorage.length; i++) {
+            const k = localStorage.key(i);
+            if (k && k.startsWith('monopoly_host_state_')) {
+              const candidate = k.replace('monopoly_host_state_', '').trim().toUpperCase();
+              const raw = localStorage.getItem(k);
+              if (raw && candidate) {
+                const parsed = JSON.parse(raw);
+                const st = parsed?.state || parsed;
+                if (st && st.started && !st.gameOver) {
+                  savedHostRoom = candidate;
+                  localStorage.setItem('monopoly_active_host_room', candidate);
+                  break;
+                }
+              }
+            }
+          }
+        }
         if (savedHostRoom) {
           this.roomId = savedHostRoom.trim().toUpperCase();
         }
@@ -156,9 +174,6 @@ class NetworkManager {
       if (!info || !info.ok || !info.supabaseConfigured) return;
 
       this.serverAvailable = true;
-      if (this.isHost) {
-        await this.ensureServerRoomCreated(window.game?.state || {});
-      }
       this.startServerSyncLoop();
       this.updateStatus(
         this.isHost
