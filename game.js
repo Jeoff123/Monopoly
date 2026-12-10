@@ -719,7 +719,7 @@ class MonopolyGame {
 
         const validOwnTiles = rawList.filter((tid) => {
           const p = this.state.properties[tid];
-          return p && p.ownerId === actorId && !p.mortgaged && this.canTransferOrAuctionTile(actorId, tid);
+          return p && p.ownerId === actorId && this.canTransferOrAuctionTile(actorId, tid);
         });
 
         if (validOwnTiles.length > 0) {
@@ -751,6 +751,9 @@ class MonopolyGame {
         break;
       case 'TOGGLE_MORTGAGE':
         this.toggleMortgage(actorId, Number(action.tileId));
+        break;
+      case 'SELL_PROPERTY_TO_BANK':
+        this.sellPropertyToBank(actorId, Number(action.tileId));
         break;
       case 'BAILOUT_JAIL':
         this.payJailBailout(actorId, Boolean(action.usePardon));
@@ -1070,12 +1073,17 @@ class MonopolyGame {
         }
         return;
       } else if (prop.ownerId !== player.id && !prop.mortgaged) {
+        const owner = this.state.players.find((p) => p.id === prop.ownerId);
+        if (owner && owner.inJail) {
+          this.addHistory(player.color, `${this.esc(owner.name)} is in Jail — no rent collected on ${this.esc(tile.name)}`);
+          this.broadcastState();
+          return;
+        }
         if (player.inJail) {
           this.addHistory(player.color, `${this.esc(player.name)} is in Jail — no rent charged on ${this.esc(tile.name)}`);
           this.broadcastState();
           return;
         }
-        const owner = this.state.players.find((p) => p.id === prop.ownerId);
         if (owner && !owner.bankrupt) {
           const rent = this.calculateRent(tile, prop);
           this.debitPlayer(player, rent, owner.id);
@@ -1112,6 +1120,8 @@ class MonopolyGame {
 
   calculateRent(tile, propState) {
     if (!propState || propState.mortgaged) return 0;
+    const owner = this.state?.players?.find((p) => p.id === propState.ownerId);
+    if (owner && owner.inJail) return 0;
     if (tile.type === 'railroad') {
       const count = window.BOARD_TILES.filter(
         (t) => t.type === 'railroad' && this.state.properties[t.id]?.ownerId === propState.ownerId
@@ -1598,6 +1608,57 @@ class MonopolyGame {
     this.renderManageModal();
   }
 
+  getBankSellValue(tile, prop) {
+    if (!tile || !prop) return 0;
+    const mortgageAmt = Math.floor((tile.price || 0) * 0.5);
+    if (prop.mortgaged) {
+      return Math.floor(mortgageAmt * 0.5);
+    }
+    return mortgageAmt;
+  }
+
+  canSellPropertyToBank(playerId, tileId) {
+    const active = this.getActivePlayer();
+    const player = this.state.players.find((p) => p.id === playerId && !p.bankrupt);
+    const tile = window.BOARD_TILES[tileId];
+    const prop = this.state.properties[tileId];
+    if (!this.state.started || this.state.gameOver || !player || !tile || !prop || prop.ownerId !== playerId || this.state.isMoving || this.state.auction) {
+      return { ok: false, reason: 'Cannot sell now' };
+    }
+    if ((prop.houses || 0) > 0) {
+      return { ok: false, reason: 'Sell buildings first' };
+    }
+    if (tile.group) {
+      const groupTiles = this.getGroupTiles(tile.group);
+      if (groupTiles.some((gt) => (this.state.properties[gt.id]?.houses || 0) > 0)) {
+        return { ok: false, reason: 'Sell all buildings in set first' };
+      }
+    }
+    return { ok: true, reason: '' };
+  }
+
+  sellPropertyToBank(playerId, tileId) {
+    const check = this.canSellPropertyToBank(playerId, tileId);
+    if (!check.ok) return;
+
+    const player = this.state.players.find((p) => p.id === playerId);
+    const tile = window.BOARD_TILES[tileId];
+    const prop = this.state.properties[tileId];
+    if (!player || !tile || !prop) return;
+
+    const wasMortgaged = Boolean(prop.mortgaged);
+    const payout = this.getBankSellValue(tile, prop);
+
+    delete this.state.properties[tileId];
+    player.cash += payout;
+    if (player.cash >= 0) player.owedTo = null;
+    window.sfx.cash();
+    const label = wasMortgaged ? 'mortgaged property' : 'property';
+    this.addHistory(player.color, `${this.esc(player.name)} sold ${label} ${this.formatPropBadge(tile)} to bank for $ ${payout}`);
+    this.broadcastState();
+    this.renderManageModal();
+  }
+
   sellHouse(playerId, tileId) {
     const check = this.canSellOnTile(playerId, tileId);
     if (!check.ok) return;
@@ -1742,8 +1803,8 @@ class MonopolyGame {
       if (
         fromP &&
         toP &&
-        fromP.cash >= offerCash &&
-        toP.cash >= reqCash &&
+        (offerCash === 0 || fromP.cash >= offerCash) &&
+        (reqCash === 0 || toP.cash >= reqCash) &&
         (fromP.pardonCards || 0) >= offerPardons &&
         (toP.pardonCards || 0) >= reqPardons &&
         allOfferValid &&
@@ -1751,6 +1812,8 @@ class MonopolyGame {
       ) {
         fromP.cash += reqCash - offerCash;
         toP.cash += offerCash - reqCash;
+        if (fromP.cash >= 0) fromP.owedTo = null;
+        if (toP.cash >= 0) toP.owedTo = null;
         fromP.pardonCards = (fromP.pardonCards || 0) - offerPardons + reqPardons;
         toP.pardonCards = (toP.pardonCards || 0) - reqPardons + offerPardons;
         tr.offerProps.forEach((tid) => {
@@ -1806,13 +1869,10 @@ class MonopolyGame {
       document.getElementById('modal-auction').classList.add('hidden');
     }
 
-    const creditor = player.owedTo
-      ? this.state.players.find((p) => p.id === player.owedTo && !p.bankrupt)
-      : null;
-
     player.bankrupt = true;
-    const remainingCash = Math.max(0, player.cash);
     player.cash = 0;
+    player.owedTo = null;
+    player.pardonCards = 0;
 
     if (player.id === 'host') {
       this.clearBankruptedPlayerStorage(window.net?.roomId, true);
@@ -1823,26 +1883,15 @@ class MonopolyGame {
     // Cancel any open trades involving the bankrupt player
     this.state.trades = this.state.trades.filter((t) => t.fromId !== player.id && t.toId !== player.id);
 
-    if (creditor) {
-      creditor.cash += remainingCash;
-      creditor.pardonCards += player.pardonCards;
-      player.pardonCards = 0;
-      Object.keys(this.state.properties).forEach((tid) => {
-        if (this.state.properties[tid].ownerId === player.id) {
-          this.state.properties[tid].houses = 0;
-          this.state.properties[tid].ownerId = creditor.id;
-        }
-      });
-      this.addHistory(player.color, `${this.esc(player.name)} went bankrupt — assets transferred to ${this.esc(creditor.name)}`);
-    } else {
-      player.pardonCards = 0;
-      Object.keys(this.state.properties).forEach((tid) => {
-        if (this.state.properties[tid].ownerId === player.id) {
-          delete this.state.properties[tid];
-        }
-      });
-      this.addHistory(player.color, `${this.esc(player.name)} went bankrupt`);
-    }
+    // Return all houses/hotels to bank and make all owned properties unowned
+    Object.keys(this.state.properties).forEach((tid) => {
+      if (this.state.properties[tid].ownerId === player.id) {
+        this.state.properties[tid].houses = 0;
+        this.state.properties[tid].mortgaged = false;
+        delete this.state.properties[tid];
+      }
+    });
+    this.addHistory(player.color, `${this.esc(player.name)} went bankrupt — money and properties returned to the bank`);
 
     window.sfx.alert();
 
@@ -2097,7 +2146,6 @@ class MonopolyGame {
           <div class="p-details">
             <div class="p-top-line">
               <span class="p-username">${this.esc(p.name)}</span>
-              <span class="p-level">LEVEL <strong>${p.level}</strong></span>
             </div>
             <div class="p-status-line">
               <span class="status-dot"></span> ${roleTxt}
@@ -2756,7 +2804,8 @@ class MonopolyGame {
           ${
             prop.houses > 0
               ? `<button class="monopoly-cyan-mini" data-s="${tile.id}" ${!sellCheck.ok ? 'disabled' : ''} title="${this.esc(sellCheck.reason)}">- Sell ($${Math.floor(tile.houseCost * 0.5)})</button>`
-              : `<button class="monopoly-cyan-mini" data-m="${tile.id}" ${!mortCheck.ok ? 'disabled' : ''} title="${this.esc(mortCheck.reason)}">${prop.mortgaged ? `Unmortgage ($${Math.floor(Math.floor(tile.price * 0.5) * 1.1)})` : `Mortgage (+$${Math.floor(tile.price * 0.5)})`}</button>`
+              : `<button class="monopoly-cyan-mini" data-m="${tile.id}" ${!mortCheck.ok ? 'disabled' : ''} title="${this.esc(mortCheck.reason)}">${prop.mortgaged ? `Unmortgage ($${Math.floor(Math.floor(tile.price * 0.5) * 1.1)})` : `Mortgage (+$${Math.floor(tile.price * 0.5)})`}</button>
+                 <button class="monopoly-dark-btn" data-sell-bank="${tile.id}" ${!this.canSellPropertyToBank(ctrl.id, tile.id).ok ? 'disabled' : ''} title="${this.esc(this.canSellPropertyToBank(ctrl.id, tile.id).reason)}">Sell to Bank (+$${this.getBankSellValue(tile, prop)})</button>`
           }
         </div>
         ${hintText ? `<div class="manage-hint">${this.esc(hintText)}</div>` : ''}
@@ -2767,6 +2816,7 @@ class MonopolyGame {
     list.querySelectorAll('[data-b]').forEach((b) => (b.onclick = () => window.net.sendAction({ type: 'BUILD_HOUSE', playerId: ctrl.id, tileId: Number(b.dataset.b) })));
     list.querySelectorAll('[data-s]').forEach((b) => (b.onclick = () => window.net.sendAction({ type: 'SELL_HOUSE', playerId: ctrl.id, tileId: Number(b.dataset.s) })));
     list.querySelectorAll('[data-m]').forEach((b) => (b.onclick = () => window.net.sendAction({ type: 'TOGGLE_MORTGAGE', playerId: ctrl.id, tileId: Number(b.dataset.m) })));
+    list.querySelectorAll('[data-sell-bank]').forEach((b) => (b.onclick = () => window.net.sendAction({ type: 'SELL_PROPERTY_TO_BANK', playerId: ctrl.id, tileId: Number(b.dataset.sellBank) })));
   }
 
   renderTradesAndHistory() {
