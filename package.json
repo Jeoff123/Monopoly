@@ -1,0 +1,14 @@
+{
+  "name": "classic-monopoly-3d-server",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Classic 3D Monopoly with Vercel Serverless API + Supabase PostgreSQL Room Sync & Session Resume",
+  "scripts": {
+    "dev": "vercel dev",
+    "deploy": "vercel --prod"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.49.1"
+  }
+}

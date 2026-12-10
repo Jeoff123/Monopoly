@@ -365,6 +365,20 @@ class MonopolyGame {
         }
       } else {
         this.restoreGuestSnapshot(cleanRoom);
+        if (window.net?.serverAvailable) {
+          const savedName = document.getElementById('input-player-name')?.value || '';
+          window.net.resumeFromServer({
+            roomId: cleanRoom,
+            sessionToken: this.mySessionToken,
+            playerName: savedName
+          }).then((srv) => {
+            if (srv?.room?.state && Array.isArray(srv.room.state.players)) {
+              this.state = srv.room.state;
+              this.ensureUniquePlayerColors();
+              this.renderAll();
+            }
+          });
+        }
         this.sendJoinRequest();
         this.renderAll();
       }
@@ -491,8 +505,6 @@ class MonopolyGame {
       }
     } catch (_) {}
 
-    window.net.init();
-
     const params = new URLSearchParams(window.location.search);
     const urlRoom = params.get('u') || params.get('room');
     if (urlRoom) {
@@ -503,18 +515,61 @@ class MonopolyGame {
       if (restoredGuest) {
         this.showReloadResumePrompt('guest', cleanUrlRoom);
       }
-      // Also send an early join/resume request over BroadcastChannel for same-browser tab reloads
-      setTimeout(() => this.sendJoinRequest(), 250);
     } else if (window.net.isHost) {
       const restored = this.restoreHostSnapshot(window.net.roomId);
       if (restored) {
         this.showReloadResumePrompt('host', window.net.roomId);
-        setTimeout(() => {
-          this.broadcastState();
-          this.checkBotTurn();
-        }, 120);
       }
     }
+
+    window.net.init().then(async () => {
+      if (urlRoom) {
+        const cleanUrlRoom = urlRoom.trim().toUpperCase();
+        if (window.net.serverAvailable) {
+          const savedName = document.getElementById('input-player-name')?.value || '';
+          const srv = await window.net.resumeFromServer({
+            roomId: cleanUrlRoom,
+            sessionToken: this.mySessionToken,
+            playerName: savedName
+          });
+          if (srv?.room?.state && Array.isArray(srv.room.state.players)) {
+            this.state = srv.room.state;
+            this.ensureUniquePlayerColors();
+            const myPlayer = this.state.players.find((p) => p.sessionToken === this.mySessionToken);
+            if (myPlayer && !myPlayer.bankrupt) {
+              this.localPeerId = myPlayer.id;
+              if (this.state.started && !this.state.gameOver) {
+                this.saveGuestSnapshot(cleanUrlRoom);
+                this.showReloadResumePrompt('guest', cleanUrlRoom);
+              }
+            } else if (myPlayer && myPlayer.bankrupt) {
+              this.clearBankruptedPlayerStorage(cleanUrlRoom, false);
+            }
+            this.renderLobby();
+            this.renderAll();
+          }
+        }
+        setTimeout(() => this.sendJoinRequest(), 250);
+      } else if (window.net.isHost) {
+        if (window.net.serverAvailable) {
+          const srv = await window.net.resumeFromServer({ roomId: window.net.roomId });
+          if (srv?.role === 'host' && srv?.room?.state && srv.room.state.started && !srv.room.state.gameOver) {
+            srv.room.state.isMoving = false;
+            this.state = srv.room.state;
+            this.ensureUniquePlayerColors();
+            this.saveHostSnapshot();
+            document.getElementById('modal-lobby')?.classList.add('hidden');
+            this.showReloadResumePrompt('host', window.net.roomId);
+          } else {
+            await window.net.ensureServerRoomCreated(this.state);
+          }
+        }
+        if (this.state.started && !this.state.gameOver) {
+          this.broadcastState();
+          this.checkBotTurn();
+        }
+      }
+    });
   }
 
   getAvailableRingColor(preferredIdx = 0, excludePlayerId = null) {
@@ -2846,16 +2901,36 @@ class MonopolyGame {
       setTimeout(() => { btn.textContent = orig; }, 2200);
     };
 
-    document.getElementById('btn-join-room').onclick = () => {
+    document.getElementById('btn-join-room').onclick = async () => {
       const code = document.getElementById('join-room-input').value.trim().toUpperCase();
       if (!code) return;
       this.mySessionToken = this.loadOrCreateSessionToken(code);
       this.restoreGuestSnapshot(code);
-      window.net.connectToHost(code);
+      await window.net.connectToHost(code);
+      if (window.net.serverAvailable) {
+        const savedName = document.getElementById('input-player-name')?.value || '';
+        const srv = await window.net.resumeFromServer({
+          roomId: code,
+          sessionToken: this.mySessionToken,
+          playerName: savedName
+        });
+        if (srv?.room?.state && Array.isArray(srv.room.state.players)) {
+          this.state = srv.room.state;
+          this.ensureUniquePlayerColors();
+          const myPlayer = this.state.players.find((p) => p.sessionToken === this.mySessionToken);
+          if (myPlayer && !myPlayer.bankrupt) {
+            this.localPeerId = myPlayer.id;
+            if (this.state.started && !this.state.gameOver) {
+              this.saveGuestSnapshot(code);
+              this.showReloadResumePrompt('guest', code);
+            }
+          }
+        }
+      }
       document.getElementById('modal-lobby').classList.add('hidden');
       this.renderAll();
-      setTimeout(() => this.sendJoinRequest(), 400);
-      setTimeout(() => this.sendJoinRequest(), 1200);
+      setTimeout(() => this.sendJoinRequest(), 300);
+      setTimeout(() => this.sendJoinRequest(), 1100);
     };
 
     document.getElementById('btn-reopen-lobby').onclick = () => {

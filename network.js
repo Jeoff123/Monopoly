@@ -1,12 +1,18 @@
-// Private unforgeable local host sender marker (cannot be sent over WebRTC JSON)
+// Private unforgeable local host sender marker (cannot be sent over WebRTC JSON or HTTP)
 window.LOCAL_HOST_SENDER = Symbol('LOCAL_HOST_SENDER');
 
 class NetworkManager {
   constructor() {
     this.peer = null;
     this.roomId = this.generateCode();
-    this.tabClientId = 'tab-' + Math.random().toString(36).slice(2, 10);
+    this.tabClientId = this.loadOrCreateClientId();
+    this.hostToken = this.loadOrCreateHostToken();
     this.isHost = true;
+    this.serverAvailable = false;
+    this.serverVersion = 0;
+    this.pollTimer = null;
+    this.pushInFlight = false;
+    this.queuedStatePush = null;
     this.connections = new Map();
     this.hostConn = null;
     this.pendingJoinRoom = null;
@@ -23,6 +29,32 @@ class NetworkManager {
     let out = '';
     for (let i = 0; i < 6; i++) out += chars[Math.floor(Math.random() * chars.length)];
     return out;
+  }
+
+  loadOrCreateClientId() {
+    try {
+      let cid = sessionStorage.getItem('monopoly_client_id');
+      if (!cid) {
+        cid = 'srv-' + Math.random().toString(36).slice(2, 11);
+        sessionStorage.setItem('monopoly_client_id', cid);
+      }
+      return cid;
+    } catch (_) {
+      return 'srv-' + Math.random().toString(36).slice(2, 11);
+    }
+  }
+
+  loadOrCreateHostToken() {
+    try {
+      let tok = localStorage.getItem('monopoly_host_secret_token');
+      if (!tok) {
+        tok = 'htok-' + Math.random().toString(36).slice(2, 14) + Date.now().toString(36);
+        localStorage.setItem('monopoly_host_secret_token', tok);
+      }
+      return tok;
+    } catch (_) {
+      return 'htok-' + Math.random().toString(36).slice(2, 14);
+    }
   }
 
   isReservedId(id) {
@@ -55,7 +87,7 @@ class NetworkManager {
     };
   }
 
-  init() {
+  async init() {
     const params = new URLSearchParams(window.location.search);
     const joinRoom = params.get('u') || params.get('room');
 
@@ -66,15 +98,20 @@ class NetworkManager {
     } else {
       try {
         const savedHostRoom = localStorage.getItem('monopoly_active_host_room');
-        if (savedHostRoom && localStorage.getItem(`monopoly_host_state_${savedHostRoom}`)) {
+        if (savedHostRoom) {
           this.roomId = savedHostRoom.trim().toUpperCase();
         }
       } catch (_) {}
     }
     this.initBroadcastChannel();
 
+    // Probe Vercel + Supabase cloud backend
+    await this.initCloudServer();
+
     if (typeof Peer === 'undefined') {
-      this.updateStatus('Offline / Local & Multi-Tab mode ready');
+      if (!this.serverAvailable) {
+        this.updateStatus('Offline / Local & Multi-Tab mode ready');
+      }
       return;
     }
 
@@ -84,10 +121,16 @@ class NetworkManager {
     this.peer.on('open', (id) => {
       if (this.onPeerOpen) this.onPeerOpen(id);
       if (!this.pendingJoinRoom) {
-        this.roomId = id;
+        if (!this.serverAvailable) {
+          this.roomId = id;
+          this.initBroadcastChannel();
+        }
         this.isHost = true;
-        this.initBroadcastChannel();
-        this.updateStatus(`Room Ready (${id}) — Share link to play online`);
+        this.updateStatus(
+          this.serverAvailable
+            ? `Cloud Server Room (${this.roomId}) — Vercel + Supabase Live`
+            : `P2P Room Ready (${this.roomId}) — Share link to play online`
+        );
       } else {
         const target = this.pendingJoinRoom;
         this.pendingJoinRoom = null;
@@ -97,24 +140,182 @@ class NetworkManager {
 
     this.peer.on('connection', (conn) => this.setupConnection(conn));
     this.peer.on('error', (err) => {
-      this.updateStatus(`P2P Notice: ${err.type} (Local & Multi-Tab ready)`);
+      if (this.serverAvailable) {
+        this.updateStatus(`Cloud Server Room (${this.roomId}) — Connected via Vercel + Supabase`);
+      } else {
+        this.updateStatus(`P2P Notice: ${err.type} (Local & Multi-Tab ready)`);
+      }
     });
   }
 
-  connectToHost(targetRoomId) {
+  async initCloudServer() {
+    try {
+      const res = await fetch('/api/health', { cache: 'no-store' });
+      if (!res.ok) return;
+      const info = await res.json();
+      if (!info || !info.ok || !info.supabaseConfigured) return;
+
+      this.serverAvailable = true;
+      if (this.isHost) {
+        await this.ensureServerRoomCreated(window.game?.state || {});
+      }
+      this.startServerSyncLoop();
+      this.updateStatus(
+        this.isHost
+          ? `Cloud Server Room (${this.roomId}) — Vercel + Supabase Live`
+          : `Connected to Cloud Room (${this.roomId})`
+      );
+    } catch (_) {
+      this.serverAvailable = false;
+    }
+  }
+
+  async ensureServerRoomCreated(initialState) {
+    if (!this.serverAvailable || !this.isHost) return null;
+    try {
+      const res = await fetch('/api/room/create', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          roomId: this.roomId,
+          hostToken: this.hostToken,
+          initialState
+        })
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (data?.room?.version) {
+        this.serverVersion = Number(data.room.version) || this.serverVersion;
+      }
+      return data;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async resumeFromServer({ roomId, sessionToken, playerName } = {}) {
+    const cleanRoom = String(roomId || this.roomId || '').trim().toUpperCase();
+    if (!cleanRoom) return null;
+    try {
+      const res = await fetch('/api/room/resume', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          roomId: cleanRoom,
+          hostToken: this.isHost ? this.hostToken : undefined,
+          sessionToken,
+          playerName,
+          newSenderId: this.getClientSenderId()
+        })
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (data?.room?.version) {
+        this.serverVersion = Number(data.room.version) || this.serverVersion;
+      }
+      return data;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  startServerSyncLoop() {
+    if (this.pollTimer) clearInterval(this.pollTimer);
+    this.pollTimer = setInterval(async () => {
+      if (!this.serverAvailable || !this.roomId) return;
+
+      if (this.isHost) {
+        // Host polls unprocessed guest actions from Supabase queue
+        try {
+          const url = `/api/room/action?roomId=${encodeURIComponent(this.roomId)}&hostToken=${encodeURIComponent(this.hostToken)}`;
+          const res = await fetch(url, { cache: 'no-store' });
+          if (!res.ok) return;
+          const data = await res.json();
+          if (data?.ok && Array.isArray(data.actions)) {
+            for (const row of data.actions) {
+              if (row && row.action && row.sender_id && this.onActionReceived) {
+                this.onActionReceived(row.action, row.sender_id);
+              }
+            }
+          }
+        } catch (_) {}
+      } else {
+        // Guest polls latest authoritative room snapshot from Supabase
+        try {
+          const url = `/api/room/state?roomId=${encodeURIComponent(this.roomId)}&sinceVersion=${this.serverVersion}`;
+          const res = await fetch(url, { cache: 'no-store' });
+          if (!res.ok) return;
+          const data = await res.json();
+          if (data?.ok && !data.unchanged && data.room?.state) {
+            this.serverVersion = Number(data.room.version) || this.serverVersion;
+            if (this.onStateReceived) {
+              this.onStateReceived(data.room.state);
+            }
+          }
+        } catch (_) {}
+      }
+    }, 650);
+  }
+
+  async pushStateToServer(stateSnapshot) {
+    if (!this.serverAvailable || !this.isHost) return;
+    if (this.pushInFlight) {
+      this.queuedStatePush = stateSnapshot;
+      return;
+    }
+    this.pushInFlight = true;
+    try {
+      const res = await fetch('/api/room/state', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          roomId: this.roomId,
+          hostToken: this.hostToken,
+          state: stateSnapshot
+        })
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.version) {
+          this.serverVersion = Number(data.version);
+        }
+      } else if (res.status === 404) {
+        await this.ensureServerRoomCreated(stateSnapshot);
+      }
+    } catch (_) {
+    } finally {
+      this.pushInFlight = false;
+      if (this.queuedStatePush) {
+        const next = this.queuedStatePush;
+        this.queuedStatePush = null;
+        this.pushStateToServer(next);
+      }
+    }
+  }
+
+  async connectToHost(targetRoomId) {
     this.isHost = false;
     this.roomId = targetRoomId.trim().toUpperCase();
+    this.serverVersion = 0;
     this.initBroadcastChannel();
+
+    if (this.serverAvailable) {
+      this.startServerSyncLoop();
+      this.updateStatus(`Connected to Cloud Room (${this.roomId})`);
+    }
 
     if (!this.peer) return;
     if (!this.peer.open) {
-      // Queue connection until PeerJS signaling server assigns our local peer ID
       this.pendingJoinRoom = this.roomId;
-      this.updateStatus(`Initializing peer to join ${this.roomId}...`);
+      if (!this.serverAvailable) {
+        this.updateStatus(`Initializing peer to join ${this.roomId}...`);
+      }
       return;
     }
 
-    this.updateStatus(`Connecting to ${this.roomId}...`);
+    if (!this.serverAvailable) {
+      this.updateStatus(`Connecting to ${this.roomId}...`);
+    }
     const conn = this.peer.connect(this.roomId, { reliable: true });
     this.hostConn = conn;
     this.setupConnection(conn);
@@ -133,7 +334,11 @@ class NetworkManager {
       }
       this.connections.set(conn.peer, conn);
       this.updateStatus(
-        this.isHost ? `Connected Peers: ${this.connections.size}` : `Connected to Room (${this.roomId})`
+        this.serverAvailable
+          ? `Cloud Room (${this.roomId}) + ${this.connections.size} P2P`
+          : this.isHost
+          ? `Connected Peers: ${this.connections.size}`
+          : `Connected to Room (${this.roomId})`
       );
       if (this.onPeerConnected) this.onPeerConnected(conn.peer);
     });
@@ -145,7 +350,11 @@ class NetworkManager {
 
     conn.on('close', () => {
       this.connections.delete(conn.peer);
-      this.updateStatus(`Peers active: ${this.connections.size}`);
+      this.updateStatus(
+        this.serverAvailable
+          ? `Cloud Room (${this.roomId}) — Live`
+          : `Peers active: ${this.connections.size}`
+      );
     });
   }
 
@@ -169,15 +378,35 @@ class NetworkManager {
   syncState(stateSnapshot) {
     if (!this.isHost) return;
     this.broadcast({ type: 'STATE_SYNC', payload: stateSnapshot });
+    if (this.serverAvailable) {
+      this.pushStateToServer(stateSnapshot);
+    }
   }
 
   sendAction(actionObj) {
     if (this.isHost) {
       if (this.onActionReceived) this.onActionReceived(actionObj, window.LOCAL_HOST_SENDER);
-    } else if (this.hostConn && this.hostConn.open) {
+      return;
+    }
+
+    const senderId = this.getClientSenderId();
+    if (this.serverAvailable && this.roomId) {
+      const sessionToken = actionObj?.sessionToken || window.game?.mySessionToken || null;
+      fetch('/api/room/action', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          roomId: this.roomId,
+          senderId,
+          sessionToken,
+          action: actionObj
+        })
+      }).catch(() => {});
+    }
+
+    if (this.hostConn && this.hostConn.open) {
       this.hostConn.send({ type: 'CLIENT_ACTION', payload: actionObj });
     } else if (this.bc) {
-      const senderId = this.getClientSenderId();
       this.bc.postMessage({ type: 'CLIENT_ACTION', payload: actionObj, senderId });
     }
   }

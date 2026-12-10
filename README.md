@@ -1,12 +1,23 @@
-# Monopoly 3D — Serverless Online Classic Monopoly for GitHub Pages
+# Classic 3D Monopoly — Vercel + Supabase Cloud Multiplayer Edition
 
-Built with **HTML5, CSS3, Three.js, and PeerJS (WebRTC)**—zero backend server required.
+Full 3D isometric Monopoly web game with **Vercel Serverless Functions**, **Supabase PostgreSQL Room & Session Persistence**, and automatic **PeerJS / BroadcastChannel** fallback.
 
-## Project Files
-- `index.html` — HUD layout, 3-column live auction window, "Create own auction" window, split-pane trade & negotiation modal, property manager, and lobby.
-- `style.css` — Dark-slate styling, octagonal `?` player avatars, angled auction countdown bar, and vintage printed card flip animations.
-- `board-data.js` — Classic 40-tile Monopoly board (`Go`, `Mediterranean Avenue` through `Boardwalk`, four railroads, `Electric Company`, `Water Works`, `Chance`, `Community Chest`, `In Jail / Just Visiting`, `Free Parking`, and `Go to Jail`).
-- `graphics3d.js` — Three.js 3D board with mint-cream center field, diagonal red MONOPOLY banner, 3D green houses & red hotels, 3D Chance & Community Chest card draw/flip animation, single-direction upright tile text, and touchscreen pinch-to-zoom & pan.
-- `game.js` — Authoritative Monopoly rules engine: even building & selling, 32-house / 12-hotel bank supply cap, turn-locked auctions & building, creditor bankruptcy transfers, win detection, and smart AI bots.
-- `network.js` — Room-scoped `BroadcastChannel` + PeerJS WebRTC P2P (`?u=ROOMCODE`) with unforgeable local host sender verification.
-- `sound.js` — Procedural Web Audio API sound synthesizer.
+## Features
+- **Cloud Server Rooms (Vercel + Supabase):** Every room (`room_id`) is persisted in Supabase (`monopoly_rooms`), and player actions (`monopoly_room_actions`) are queued and synchronized across devices.
+- **Seamless Reload & Disconnect Recovery:** If a host or remote player accidentally reloads or closes their browser mid-match, their `sessionToken` and `hostToken` automatically rebind their seat, cash, owned properties, houses/hotels, jail status, and active trades from Supabase + `localStorage` (with a 5-second resume prompt).
+- **Bankruptcy Storage Isolation:** When a player goes bankrupt, only that player's local session is cleared so they do not automatically rejoin the active round.
+- **Zero-Config Fallback:** If deployed without Supabase environment variables, the client automatically falls back to PeerJS WebRTC + same-browser `BroadcastChannel`.
+
+## Setup & Deployment (Vercel + Supabase)
+
+### 1. Create Supabase Tables
+1. Open your project in the [Supabase Dashboard](https://supabase.com/dashboard) → **SQL Editor**.
+2. Paste and run the contents of `supabase-schema.sql`.
+3. Copy your **Project URL** (`SUPABASE_URL`) and **service_role secret key** (`SUPABASE_SERVICE_ROLE_KEY`) from **Project Settings → API**.
+
+### 2. Deploy to Vercel
+1. Push this repository to GitHub (or deploy directly with `npx vercel`).
+2. In **Vercel Project Settings → Environment Variables**, add:
+   - `SUPABASE_URL`
+   - `SUPABASE_SERVICE_ROLE_KEY`
+3. Deploy (`vercel --prod`). `/api/health` will report `"supabaseConfigured": true`.
