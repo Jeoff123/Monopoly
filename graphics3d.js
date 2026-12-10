@@ -6,6 +6,10 @@ class BoardRenderer3D {
   constructor(container) {
     this.container = container;
     this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(0x0b0f19);
+    if (this.container) {
+      this.container.style.background = '#0b0f19';
+    }
     this.camera = new THREE.PerspectiveCamera(34, window.innerWidth / window.innerHeight, 0.1, 260);
     this.onGraphicsReloaded = null;
     this.initWebGLRenderer();
@@ -47,25 +51,61 @@ class BoardRenderer3D {
     this.animate();
   }
 
-  initWebGLRenderer() {
-    if (this.renderer && this.renderer.domElement && this.renderer.domElement.parentNode === this.container) {
-      this.container.removeChild(this.renderer.domElement);
-    }
-    try {
-      this.renderer?.dispose();
-    } catch (_) {}
+  isPhoneDevice() {
+    const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+    const isMobileUA = /Android|iPhone|iPod|Windows Phone|Mobile/i.test(ua);
+    const isSmallScreen = typeof window !== 'undefined' && Math.min(window.innerWidth, window.innerHeight) <= 640;
+    return isMobileUA || isSmallScreen;
+  }
 
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+  initWebGLRenderer() {
+    if (this._contextLostWatchdog) {
+      clearTimeout(this._contextLostWatchdog);
+      this._contextLostWatchdog = null;
+    }
+    if (this.renderer) {
+      try {
+        if (!this.renderer.getContext?.()?.isContextLost?.()) {
+          this.renderer.forceContextLoss?.();
+        }
+      } catch (_) {}
+      if (this.renderer.domElement && this.renderer.domElement.parentNode === this.container) {
+        this.container.removeChild(this.renderer.domElement);
+      }
+      try {
+        this.renderer.dispose();
+      } catch (_) {}
+      this.renderer = null;
+    }
+
+    const isPhone = this.isPhoneDevice();
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: !isPhone,
+      alpha: false,
+      powerPreference: 'high-performance'
+    });
+    this.renderer.setClearColor(0x0b0f19, 1);
     this.renderer.setSize(window.innerWidth, window.innerHeight);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.container.appendChild(this.renderer.domElement);
 
     this.renderer.domElement.addEventListener('webglcontextlost', (e) => {
       e.preventDefault();
+      if (this._contextLostWatchdog) clearTimeout(this._contextLostWatchdog);
+      this._contextLostWatchdog = setTimeout(() => {
+        this._contextLostWatchdog = null;
+        if (this.renderer?.getContext?.()?.isContextLost?.()) {
+          this.reloadGraphics(true);
+        }
+      }, 2500);
     }, false);
     this.renderer.domElement.addEventListener('webglcontextrestored', () => {
+      if (this._contextLostWatchdog) {
+        clearTimeout(this._contextLostWatchdog);
+        this._contextLostWatchdog = null;
+      }
       this.reloadGraphics(false);
     }, false);
   }
@@ -77,8 +117,8 @@ class BoardRenderer3D {
     const dirLight = new THREE.DirectionalLight(0xffffff, 0.65);
     dirLight.position.set(10, 28, 12);
     dirLight.castShadow = true;
-    dirLight.shadow.mapSize.width = 2048;
-    dirLight.shadow.mapSize.height = 2048;
+    dirLight.shadow.mapSize.width = 1024;
+    dirLight.shadow.mapSize.height = 1024;
     const d = 16;
     dirLight.shadow.camera.left = -d;
     dirLight.shadow.camera.right = d;
@@ -1345,7 +1385,7 @@ class BoardRenderer3D {
       this.bindControls();
     } else {
       this.renderer.setSize(window.innerWidth, window.innerHeight);
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     }
 
     this.initLights();
