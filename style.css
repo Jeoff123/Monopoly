@@ -1991,3 +1991,43 @@ body {
 .monopoly-compact-window {
   margin: auto;
 }
+
+/* Collapsible Trades & History Box (Default: Normal Size) */
+.feed-collapse-btn {
+  background: rgba(255, 255, 255, 0.06);
+  border: none;
+  border-left: 1px solid var(--border-subtle);
+  color: #cbd5e1;
+  font-size: 0.78rem;
+  font-weight: 800;
+  padding: 0 8px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.feed-collapse-btn:hover {
+  background: rgba(56, 189, 248, 0.22);
+  color: #ffffff;
+}
+
+.hud-bottom-right.collapsed {
+  height: auto;
+  min-height: 0;
+}
+
+.hud-bottom-right.collapsed .feed-col-tabs {
+  border-bottom: none;
+}
+
+.hud-bottom-right.collapsed .feed-list {
+  display: none !important;
+}
+
+.hud-bottom-right.collapsed.has-incoming-trade {
+  border-color: #22c55e;
+  box-shadow: 0 0 12px rgba(34, 197, 94, 0.35);
+}

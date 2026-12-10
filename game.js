@@ -2985,6 +2985,8 @@ class MonopolyGame {
     const tList = document.getElementById('feed-trades');
     tList.innerHTML = '';
     const ctrl = this.getControlledPlayer();
+    const hasIncoming = Boolean(ctrl && this.state.trades.some((tr) => tr.toId === ctrl.id));
+    document.getElementById('feed-panel')?.classList.toggle('has-incoming-trade', hasIncoming);
     this.state.trades.forEach((tr) => {
       const isForMe = Boolean(ctrl && tr.toId === ctrl.id);
       const isFromMe = Boolean(ctrl && tr.fromId === ctrl.id);
@@ -3228,12 +3230,34 @@ class MonopolyGame {
 
     document.getElementById('btn-card-ok').onclick = () => document.getElementById('modal-card').classList.add('hidden');
 
+    const feedPanel = document.getElementById('feed-panel');
+    const toggleFeedBtn = document.getElementById('btn-toggle-feed');
+    const setFeedCollapsed = (collapsed) => {
+      if (!feedPanel) return;
+      feedPanel.classList.toggle('collapsed', collapsed);
+      if (toggleFeedBtn) {
+        toggleFeedBtn.textContent = collapsed ? '▴' : '▾';
+        toggleFeedBtn.title = collapsed ? 'Expand Trades & History' : 'Collapse Trades & History';
+        toggleFeedBtn.setAttribute('aria-expanded', String(!collapsed));
+      }
+    };
+
+    if (toggleFeedBtn && feedPanel) {
+      toggleFeedBtn.onclick = (e) => {
+        e.stopPropagation();
+        setFeedCollapsed(!feedPanel.classList.contains('collapsed'));
+      };
+    }
+
     document.querySelectorAll('.feed-tab').forEach((tab) => {
       tab.onclick = () => {
+        if (feedPanel?.classList.contains('collapsed')) {
+          setFeedCollapsed(false);
+        }
         document.querySelectorAll('.feed-tab').forEach((t) => t.classList.remove('active'));
         document.querySelectorAll('.feed-list').forEach((l) => l.classList.remove('active'));
         tab.classList.add('active');
-        document.getElementById(`feed-${tab.dataset.feed}`).classList.add('active');
+        document.getElementById(`feed-${tab.dataset.feed}`)?.classList.add('active');
       };
     });
 

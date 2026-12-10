@@ -126,12 +126,13 @@
     </button>
   </footer>
 
-  <!-- Bottom-Right: Trades (0) & History Panel -->
-  <aside class="hud-bottom-right">
+  <!-- Bottom-Right: Trades (0) & History Panel (Collapsible, Default Normal Size) -->
+  <aside id="feed-panel" class="hud-bottom-right">
     <div class="ping-bar"><span id="ping-ms">181</span> ms Version 1.4.00</div>
     <div class="feed-col-tabs">
-      <button class="feed-tab active" data-feed="trades">Trades (<span id="trade-count-lbl">0</span>)</button>
-      <button class="feed-tab" data-feed="history">History</button>
+      <button type="button" class="feed-tab active" data-feed="trades">Trades (<span id="trade-count-lbl">0</span>)</button>
+      <button type="button" class="feed-tab" data-feed="history">History</button>
+      <button type="button" id="btn-toggle-feed" class="feed-collapse-btn" title="Collapse Trades & History" aria-expanded="true">▾</button>
     </div>
     <div id="feed-trades" class="feed-list active"></div>
     <div id="feed-history" class="feed-list"></div>
