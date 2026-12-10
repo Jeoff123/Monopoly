@@ -36,6 +36,11 @@ class BoardRenderer3D {
     this.diceAnim = null;
     this.followPawnId = null;
     this._savedFollowCam = null;
+    this.isDragging = false;
+    this.isPanning = false;
+    this.panVelocity.set(0, 0);
+    this.rotVelocity.theta = 0;
+    this.rotVelocity.phi = 0;
     this.cardAnim = null;
 
     this.raycaster = new THREE.Raycaster();
@@ -1499,29 +1504,34 @@ class BoardRenderer3D {
       }
     });
 
-    window.addEventListener('mouseup', () => {
-      this.isDragging = false;
-      this.isPanning = false;
-    });
-
     if (!this._windowControlsBound) {
       this._windowControlsBound = true;
+      window.addEventListener('mouseup', () => {
+        this.isDragging = false;
+        this.isPanning = false;
+      });
       window.addEventListener('mousemove', (e) => {
-      this.mouseNDC.x = (e.clientX / window.innerWidth) * 2 - 1;
-      this.mouseNDC.y = -(e.clientY / window.innerHeight) * 2 + 1;
+        this.mouseNDC.x = (e.clientX / window.innerWidth) * 2 - 1;
+        this.mouseNDC.y = -(e.clientY / window.innerHeight) * 2 + 1;
 
-      const dx = e.clientX - this.prevMouse.x;
-      const dy = e.clientY - this.prevMouse.y;
-      this.prevMouse = { x: e.clientX, y: e.clientY };
+        const dx = e.clientX - this.prevMouse.x;
+        const dy = e.clientY - this.prevMouse.y;
+        this.prevMouse = { x: e.clientX, y: e.clientY };
 
-      if (this.isDragging) {
-        this.camSpherical.theta -= dx * 0.007;
-        this.camSpherical.phi = Math.max(0.05, Math.min(1.38, this.camSpherical.phi - dy * 0.007));
-        this.updateCamera();
-      } else if (this.isPanning) {
-        this.panByScreenDelta(dx, dy);
-      }
-    });
+        if (this.isDragging) {
+          this.camSpherical.theta -= dx * 0.007;
+          this.camSpherical.phi = Math.max(0.05, Math.min(1.38, this.camSpherical.phi - dy * 0.007));
+          this.updateCamera();
+        } else if (this.isPanning) {
+          this.panByScreenDelta(dx, dy);
+        }
+      });
+      window.addEventListener('resize', () => {
+        this.camera.aspect = window.innerWidth / window.innerHeight;
+        this.camera.updateProjectionMatrix();
+        this.renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+    }
 
     dom.addEventListener('wheel', (e) => {
       e.preventDefault();
@@ -1530,13 +1540,14 @@ class BoardRenderer3D {
     }, { passive: false });
 
     // Touchscreen Gestures: 1-finger pan/rotate + 2-finger pinch zoom + double-tap focus
+    const prevTapTime = this.touchState?.lastTapTime || 0;
     this.touchState = {
       prevDist: 0,
       prevMid: null,
       prevSingle: null,
       startSingle: null,
       moved: false,
-      lastTapTime: 0
+      lastTapTime: prevTapTime
     };
 
     const getTouchDist = (t1, t2) => Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
@@ -1650,13 +1661,6 @@ class BoardRenderer3D {
         this.touchState.prevMid = null;
       }
     });
-
-    window.addEventListener('resize', () => {
-      this.camera.aspect = window.innerWidth / window.innerHeight;
-      this.camera.updateProjectionMatrix();
-      this.renderer.setSize(window.innerWidth, window.innerHeight);
-    });
-    }
   }
 
   animate() {
