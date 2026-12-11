@@ -161,29 +161,33 @@ class NetworkManager {
         }
       } catch (_) {}
     }
+    if (!this.roomId) {
+      this.roomId = this.generateCode();
+    }
     this.initBroadcastChannel();
+    if (!joinRoom) {
+      this.isHost = true;
+      this.startHostPingLoop();
+    }
+    this.updateStatus(
+      joinRoom
+        ? `Joining Room (${this.roomId})...`
+        : `Room Ready (${this.roomId}) — Device & Peer Sync`
+    );
 
     // Pure device-to-device sync (WebRTC + BroadcastChannel + localStorage device snapshots; no Supabase required)
 
     if (typeof Peer === 'undefined') {
-      if (!this.serverAvailable) {
-        this.updateStatus('Offline / Local & Multi-Tab mode ready');
-      }
+      this.updateStatus(`Room Ready (${this.roomId}) — Local & Multi-Tab Sync`);
       return;
     }
-
-    this.updateStatus(
-      joinRoom
-        ? `Joining Room (${this.roomId})...`
-        : `Room Ready (${this.roomId}) — Local & Multi-Tab Sync`
-    );
 
     const desiredId = joinRoom ? undefined : this.roomId;
     try {
       this.peer = new Peer(desiredId, { debug: 0 });
     } catch (_) {
       this.peer = null;
-      this.updateStatus(`Local & Multi-Tab Sync Ready (${this.roomId})`);
+      this.updateStatus(`Room Ready (${this.roomId}) — Local & Multi-Tab Sync`);
       return;
     }
 
@@ -195,11 +199,12 @@ class NetworkManager {
         this.pendingJoinRoom = null;
         this.updateStatus(`Room (${target}) Ready — Broadcast & Local Sync`);
       } else {
+        if (!this.roomId) this.roomId = this.generateCode();
         this.isHost = true;
         this.startHostPingLoop();
-        this.updateStatus(`Room (${this.roomId}) Ready — Broadcast & Local Sync`);
+        this.updateStatus(`Room Ready (${this.roomId}) — Broadcast & Local Sync`);
       }
-    }, 2200);
+    }, 1500);
 
     this.peer.on('open', (id) => {
       peerOpened = true;
@@ -207,7 +212,7 @@ class NetworkManager {
       if (this.onPeerOpen) this.onPeerOpen(id);
       if (!this.pendingJoinRoom) {
         if (!this.serverAvailable && id) {
-          this.roomId = id;
+          this.roomId = String(id).toUpperCase();
           this.initBroadcastChannel();
         }
         this.isHost = true;
@@ -223,12 +228,19 @@ class NetworkManager {
     this.peer.on('connection', (conn) => this.setupConnection(conn));
     this.peer.on('error', (err) => {
       clearTimeout(peerOpenTimeout);
+      if (err?.type === 'unavailable-id' && !joinRoom) {
+        this.roomId = this.generateCode();
+        this.initBroadcastChannel();
+      }
       if (this.pendingJoinRoom) {
         const target = this.pendingJoinRoom;
         this.pendingJoinRoom = null;
         this.updateStatus(`Room (${target}) — Broadcast & Local Sync (${err?.type || 'peer fallback'})`);
       } else {
-        this.updateStatus(`Local & Multi-Tab Sync Ready (${this.roomId})`);
+        if (!this.roomId) this.roomId = this.generateCode();
+        this.isHost = true;
+        this.startHostPingLoop();
+        this.updateStatus(`Room Ready (${this.roomId}) — Local & Multi-Tab Sync`);
       }
     });
   }
