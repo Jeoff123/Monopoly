@@ -570,7 +570,7 @@ class MonopolyGame {
         const rollerId = rev?.playerId || this.getActivePlayer()?.id;
         const moveSteps = Number(rev?.moveSteps || 0);
         const fromPos = typeof rev?.fromPos === 'number' ? rev.fromPos : null;
-        const startDelay = wasMyOptimisticRoll ? 200 : 340;
+        const startDelay = wasMyOptimisticRoll ? 180 : 230;
         const rollIdSnapshot = this.state.rollEventId;
 
         if (rollerId && moveSteps > 0 && fromPos !== null) {
@@ -1266,8 +1266,8 @@ class MonopolyGame {
     this.addHistory(player.color, `${this.esc(player.name)} rolled ${d1} & ${d2}`);
     this.broadcastState({ skipDbPush: true });
 
-    // Snappy dice settle (~380ms) before starting pawn movement
-    const DICE_SETTLE_MS = 380;
+    // Start pawn movement 230ms after the dice roll
+    const DICE_SETTLE_MS = 230;
     setTimeout(() => {
       if (player.bankrupt || this.state.gameOver) {
         this.state.isMoving = false;
@@ -1333,19 +1333,22 @@ class MonopolyGame {
 
     // Lock isMoving = true so neither Roll nor End Turn can fire mid-flight!
     this.state.isMoving = true;
-    this.broadcastState({ skipDbPush: true });
 
     let remaining = steps;
-    this.moveTimer = setInterval(() => {
+    const performStep = () => {
       if (player.bankrupt || this.state.gameOver) {
-        clearInterval(this.moveTimer);
-        this.moveTimer = null;
+        if (this.moveTimer) {
+          clearInterval(this.moveTimer);
+          this.moveTimer = null;
+        }
         this.state.isMoving = false;
         return;
       }
       if (remaining <= 0) {
-        clearInterval(this.moveTimer);
-        this.moveTimer = null;
+        if (this.moveTimer) {
+          clearInterval(this.moveTimer);
+          this.moveTimer = null;
+        }
         this.state.isMoving = false;
         // Only unlock extra roll AFTER the token has finished landing
         this.state.hasRolled = !grantExtraRoll;
@@ -1362,7 +1365,13 @@ class MonopolyGame {
         this.addHistory(player.color, `${this.esc(player.name)} passed Go and collected $ 200`);
       }
       this.broadcastState({ skipDbPush: true });
-    }, 260);
+    };
+
+    // Take the first step right at 230ms so there is no extra interval lag before movement starts
+    performStep();
+    if (remaining >= 0 && this.state.isMoving) {
+      this.moveTimer = setInterval(performStep, 260);
+    }
   }
 
   sendToJail(player) {
@@ -1456,7 +1465,23 @@ class MonopolyGame {
       this.sendToJail(player);
       this.addHistory(player.color, `${this.esc(player.name)} was sent to Jail`);
     } else if (tile.type === 'chance' || tile.type === 'chest') {
-      this.triggerCardEvent(player, tile);
+      // Brief pause after landing on Chance / Community Chest so the card draw never feels jarring or instant
+      if (this._cardDrawDelayTimer) {
+        clearTimeout(this._cardDrawDelayTimer);
+        this._cardDrawDelayTimer = null;
+      }
+      this.state.isMoving = true;
+      this.broadcastState({ skipDbPush: true });
+      this._cardDrawDelayTimer = setTimeout(() => {
+        this._cardDrawDelayTimer = null;
+        if (this.state.gameOver || player.bankrupt) {
+          this.state.isMoving = false;
+          this.broadcastState();
+          return;
+        }
+        this.state.isMoving = false;
+        this.triggerCardEvent(player, tile);
+      }, 280);
       return;
     }
 
@@ -1678,9 +1703,9 @@ class MonopolyGame {
         this._cardAutoCloseTimer = setTimeout(() => {
           this._cardAutoCloseTimer = null;
           document.getElementById('modal-card')?.classList.add('hidden');
-        }, 1000);
+        }, 1500);
       }
-    }, 200);
+    }, 320);
   }
 
   // Fix #4: Chance & Community Chest "Advance to..." cards now resolve the destination landing!
