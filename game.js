@@ -78,10 +78,22 @@ class MonopolyGame {
       }
     };
 
-    this.bindUI();
-    this.setupNetwork();
-    this.renderLobby();
-    this.renderAll();
+    try {
+      this.bindUI();
+    } catch (e) {
+      console.error('bindUI error:', e);
+    }
+    try {
+      this.setupNetwork();
+    } catch (e) {
+      console.error('setupNetwork error:', e);
+    }
+    try {
+      this.renderLobby();
+      this.renderAll();
+    } catch (e) {
+      console.error('initial render error:', e);
+    }
   }
 
   getRoomStorageKey(prefix, roomCode) {
@@ -959,7 +971,11 @@ class MonopolyGame {
   }
 
   startGame() {
-    if (!window.net.isHost) return;
+    if (!window.net) return;
+    window.net.isHost = true;
+    if (!window.net.roomId || String(window.net.roomId).trim().length < 4) {
+      window.net.roomId = window.net.generateCode();
+    }
     if (this.state.players.length < 2) {
       this.addBotPlayer('Romeo');
       this.addBotPlayer('Binith');
@@ -2288,6 +2304,15 @@ class MonopolyGame {
 
   // UI Rendering (XSS-safe textContent / escaped strings everywhere)
   renderLobby() {
+    if (window.net && (!window.net.roomId || String(window.net.roomId).trim().length < 4)) {
+      window.net.roomId = window.net.generateCode();
+    }
+    const activeRoomCode = String(window.net?.roomId || 'ROOM01').trim().toUpperCase();
+    const hudCodeEl = document.getElementById('hud-room-code');
+    const hostCodeEl = document.getElementById('host-room-id');
+    if (hudCodeEl) hudCodeEl.textContent = activeRoomCode;
+    if (hostCodeEl) hostCodeEl.value = activeRoomCode;
+
     const picker = document.getElementById('ring-picker');
     const me = this.state.players.find((p) => p.id === this.localPeerId);
     if (me) {

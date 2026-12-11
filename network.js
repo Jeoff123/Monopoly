@@ -4,7 +4,8 @@ window.LOCAL_HOST_SENDER = Symbol('LOCAL_HOST_SENDER');
 class NetworkManager {
   constructor() {
     this.peer = null;
-    this.roomId = this.loadSavedHostRoomCode() || this.generateCode();
+    const loadedCode = this.loadSavedHostRoomCode();
+    this.roomId = (loadedCode && /^[A-Z0-9]{4,12}$/.test(loadedCode)) ? loadedCode : this.generateCode();
     this.tabClientId = this.loadOrCreateClientId();
     this.hostToken = this.loadOrCreateHostToken();
     this.everyPlayerIsHost = true;
@@ -233,10 +234,26 @@ class NetworkManager {
       this.peer.on('connection', (conn) => this.setupConnection(conn));
       this.peer.on('error', (err) => {
         clearTimeout(guardTimer);
-        if (this.serverAvailable) {
+        if (err && err.type === 'unavailable-id' && !this.pendingJoinRoom) {
+          const freshCode = this.generateCode();
+          this.roomId = freshCode;
+          this.initBroadcastChannel();
+          try {
+            if (this.peer && !this.peer.destroyed) this.peer.destroy();
+            this.peer = new Peer(freshCode, { debug: 1 });
+            this.peer.on('open', (newId) => {
+              if (newId) {
+                this.roomId = newId;
+                this.initBroadcastChannel();
+              }
+              this.updateStatus(`P2P Room Ready (${this.roomId}) — Share link to play online`);
+            });
+            this.peer.on('connection', (conn) => this.setupConnection(conn));
+          } catch (_) {}
+        } else if (this.serverAvailable) {
           this.updateStatus(`Cloud Room (${this.roomId}) — ${this.rtSubscribed ? 'Realtime WS' : 'Supabase'} Connected`);
         } else {
-          this.updateStatus(`P2P Notice: ${err.type} (Local & Multi-Tab ready)`);
+          this.updateStatus(`P2P / Local & Multi-Tab Ready (${this.roomId})`);
         }
         done();
       });
