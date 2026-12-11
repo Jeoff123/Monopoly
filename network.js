@@ -19,6 +19,8 @@ class NetworkManager {
     this.heartbeatTimer = null;
     this.failoverTimer = null;
     this.lastHostHeardAt = Date.now();
+    this.hostEpoch = 1;
+    this.hostPingTimer = null;
     this.failoverInFlight = false;
     this.pushInFlight = false;
     this.queuedStatePush = null;
@@ -232,6 +234,16 @@ class NetworkManager {
     }
   }
 
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        if (!this.isHost && this.hostConn && this.hostConn.open) {
+          this.lastHostHeardAt = Date.now();
+        } else if (this.isHost) {
+          this.startHostPingLoop();
+        }
+      }
+    });
+
   startHostFailoverMonitor() {
     if (this.failoverTimer) clearInterval(this.failoverTimer);
     this.failoverTimer = setInterval(() => {
@@ -269,6 +281,7 @@ class NetworkManager {
     if (this.isHost || this.failoverInFlight || !this.roomId) return;
     this.failoverInFlight = true;
     try {
+      this.hostEpoch = Number(this.hostEpoch || 1) + 1;
       this.isHost = true;
       this.hostConn = null;
       this.lastHostHeardAt = Date.now();
@@ -276,10 +289,17 @@ class NetworkManager {
         localStorage.setItem('monopoly_active_host_room', this.roomId);
       } catch (_) {}
 
-      this.updateStatus(`Device Takeover Active (${this.roomId}) — Local Peer Sync`);
+      this.startHostPingLoop();
+      this.updateStatus(`Device Takeover Active (${this.roomId}) — Epoch #${this.hostEpoch}`);
 
       if (typeof this.onHostMigrated === 'function') {
         this.onHostMigrated(null, deviceStateSnapshot);
+      }
+
+      const activeSnap = window.game?.state || deviceStateSnapshot;
+      this.broadcast({ type: 'HOST_CLAIMED', epoch: this.hostEpoch });
+      if (activeSnap) {
+        this.broadcast({ type: 'STATE_SYNC', payload: activeSnap });
       }
     } catch (_) {
     } finally {
@@ -365,11 +385,46 @@ class NetworkManager {
     });
   }
 
+  startHostPingLoop() {
+    if (this.hostPingTimer) clearInterval(this.hostPingTimer);
+    this.hostPingTimer = setInterval(() => {
+      if (!this.isHost || !this.roomId) return;
+      const st = window.game?.state;
+      if (!st || !st.started || st.gameOver) return;
+      this.broadcast({
+        type: 'HOST_PING',
+        epoch: this.hostEpoch,
+        sentAt: Date.now()
+      });
+    }, 1000);
+  }
+
   handleMessage(msg, senderId) {
     if (!msg || typeof msg !== 'object' || !msg.type) return;
+    if (msg.type === 'HOST_PING' && !this.isHost) {
+      const incomingEpoch = Number(msg.epoch || 1);
+      if (incomingEpoch >= this.hostEpoch) {
+        this.hostEpoch = incomingEpoch;
+        this.lastHostHeardAt = Date.now();
+      }
+      return;
+    }
+    if (msg.type === 'HOST_CLAIMED' && !this.isHost) {
+      const claimedEpoch = Number(msg.epoch || 0);
+      if (claimedEpoch > this.hostEpoch) {
+        this.hostEpoch = claimedEpoch;
+        this.lastHostHeardAt = Date.now();
+        this.updateStatus(`Host Switched (${this.roomId}) — Epoch #${this.hostEpoch}`);
+      }
+      return;
+    }
     if (msg.type === 'STATE_SYNC' && !this.isHost) {
-      this.lastHostHeardAt = Date.now();
-      if (this.onStateReceived) this.onStateReceived(msg.payload);
+      const incomingEpoch = Number(msg.epoch || this.hostEpoch || 1);
+      if (incomingEpoch >= this.hostEpoch) {
+        this.hostEpoch = incomingEpoch;
+        this.lastHostHeardAt = Date.now();
+        if (this.onStateReceived) this.onStateReceived(msg.payload);
+      }
     } else if (msg.type === 'CLIENT_ACTION' && this.isHost) {
       if (!senderId) return;
       this.dispatchIncomingAction(msg.payload, senderId);
@@ -377,10 +432,12 @@ class NetworkManager {
   }
 
   broadcast(data, excludePeer = null) {
+    const outgoing = data?.type === 'STATE_SYNC' ? { ...data, epoch: this.hostEpoch } : data;
     this.connections.forEach((conn, peerId) => {
-      if (peerId !== excludePeer && conn.open) conn.send(data);
+      if (peerId !== excludePeer && conn.open) conn.send(outgoing);
     });
-    if (this.bc) this.bc.postMessage(data);
+    const stamped = data?.type === 'STATE_SYNC' ? { ...data, epoch: this.hostEpoch } : data;
+    if (this.bc) this.bc.postMessage(stamped);
     if (this.rtChannel && this.rtSubscribed && data?.type === 'STATE_SYNC') {
       this.rtChannel.send({
         type: 'broadcast',
