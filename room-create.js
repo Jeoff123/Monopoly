@@ -146,18 +146,20 @@ export default async function handler(req, res) {
       ringIndex: Number(ringIndex) || 0
     });
 
-    const { data, error } = await supabase
-      .from('monopoly_rooms')
-      .upsert({
-        room_id: cleanRoom,
-        host_token: cleanHostToken,
-        status: 'lobby',
-        version: 1,
-        state: initialState,
-        updated_at: new Date().toISOString()
-      })
-      .select('room_id, status, version, state, updated_at')
-      .single();
+    const { data, error } = await withSupabase((supabase) =>
+      supabase
+        .from('monopoly_rooms')
+        .upsert({
+          room_id: cleanRoom,
+          host_token: cleanHostToken,
+          status: 'lobby',
+          version: 1,
+          state: initialState,
+          updated_at: new Date().toISOString()
+        })
+        .select('room_id, status, version, state, updated_at')
+        .single()
+    );
 
     if (error) {
       return res.status(500).json({ error: error.message });

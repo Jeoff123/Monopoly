@@ -62,11 +62,13 @@ export default async function handler(req, res) {
     const cleanRoom = String(roomId || '').trim().toUpperCase();
     if (!cleanRoom) return res.status(400).json({ error: 'Missing roomId' });
 
-    const { data: room, error } = await supabase
-      .from('monopoly_rooms')
-      .select('room_id, status, version, state, updated_at')
-      .eq('room_id', cleanRoom)
-      .maybeSingle();
+    const { data: room, error } = await withSupabase((supabase) =>
+      supabase
+        .from('monopoly_rooms')
+        .select('room_id, status, version, state, updated_at')
+        .eq('room_id', cleanRoom)
+        .maybeSingle()
+    );
 
     if (error) return res.status(500).json({ error: error.message });
     if (!room) return res.status(404).json({ error: 'ROOM_NOT_FOUND' });
