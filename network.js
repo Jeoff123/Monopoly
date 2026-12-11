@@ -172,10 +172,38 @@ class NetworkManager {
       return;
     }
 
+    this.updateStatus(
+      joinRoom
+        ? `Joining Room (${this.roomId})...`
+        : `Room Ready (${this.roomId}) — Local & Multi-Tab Sync`
+    );
+
     const desiredId = joinRoom ? undefined : this.roomId;
-    this.peer = new Peer(desiredId, { debug: 1 });
+    try {
+      this.peer = new Peer(desiredId, { debug: 0 });
+    } catch (_) {
+      this.peer = null;
+      this.updateStatus(`Local & Multi-Tab Sync Ready (${this.roomId})`);
+      return;
+    }
+
+    let peerOpened = false;
+    const peerOpenTimeout = setTimeout(() => {
+      if (peerOpened) return;
+      if (this.pendingJoinRoom) {
+        const target = this.pendingJoinRoom;
+        this.pendingJoinRoom = null;
+        this.updateStatus(`Room (${target}) Ready — Broadcast & Local Sync`);
+      } else {
+        this.isHost = true;
+        this.startHostPingLoop();
+        this.updateStatus(`Room (${this.roomId}) Ready — Broadcast & Local Sync`);
+      }
+    }, 2200);
 
     this.peer.on('open', (id) => {
+      peerOpened = true;
+      clearTimeout(peerOpenTimeout);
       if (this.onPeerOpen) this.onPeerOpen(id);
       if (!this.pendingJoinRoom) {
         if (!this.serverAvailable && id) {
@@ -183,11 +211,8 @@ class NetworkManager {
           this.initBroadcastChannel();
         }
         this.isHost = true;
-        this.updateStatus(
-          this.serverAvailable
-            ? `Cloud Room (${this.roomId}) — ${this.rtSubscribed ? 'Realtime WS' : 'Supabase'} Live`
-            : `P2P Room Ready (${this.roomId}) — Share link to play online`
-        );
+        this.startHostPingLoop();
+        this.updateStatus(`P2P Room Ready (${this.roomId}) — Share link to play online`);
       } else {
         const target = this.pendingJoinRoom;
         this.pendingJoinRoom = null;
@@ -197,10 +222,13 @@ class NetworkManager {
 
     this.peer.on('connection', (conn) => this.setupConnection(conn));
     this.peer.on('error', (err) => {
-      if (this.serverAvailable) {
-        this.updateStatus(`Cloud Room (${this.roomId}) — ${this.rtSubscribed ? 'Realtime WS' : 'Supabase'} Connected`);
+      clearTimeout(peerOpenTimeout);
+      if (this.pendingJoinRoom) {
+        const target = this.pendingJoinRoom;
+        this.pendingJoinRoom = null;
+        this.updateStatus(`Room (${target}) — Broadcast & Local Sync (${err?.type || 'peer fallback'})`);
       } else {
-        this.updateStatus(`P2P Notice: ${err.type} (Local & Multi-Tab ready)`);
+        this.updateStatus(`Local & Multi-Tab Sync Ready (${this.roomId})`);
       }
     });
   }
