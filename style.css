@@ -534,6 +534,160 @@ body {
   border: 1px solid var(--border-subtle);
 }
 
+/* Danger-Zone Roll Odds Preview Card */
+.roll-odds-card {
+  width: 100%;
+  background: rgba(18, 22, 32, 0.94);
+  border: 1px solid rgba(251, 146, 60, 0.35);
+  border-radius: 5px;
+  padding: 7px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.42);
+}
+
+.roll-odds-card.risk-lethal {
+  border-color: rgba(248, 113, 113, 0.72);
+  background: linear-gradient(155deg, rgba(46, 16, 22, 0.96), rgba(18, 22, 32, 0.95));
+  box-shadow: 0 0 14px rgba(239, 68, 68, 0.24);
+}
+
+.roll-odds-card.risk-high {
+  border-color: rgba(251, 146, 60, 0.62);
+  background: linear-gradient(155deg, rgba(42, 22, 16, 0.95), rgba(18, 22, 32, 0.95));
+}
+
+.roll-odds-card.risk-moderate,
+.roll-odds-card.risk-low {
+  border-color: rgba(250, 204, 21, 0.36);
+}
+
+.roll-odds-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.roll-odds-title {
+  font-size: 0.6rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #e2e8f0;
+  text-transform: uppercase;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.roll-odds-right {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.roll-odds-pill {
+  font-size: 0.58rem;
+  font-weight: 800;
+  padding: 1px 5px;
+  border-radius: 3px;
+  letter-spacing: 0.03em;
+  font-variant-numeric: tabular-nums;
+  background: rgba(250, 204, 21, 0.16);
+  color: #fde047;
+  border: 1px solid rgba(250, 204, 21, 0.38);
+}
+
+.roll-odds-card.risk-high .roll-odds-pill {
+  background: rgba(249, 115, 22, 0.2);
+  color: #fdba74;
+  border-color: rgba(251, 146, 60, 0.52);
+}
+
+.roll-odds-card.risk-lethal .roll-odds-pill {
+  background: rgba(239, 68, 68, 0.24);
+  color: #fecaca;
+  border-color: rgba(248, 113, 113, 0.62);
+}
+
+.roll-odds-eye {
+  background: rgba(30, 41, 59, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  color: #cbd5e1;
+  font-size: 0.55rem;
+  font-weight: 800;
+  padding: 1px 4px;
+  border-radius: 3px;
+  cursor: pointer;
+  line-height: 1.3;
+}
+
+.roll-odds-eye:hover {
+  border-color: #38bdf8;
+  color: #38bdf8;
+}
+
+.roll-odds-eye.is-off {
+  opacity: 0.58;
+  color: #94a3b8;
+}
+
+.roll-odds-sub {
+  font-size: 0.65rem;
+  font-weight: 600;
+  color: #cbd5e1;
+  font-variant-numeric: tabular-nums;
+}
+
+.roll-odds-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.danger-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 5px;
+  border-radius: 3px;
+  font-size: 0.62rem;
+  font-weight: 700;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+  border: 1px solid rgba(250, 204, 21, 0.35);
+  background: rgba(113, 63, 18, 0.42);
+  color: #fef08a;
+  transition: transform 0.12s ease, border-color 0.15s ease;
+}
+
+.danger-chip:hover {
+  transform: translateY(-1px);
+  border-color: #ffffff;
+}
+
+.danger-chip.sev-high {
+  background: rgba(124, 45, 18, 0.56);
+  border-color: rgba(251, 146, 60, 0.55);
+  color: #ffedd5;
+}
+
+.danger-chip.sev-critical {
+  background: rgba(127, 29, 29, 0.68);
+  border-color: rgba(248, 113, 113, 0.65);
+  color: #fee2e2;
+}
+
+.danger-chip .dc-die {
+  opacity: 0.92;
+}
+
+.danger-chip .dc-amt {
+  font-weight: 800;
+}
+
 /* Bottom-Center Utility Buttons */
 .hud-bottom-center {
   position: fixed;
@@ -1917,6 +2071,30 @@ body {
   border-radius: 7px;
   justify-content: center;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+}
+
+.roll-odds-card {
+  padding: 5px 6px;
+  gap: 3px;
+  border-radius: 7px;
+}
+
+.roll-odds-title {
+  font-size: 0.54rem;
+}
+
+.roll-odds-pill {
+  font-size: 0.52rem;
+  padding: 1px 4px;
+}
+
+.roll-odds-sub {
+  font-size: 0.58rem;
+}
+
+.danger-chip {
+  font-size: 0.56rem;
+  padding: 2px 4px;
 }
 
 .hud-bottom-right {

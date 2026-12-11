@@ -47,6 +47,7 @@ class MonopolyGame {
 
     this.state = {
       started: false,
+      startedAt: null,
       gameOver: false,
       winnerName: null,
       hostPlayerId: 'host',
@@ -1134,6 +1135,7 @@ class MonopolyGame {
       this.addBotPlayer('Binith');
     }
     this.state.started = true;
+    this.state.startedAt = Date.now();
     this.state.gameOver = false;
     this.state.winnerName = null;
     this.state.turnIndex = 0;
@@ -2942,6 +2944,164 @@ class MonopolyGame {
     return meta;
   }
 
+  computeRollDangerAnalysis(player) {
+    const empty = {
+      active: false,
+      inJail: false,
+      tiles: [],
+      topThreats: [],
+      dangerPct: 0,
+      lethalPct: 0,
+      safePct: 100,
+      expectedLoss: 0,
+      maxHit: null,
+      riskLevel: 'clear',
+      key: 'none'
+    };
+    if (
+      !player ||
+      player.bankrupt ||
+      !this.state.started ||
+      this.state.gameOver ||
+      this.state.hasRolled ||
+      this.state.isMoving ||
+      this.state.auction
+    ) {
+      return empty;
+    }
+
+    // Standard 2d6 combinations out of 36 (if in jail, only doubles 2,4,6,8,10,12 move out: 1/36 each)
+    const normalWeights = { 2: 1, 3: 2, 4: 3, 5: 4, 6: 5, 7: 6, 8: 5, 9: 4, 10: 3, 11: 2, 12: 1 };
+    const jailWeights = { 2: 1, 4: 1, 6: 1, 8: 1, 10: 1, 12: 1 };
+    const weights = player.inJail ? jailWeights : normalWeights;
+    const cash = Number(player.cash) || 0;
+    const tiles = [];
+
+    let dangerCombos = 0;
+    let lethalCombos = 0;
+    let weightedLoss = 0;
+
+    Object.entries(weights).forEach(([stepStr, weight]) => {
+      const steps = Number(stepStr);
+      const tileId = (player.pos + steps) % 40;
+      const tile = window.BOARD_TILES[tileId];
+      if (!tile) return;
+
+      let rent = 0;
+      let ownerName = '';
+      let ownerColor = '';
+      let hasHouses = false;
+      let hasHotel = false;
+      let isJailTrap = false;
+
+      if (tile.type === 'property' || tile.type === 'railroad' || tile.type === 'utility') {
+        const prop = this.state.properties[tileId];
+        if (!prop || !prop.ownerId || prop.ownerId === player.id || prop.mortgaged) return;
+        const owner = this.state.players.find((p) => p.id === prop.ownerId);
+        if (!owner || owner.bankrupt || owner.inJail) return;
+
+        if (tile.type === 'utility') {
+          const utilCount = window.BOARD_TILES.filter(
+            (t) => t.type === 'utility' && this.state.properties[t.id]?.ownerId === prop.ownerId
+          ).length;
+          rent = steps * (utilCount >= 2 ? 10 : 4);
+        } else {
+          rent = this.calculateRent(tile, prop);
+        }
+        ownerName = owner.name;
+        ownerColor = owner.color;
+        hasHouses = (prop.houses || 0) > 0 && prop.houses < 5;
+        hasHotel = (prop.houses || 0) === 5;
+      } else if (tile.type === 'tax') {
+        rent = Number(tile.amount) || 0;
+        ownerName = 'Bank Tax';
+      } else if (tile.type === 'gotojail') {
+        isJailTrap = true;
+        ownerName = 'Jail';
+      } else {
+        return;
+      }
+
+      if (rent <= 0 && !isJailTrap) return;
+
+      const pct = Math.round((weight / 36) * 100);
+      const isLethal = rent > 0 && rent >= Math.max(1, cash);
+      let severity = 'warn';
+      if (isLethal || rent >= 250 || (cash > 0 && rent >= cash * 0.35)) {
+        severity = 'critical';
+      } else if (rent >= 100 || (cash > 0 && rent >= cash * 0.18)) {
+        severity = 'high';
+      }
+
+      if (rent > 0) {
+        dangerCombos += weight;
+        weightedLoss += rent * weight;
+        if (isLethal) lethalCombos += weight;
+      }
+
+      tiles.push({
+        tileId,
+        tileName: tile.name,
+        steps,
+        weight,
+        pct,
+        rent,
+        isLethal,
+        isJailTrap,
+        severity,
+        ownerName,
+        ownerColor,
+        hasHouses,
+        hasHotel
+      });
+    });
+
+    const sevRank = { critical: 3, high: 2, warn: 1 };
+    const sorted = [...tiles].sort((a, b) => {
+      if (a.isLethal !== b.isLethal) return a.isLethal ? -1 : 1;
+      if (sevRank[b.severity] !== sevRank[a.severity]) return sevRank[b.severity] - sevRank[a.severity];
+      const impactDiff = (b.rent * b.weight) - (a.rent * a.weight);
+      if (impactDiff !== 0) return impactDiff;
+      return b.rent - a.rent;
+    });
+
+    const cashThreats = sorted.filter((t) => t.rent > 0);
+    const maxHit = cashThreats.length > 0
+      ? cashThreats.reduce((best, cur) => (cur.rent > best.rent ? cur : best), cashThreats[0])
+      : null;
+
+    const dangerPct = Math.round((dangerCombos / 36) * 100);
+    const lethalPct = Math.round((lethalCombos / 36) * 100);
+    const expectedLoss = Math.round(weightedLoss / 36);
+    const riskLevel = lethalCombos > 0
+      ? 'lethal'
+      : dangerPct >= 35 || (maxHit && maxHit.severity === 'critical')
+        ? 'high'
+        : dangerPct >= 14
+          ? 'moderate'
+          : tiles.length > 0
+            ? 'low'
+            : 'clear';
+
+    const key = tiles.length === 0
+      ? 'clear'
+      : `${player.id}:${player.pos}:${cash}:${player.inJail ? 1 : 0}:${tiles.map((t) => `${t.tileId}-${t.rent}-${t.severity}-${t.isLethal ? 1 : 0}`).join(',')}`;
+
+    return {
+      active: true,
+      inJail: Boolean(player.inJail),
+      tiles,
+      topThreats: sorted.slice(0, 3),
+      dangerPct,
+      lethalPct,
+      safePct: Math.max(0, 100 - dangerPct),
+      expectedLoss,
+      maxHit,
+      riskLevel,
+      key
+    };
+  }
+
   renderAll() {
     this.ensureGraphicsHealthy();
     this.renderer3d.updatePropertyVisuals(
@@ -3389,14 +3549,57 @@ class MonopolyGame {
     return { ranked, byId, leaderWorth };
   }
 
+  isRankingsUnlocked() {
+    const RANKINGS_UNLOCK_MS = 30 * 60 * 1000;
+    if (!this.state.started) {
+      if (this._rankingsUnlockTimer) {
+        clearTimeout(this._rankingsUnlockTimer);
+        this._rankingsUnlockTimer = null;
+        this._rankingsUnlockTargetAt = 0;
+      }
+      this._fallbackStartedAt = null;
+      return false;
+    }
+
+    let startedAt = Number(this.state.startedAt) || 0;
+    if (!startedAt) {
+      if (!this._fallbackStartedAt) this._fallbackStartedAt = Date.now();
+      startedAt = this._fallbackStartedAt;
+    }
+    const unlockAt = startedAt + RANKINGS_UNLOCK_MS;
+    const remaining = unlockAt - Date.now();
+    if (remaining <= 0) {
+      if (this._rankingsUnlockTimer) {
+        clearTimeout(this._rankingsUnlockTimer);
+        this._rankingsUnlockTimer = null;
+        this._rankingsUnlockTargetAt = 0;
+      }
+      return true;
+    }
+
+    if (this._rankingsUnlockTargetAt !== unlockAt) {
+      if (this._rankingsUnlockTimer) clearTimeout(this._rankingsUnlockTimer);
+      this._rankingsUnlockTargetAt = unlockAt;
+      this._rankingsUnlockTimer = setTimeout(() => {
+        this._rankingsUnlockTimer = null;
+        this._rankingsUnlockTargetAt = 0;
+        const panel = document.getElementById('players-panel');
+        if (panel) panel.dataset.lastHudKey = '';
+        this.renderPlayersHUD();
+      }, Math.min(remaining + 60, 2147483000));
+    }
+    return false;
+  }
+
   renderPlayersHUD() {
     const panel = document.getElementById('players-panel');
     if (!panel) return;
     const active = this.getActivePlayer();
     const hostId = this.getHostPlayerId();
+    const showRankings = this.isRankingsUnlocked();
     const sortByRank = this._hudSortByRank !== false;
     const { ranked, byId } = this.getPlayerWealthStandings();
-    const displayList = (this.state.started && sortByRank)
+    const displayList = (showRankings && sortByRank)
       ? ranked.map((item) => item.player)
       : this.state.players;
 
@@ -3405,11 +3608,12 @@ class MonopolyGame {
       this.localPeerId,
       active?.id || '',
       this.state.started ? 1 : 0,
+      showRankings ? 1 : 0,
       this.state.isMoving ? 1 : 0,
       sortByRank ? 1 : 0,
       ...displayList.map((p) => {
         const s = byId.get(p.id);
-        return `${p.id}:${p.name}:${p.color}:${p.cash}:${p.bankrupt ? 1 : 0}:${p.isBot ? 1 : 0}:${s?.rank ?? 'x'}:${s?.netWorth ?? 0}:${s?.deeds ?? 0}:${s?.monopolies ?? 0}:${s?.isSoleLeader ? 1 : 0}`;
+        return `${p.id}:${p.name}:${p.color}:${p.cash}:${p.bankrupt ? 1 : 0}:${p.isBot ? 1 : 0}:${showRankings ? `${s?.rank ?? 'x'}:${s?.netWorth ?? 0}:${s?.deeds ?? 0}:${s?.monopolies ?? 0}:${s?.isSoleLeader ? 1 : 0}` : 'pre30'}`;
       })
     ].join('|');
     if (panel.dataset.lastHudKey === hudKey) return;
@@ -3417,7 +3621,7 @@ class MonopolyGame {
 
     panel.innerHTML = '';
 
-    if (this.state.started && this.state.players.length > 1) {
+    if (showRankings && this.state.players.length > 1) {
       const header = document.createElement('div');
       header.className = 'hud-standings-bar';
       header.innerHTML = `
@@ -3431,8 +3635,9 @@ class MonopolyGame {
 
     displayList.forEach((p) => {
       const s = byId.get(p.id);
+      const isLeader = showRankings && Boolean(s?.isSoleLeader);
       const row = document.createElement('div');
-      row.className = `monopoly-player-row${s?.isSoleLeader ? ' is-leader-row' : ''}`;
+      row.className = `monopoly-player-row${isLeader ? ' is-leader-row' : ''}`;
       const isMe = p.id === this.localPeerId || String(p.id).startsWith('local-');
       const isTurn = active?.id === p.id;
       const roleTxt = p.isBot ? 'Bot' : p.id === hostId ? 'Owner' : 'User';
@@ -3448,12 +3653,12 @@ class MonopolyGame {
               : 'rank-other';
       const rankLabel = p.bankrupt
         ? 'OUT'
-        : s?.isSoleLeader
+        : isLeader
           ? '👑 #1'
           : `#${s?.rank || 1}`;
 
       const assetBits = [];
-      if (!p.bankrupt) {
+      if (showRankings && !p.bankrupt) {
         assetBits.push(`${s.deeds} ${s.deeds === 1 ? 'deed' : 'deeds'}`);
         if (s.monopolies > 0) {
           assetBits.push(`<span class="p-set-tag">★${s.monopolies} ${s.monopolies === 1 ? 'set' : 'sets'}</span>`);
@@ -3465,7 +3670,7 @@ class MonopolyGame {
         ? 'Bankrupt'
         : `Net Worth: ${this.fmtCash(s.netWorth)} (Cash ${this.fmtCash(s.cash)} + Deeds ${this.fmtCash(s.propertyValue)} + Buildings ${this.fmtCash(s.buildingValue)})${s.gapToLeader > 0 ? ` • ${this.fmtCash(s.gapToLeader)} behind #1` : ''}`;
 
-      const barFillStyle = s?.isSoleLeader
+      const barFillStyle = isLeader
         ? `width:${s.pctOfLeader}%;background:linear-gradient(90deg,#f59e0b,#fde047);`
         : `width:${s?.pctOfLeader || 0}%;background:${p.color};`;
 
@@ -3486,16 +3691,16 @@ class MonopolyGame {
             }
           </div>
         </div>
-        <div class="p-card-box ${isTurn ? 'active-turn' : ''} ${p.bankrupt ? 'bankrupt' : ''} ${s?.isSoleLeader ? 'is-leader' : ''}">
+        <div class="p-card-box ${isTurn ? 'active-turn' : ''} ${p.bankrupt ? 'bankrupt' : ''} ${isLeader ? 'is-leader' : ''}">
           <div class="monopoly-oct-avatar" style="--ring:${p.color}" data-glyph="?"></div>
           <div class="p-details">
             <div class="p-top-line">
               <div class="p-name-group">
-                ${this.state.started ? `<span class="p-rank-badge ${rankClass}">${rankLabel}</span>` : ''}
+                ${showRankings ? `<span class="p-rank-badge ${rankClass}">${rankLabel}</span>` : ''}
                 <span class="p-username">${this.esc(p.name)}</span>
               </div>
               ${
-                this.state.started && !p.bankrupt
+                showRankings && !p.bankrupt
                   ? `<span class="p-nw-val ${s.netWorth < 0 ? 'negative' : ''}" title="${this.esc(nwTooltip)}"><span class="p-nw-lbl">NW</span> ${this.fmtCash(s.netWorth)}</span>`
                   : ''
               }
@@ -3505,11 +3710,13 @@ class MonopolyGame {
                 <span class="status-dot ${isTurn && !p.bankrupt ? 'is-turn' : ''}"></span>
                 ${p.bankrupt ? '<strong style="color:#f87171;">BANKRUPT</strong>' : (isTurn && this.state.started ? '<strong class="p-turn-tag">TURN</strong>' : roleTxt)}
               </span>
-              ${this.state.started ? assetMetaHtml : ''}
+              ${assetMetaHtml}
             </div>
-            <div class="p-worth-bar" title="${this.esc(nwTooltip)}">
-              <div class="p-worth-fill" style="${barFillStyle}"></div>
-            </div>
+            ${
+              showRankings
+                ? `<div class="p-worth-bar" title="${this.esc(nwTooltip)}"><div class="p-worth-fill" style="${barFillStyle}"></div></div>`
+                : `<div class="p-underline"></div>`
+            }
           </div>
         </div>
       `;
@@ -3583,6 +3790,7 @@ class MonopolyGame {
       }
       if (banner) banner.classList.add('hidden');
       this.renderer3d?.setTurnIndicator?.('', '#38bdf8', false);
+      this.renderer3d?.updateDangerZones?.([]);
       return;
     }
 
@@ -3598,6 +3806,10 @@ class MonopolyGame {
         : 'Your Turn — Roll dice'
       : `Waiting for ${active.name}...`;
     this.renderer3d?.setTurnIndicator?.(statusMsg, active.color || '#38bdf8', true);
+
+    const danger = this.computeRollDangerAnalysis(active);
+    const hide3dDanger = Boolean(this._dangerOverlayHidden);
+    this.renderer3d?.updateDangerZones?.(hide3dDanger ? [] : danger.tiles);
 
     const isMyTurn = active.id === ctrl.id && !active.isBot && !this.state.auction && !this.state.isMoving;
     const ownedCtrlTiles = window.BOARD_TILES.filter((t) => this.state.properties[t.id]?.ownerId === ctrl.id);
@@ -3620,7 +3832,9 @@ class MonopolyGame {
       this.state.pendingBuyTile ?? '',
       ownsAny ? 1 : 0,
       buildableCount,
-      this._pendingActionType || ''
+      this._pendingActionType || '',
+      danger.key,
+      hide3dDanger ? 1 : 0
     ].join('|');
 
     if (box.dataset.lastActKey === actKey) {
@@ -3633,6 +3847,41 @@ class MonopolyGame {
       ? `<button id="act-props" class="monopoly-action-btn has-buildable">🏠 Properties <span class="btn-build-badge">Build ${buildableCount}</span></button>`
       : `<button id="act-props" class="monopoly-action-btn">🏠 Properties</button>`;
 
+    let oddsCardHtml = '';
+    if (danger.active && danger.tiles.length > 0) {
+      const heading = isCtrlTurn ? 'DANGER AHEAD' : `${this.esc(active.name)}'s ROLL`;
+      const pillText = danger.lethalPct > 0
+        ? `☠ ${danger.lethalPct}% LETHAL`
+        : danger.dangerPct > 0
+          ? `${danger.dangerPct}% HIT`
+          : 'JAIL RISK';
+      const summaryStats = [];
+      if (danger.expectedLoss > 0) summaryStats.push(`Avg -${this.fmtCash(danger.expectedLoss)}`);
+      if (danger.maxHit) summaryStats.push(`Max -${this.fmtCash(danger.maxHit.rent)}`);
+      if (danger.inJail) summaryStats.push('Doubles only');
+      const chipsHtml = danger.topThreats.map((t) => {
+        const chipTitle = t.isJailTrap
+          ? `Roll ${t.steps} (${t.pct}%): Go To Jail`
+          : `Roll ${t.steps} (${t.pct}%): ${t.tileName} — Pay ${this.fmtCash(t.rent)} to ${t.ownerName}`;
+        const chipVal = t.isJailTrap ? 'JAIL' : `-${this.fmtCash(t.rent)}`;
+        return `<button type="button" class="danger-chip sev-${t.severity}" data-focus-danger-tile="${t.tileId}" title="${this.esc(chipTitle)}"><span class="dc-die">🎲${t.steps}</span> <span class="dc-amt">${chipVal}</span></button>`;
+      }).join('');
+
+      oddsCardHtml = `
+        <div class="roll-odds-card risk-${danger.riskLevel}">
+          <div class="roll-odds-head">
+            <span class="roll-odds-title">${heading}</span>
+            <div class="roll-odds-right">
+              <span class="roll-odds-pill">${pillText}</span>
+              <button type="button" class="roll-odds-eye ${hide3dDanger ? 'is-off' : ''}" data-toggle-danger-3d title="${hide3dDanger ? 'Show 3D board danger highlights' : 'Hide 3D board danger highlights'}">${hide3dDanger ? 'Off' : '3D'}</button>
+            </div>
+          </div>
+          ${summaryStats.length > 0 ? `<div class="roll-odds-sub">${summaryStats.join(' • ')}</div>` : ''}
+          <div class="roll-odds-chips">${chipsHtml}</div>
+        </div>
+      `;
+    }
+
     if (pendingTile && isMyTurn) {
       const rightActionBtn = this.state.hasRolled
         ? `<button id="act-end" class="monopoly-action-btn" ${inDebt ? 'disabled' : ''}>⌛ End turn</button>`
@@ -3642,6 +3891,7 @@ class MonopolyGame {
         <button id="act-auction" class="monopoly-action-btn">🔒 Own Auction</button>
         <button id="act-buy-now" class="monopoly-action-btn" ${!canBuyPending ? 'disabled' : ''}>💰 Buy ${this.esc(pendingTile.name)} ($${pendingTile.price})</button>
         ${rightActionBtn}
+        ${oddsCardHtml}
       `;
     } else if (this.state.hasRolled) {
       const endLabel = inDebt
@@ -3659,14 +3909,32 @@ class MonopolyGame {
         <button id="act-pardon" class="monopoly-action-btn dark-variant" ${!isMyTurn || ctrl.pardonCards <= 0 ? 'disabled' : ''}>🎫 Use pardon card</button>
         ${propsBtnHtml}
         <button id="act-roll" class="monopoly-action-btn" ${!isMyTurn ? 'disabled' : ''}>🎲 Roll dice</button>
+        ${oddsCardHtml}
       `;
     } else {
       box.innerHTML = `
         ${propsBtnHtml}
         <button id="act-auction" class="monopoly-action-btn" ${!canOwnAuction ? 'disabled' : ''}>🔒 Own Auction</button>
         <button id="act-roll" class="monopoly-action-btn" ${!isMyTurn ? 'disabled' : ''}>🎲 Roll dice</button>
+        ${oddsCardHtml}
       `;
     }
+
+    box.querySelector('[data-toggle-danger-3d]')?.addEventListener('click', () => {
+      this._dangerOverlayHidden = !this._dangerOverlayHidden;
+      box.dataset.lastActKey = '';
+      this.renderActionButtons();
+    });
+
+    box.querySelectorAll('[data-focus-danger-tile]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const tid = Number(btn.dataset.focusDangerTile);
+        if (!Number.isNaN(tid)) {
+          this.renderer3d?.focusOnTile?.(tid);
+          this.renderer3d?.onTileHover?.(tid);
+        }
+      });
+    });
 
     document.getElementById('act-buy-now')?.addEventListener('click', (e) => {
       if (this.state.pendingBuyTile !== null) {
