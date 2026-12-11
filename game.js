@@ -69,7 +69,13 @@ class MonopolyGame {
       trades: [],
       history: [],
       chanceDeck: [],
-      chestDeck: []
+      chestDeck: [],
+      stats: {
+        turnsPlayed: 0,
+        rentCollected: {},
+        highestRent: null,
+        propertiesBought: {}
+      }
     };
 
     this.bindUI();
@@ -992,6 +998,14 @@ class MonopolyGame {
     this.state.hasRolled = false;
     this.state.doublesCount = 0;
     this.initCardDecks();
+    this._matchSummaryShown = false;
+    this.state.endedByHost = false;
+    this.state.stats = {
+      turnsPlayed: 0,
+      rentCollected: {},
+      highestRent: null,
+      propertiesBought: {}
+    };
 
     if (document.getElementById('opt-fast-mode').checked) {
       const purchasable = this.fisherYatesShuffle(window.BOARD_TILES.filter((t) => t.price).map((t) => t.id));
@@ -1078,6 +1092,10 @@ class MonopolyGame {
 
     this.state.lastDice = [d1, d2];
     this.state.rollEventId = (this.state.rollEventId || 0) + 1;
+    if (!this.state.stats) {
+      this.state.stats = { turnsPlayed: 0, rentCollected: {}, highestRent: null, propertiesBought: {} };
+    }
+    this.state.stats.turnsPlayed = (this.state.stats.turnsPlayed || 0) + 1;
     this._lastSeenRollEventId = this.state.rollEventId;
     this.state.isMoving = true;
     window.sfx.diceRoll();
@@ -1245,6 +1263,13 @@ class MonopolyGame {
           const rent = this.calculateRent(tile, prop);
           this.debitPlayer(player, rent, owner.id);
           owner.cash += rent;
+          if (!this.state.stats) {
+            this.state.stats = { turnsPlayed: 0, rentCollected: {}, highestRent: null, propertiesBought: {} };
+          }
+          this.state.stats.rentCollected[owner.id] = (this.state.stats.rentCollected[owner.id] || 0) + rent;
+          if (!this.state.stats.highestRent || rent > this.state.stats.highestRent.amount) {
+            this.state.stats.highestRent = { amount: rent, ownerName: owner.name, tileName: tile.name };
+          }
           window.sfx.cash();
           this.emitBoardFx(player.pos, owner.color, -rent);
           this.addHistory(player.color, `${this.esc(player.name)} paid $ ${rent} rent on ${this.formatPropBadge(tile)} to ${this.esc(owner.name)}`);
@@ -1581,6 +1606,10 @@ class MonopolyGame {
 
     player.cash -= tile.price;
     this.state.properties[tileId] = { ownerId: player.id, houses: 0, mortgaged: false };
+    if (!this.state.stats) {
+      this.state.stats = { turnsPlayed: 0, rentCollected: {}, highestRent: null, propertiesBought: {} };
+    }
+    this.state.stats.propertiesBought[player.id] = (this.state.stats.propertiesBought[player.id] || 0) + 1;
     this.state.pendingBuyTile = null;
     window.sfx.cash();
     this.addHistory(player.color, `${this.esc(player.name)} bought ${this.formatPropBadge(tile)} for $ ${tile.price}`);
@@ -2387,9 +2416,12 @@ class MonopolyGame {
       document.getElementById('modal-own-auction')?.classList.add('hidden');
       document.getElementById('modal-trade')?.classList.add('hidden');
       document.getElementById('waiting-host-text').textContent = this.state.endedByHost
-        ? `🛑 Host ended match — 🏆 ${this.state.winnerName} wins!`
-        : `🏆 Game Over — ${this.state.winnerName} wins!`;
+        ? `🛑 Host ended match — 🏆 ${this.state.winnerName} wins! (Tap for Summary)`
+        : `🏆 Game Over — ${this.state.winnerName} wins! (Tap for Summary)`;
+      waitPill.style.cursor = 'pointer';
+      waitPill.onclick = () => this.renderMatchSummaryModal(true);
       waitPill.classList.remove('hidden');
+      this.renderMatchSummaryModal(false);
     } else if (!this.state.started && lobbyHidden) {
       const hostPlayer = this.state.players.find((p) => p.id === 'host');
       document.getElementById('waiting-host-text').textContent = hostPlayer
@@ -2705,6 +2737,114 @@ class MonopolyGame {
       }
     });
     return total;
+  }
+
+  renderMatchSummaryModal(forceOpen = false) {
+    const modal = document.getElementById('modal-match-summary');
+    if (!modal || !this.state.gameOver) return;
+    if (!forceOpen && this._matchSummaryShown) return;
+    this._matchSummaryShown = true;
+
+    const stats = this.state.stats || { turnsPlayed: 0, rentCollected: {}, highestRent: null, propertiesBought: {} };
+    const ranked = [...this.state.players].sort((a, b) => {
+      if (a.bankrupt !== b.bankrupt) return a.bankrupt ? 1 : -1;
+      return this.calculatePlayerNetWorth(b) - this.calculatePlayerNetWorth(a);
+    });
+
+    const winner =
+      ranked.find((p) => p.name === this.state.winnerName && !p.bankrupt) ||
+      ranked[0];
+
+    const titleEl = document.getElementById('summary-modal-title');
+    if (titleEl) {
+      titleEl.textContent = this.state.endedByHost ? '🛑 Match Ended by Host' : '🏆 Match Summary';
+    }
+
+    const heroEl = document.getElementById('summary-winner-hero');
+    if (heroEl && winner) {
+      heroEl.style.setProperty('--winner-color', winner.color || '#facc15');
+      const winWorth = Math.max(0, this.calculatePlayerNetWorth(winner));
+      heroEl.innerHTML = `
+        <div class="summary-hero-badge">🏆</div>
+        <div style="min-width:0;flex:1;">
+          <div style="font-size:0.68rem;color:#fde047;font-weight:800;text-transform:uppercase;letter-spacing:0.04em;">Champion</div>
+          <div style="font-size:1.05rem;font-weight:800;color:#ffffff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${this.esc(winner.name)}</div>
+          <div class="muted" style="font-size:0.75rem;">Net Worth: <strong style="color:#4ade80;">${this.fmtCash(winWorth)}</strong> • Cash: <strong>${this.fmtCash(winner.cash)}</strong></div>
+        </div>
+      `;
+    }
+
+    const highlightsEl = document.getElementById('summary-highlights');
+    if (highlightsEl) {
+      const totalPropsOwned = Object.keys(this.state.properties || {}).length;
+      const topRentTxt = stats.highestRent
+        ? `$${stats.highestRent.amount} (${this.esc(stats.highestRent.ownerName)})`
+        : '—';
+      highlightsEl.innerHTML = `
+        <div class="summary-stat-tile">
+          <span class="summary-stat-lbl">Dice Rolls</span>
+          <span class="summary-stat-val">${stats.turnsPlayed || 0}</span>
+        </div>
+        <div class="summary-stat-tile">
+          <span class="summary-stat-lbl">Deeds Held</span>
+          <span class="summary-stat-val">${totalPropsOwned} / 28</span>
+        </div>
+        <div class="summary-stat-tile">
+          <span class="summary-stat-lbl">Top Rent</span>
+          <span class="summary-stat-val" title="${topRentTxt}">${topRentTxt}</span>
+        </div>
+      `;
+    }
+
+    const listEl = document.getElementById('summary-standings-list');
+    if (listEl) {
+      listEl.innerHTML = '';
+      ranked.forEach((p, idx) => {
+        const ownedTiles = window.BOARD_TILES.filter((t) => this.state.properties[t.id]?.ownerId === p.id);
+        const housesCount = ownedTiles.reduce((sum, t) => sum + (this.state.properties[t.id]?.houses || 0), 0);
+        const rentEarned = stats.rentCollected?.[p.id] || 0;
+        const worth = p.bankrupt ? 0 : Math.max(0, this.calculatePlayerNetWorth(p));
+        const isWin = winner && p.id === winner.id;
+        const row = document.createElement('div');
+        row.className = `summary-player-row${isWin ? ' is-winner' : ''}${p.bankrupt ? ' is-bankrupt' : ''}`;
+        row.innerHTML = `
+          <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+            <strong style="color:${isWin ? '#facc15' : '#94a3b8'};width:18px;">#${idx + 1}</strong>
+            <span style="width:10px;height:10px;border-radius:50%;background:${p.color};flex-shrink:0;"></span>
+            <div style="min-width:0;">
+              <div style="font-weight:700;color:#f8fafc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${this.esc(p.name)} ${p.bankrupt ? '<span style="color:#f87171;font-size:0.66rem;">(BANKRUPT)</span>' : ''}</div>
+              <div class="muted" style="font-size:0.68rem;">${ownedTiles.length} deeds • ${housesCount} bldgs • +$${rentEarned} rent</div>
+            </div>
+          </div>
+          <div style="text-align:right;flex-shrink:0;">
+            <div style="font-weight:800;color:${p.bankrupt ? '#f87171' : '#4ade80'};">${p.bankrupt ? '$0' : this.fmtCash(worth)}</div>
+            <div class="muted" style="font-size:0.66rem;">Cash ${this.fmtCash(p.cash)}</div>
+          </div>
+        `;
+        listEl.appendChild(row);
+      });
+    }
+
+    const closeSummary = () => modal.classList.add('hidden');
+    document.getElementById('btn-close-summary-x').onclick = closeSummary;
+    document.getElementById('btn-summary-close').onclick = closeSummary;
+
+    const newGameBtn = document.getElementById('btn-summary-new-game');
+    if (newGameBtn) {
+      newGameBtn.onclick = async () => {
+        closeSummary();
+        const roomCode = String(window.net?.roomId || '').trim().toUpperCase();
+        if (window.net?.isHost) {
+          this.clearHostSnapshot();
+          try { await window.net.clearServerRoomData?.(roomCode); } catch (_) {}
+        } else {
+          this.clearBankruptedPlayerStorage(roomCode, false);
+        }
+        window.location.href = `${window.location.origin}${window.location.pathname}`;
+      };
+    }
+
+    modal.classList.remove('hidden');
   }
 
   openConfirmEndAllModal() {

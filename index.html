@@ -523,6 +523,28 @@
     </div>
   </div>
 
+  <!-- MODAL 11: End-of-Game Match Summary Card -->
+  <div id="modal-match-summary" class="monopoly-overlay hidden">
+    <div class="monopoly-compact-window match-summary-window">
+      <div class="modal-bar">
+        <strong id="summary-modal-title" style="color:#facc15;">🏆 Match Summary</strong>
+        <button type="button" class="trade-close-x static" id="btn-close-summary-x">✕</button>
+      </div>
+      <div class="buy-body" style="gap:12px;">
+        <div id="summary-winner-hero" class="summary-winner-hero"></div>
+        <div id="summary-highlights" class="summary-highlights-grid"></div>
+        <div class="summary-standings-wrap">
+          <div class="muted" style="font-size:0.72rem;font-weight:700;margin-bottom:6px;text-transform:uppercase;letter-spacing:0.04em;">Final Standings</div>
+          <div id="summary-standings-list" class="summary-standings-list"></div>
+        </div>
+        <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:2px;">
+          <button type="button" id="btn-summary-close" class="monopoly-dark-btn" style="flex:1;justify-content:center;">View Board</button>
+          <button type="button" id="btn-summary-new-game" class="monopoly-cyan-btn" style="flex:1.2;justify-content:center;">🔄 Play Again</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <script src="board-data.js"></script>
   <script src="sound.js"></script>
   <script src="network.js"></script>
