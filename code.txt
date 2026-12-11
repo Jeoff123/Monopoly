@@ -1,7 +1,43 @@
-sb_publishable_P2Pv5_Ek6-bGj-Y1TVqYCw_1PshMOQ9
-
-  eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImJsY3JmcHFjaW9jYm5odGtwbHZuIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc5NjcxOTIyNSwiZXhwIjoyMTEyMjk1MjI1fQ.uC3gq4apY87WOdjP7LXgXRInGHcKHC9HzDzXfZviTd8
-
-  eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImJsY3JmcHFjaW9jYm5odGtwbHZuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MTkyMjUsImV4cCI6MjExMjI5NTIyNX0.0wZNsOlIG7U-KzhdgUvES0GfvpUfHlHh51e5erdSngQ
-
-  sb_secret_GOQE_mI7JPEilD4_GOWQvg_meGob4kw
+16:51:23.492 Running build in Washington, D.C., USA (East) – iad1
+16:51:23.493 Build machine configuration: 2 cores, 8 GB
+16:51:23.529 Cloning github.com/Jeoff123/Monopoly (Branch: main, Commit: b86f569)
+16:51:23.855 Cloning completed: 326.000ms
+16:51:23.901 Restored build cache from previous deployment (sidA52x5nvs6DA3qibZJqbEZ3V46)
+16:51:24.826 Running "vercel build"
+16:51:24.834 Vercel CLI 68.9.0
+16:51:24.915 WARNING! Due to `builds` existing in your configuration file, the Build and Development Settings defined in your Project Settings will not apply. Learn More: https://vercel.link/unused-build-settings
+16:51:25.345 Installing dependencies...
+16:51:25.890 npm warn Unknown env config "cache-dir". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+16:51:37.159 npm error code ERESOLVE
+16:51:37.160 npm error ERESOLVE could not resolve
+16:51:37.160 npm error
+16:51:37.160 npm error Found: esbuild@0.25.12
+16:51:37.160 npm error node_modules/esbuild
+16:51:37.160 npm error   dev esbuild@"^0.25.0" from the root project
+16:51:37.160 npm error
+16:51:37.160 npm error Could not resolve dependency:
+16:51:37.160 npm error peerOptional esbuild@"^0.27.0 || ^0.28.0" from vite@8.4.2
+16:51:37.161 npm error node_modules/vite
+16:51:37.161 npm error   vite@"^8.3.0" from the root project
+16:51:37.161 npm error   peer vite@"^5.2.0 || ^6 || ^7 || ^8" from @tailwindcss/vite@4.3.5
+16:51:37.161 npm error   node_modules/@tailwindcss/vite
+16:51:37.161 npm error     @tailwindcss/vite@"^4.3.3" from the root project
+16:51:37.161 npm error   1 more (@vitejs/plugin-react)
+16:51:37.162 npm error
+16:51:37.162 npm error Conflicting peer dependency: esbuild@0.28.2
+16:51:37.162 npm error node_modules/tsx/node_modules/esbuild
+16:51:37.162 npm error   peerOptional esbuild@"^0.27.0 || ^0.28.0" from vite@8.4.2
+16:51:37.162 npm error   node_modules/vite
+16:51:37.163 npm error     vite@"^8.3.0" from the root project
+16:51:37.163 npm error     peer vite@"^5.2.0 || ^6 || ^7 || ^8" from @tailwindcss/vite@4.3.5
+16:51:37.163 npm error     node_modules/@tailwindcss/vite
+16:51:37.164 npm error       @tailwindcss/vite@"^4.3.3" from the root project
+16:51:37.164 npm error     1 more (@vitejs/plugin-react)
+16:51:37.164 npm error
+16:51:37.164 npm error Fix the upstream dependency conflict, or retry this command with --force or --legacy-peer-deps to accept an incorrect (and potentially broken) dependency resolution.
+16:51:37.164 npm error
+16:51:37.164 npm error
+16:51:37.164 npm error For a full report see:
+16:51:37.165 npm error /vercel/.npm/_logs/2026-12-11T11_21_25_544Z-eresolve-report.txt
+16:51:37.165 npm error A complete log of this run can be found in: /vercel/.npm/_logs/2026-12-11T11_21_25_544Z-debug-0.log
+16:51:37.196 Error: [BUILD_UTILS_SPAWN_1] Command "npm install" exited with 1
