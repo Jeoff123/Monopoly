@@ -337,6 +337,33 @@ class NetworkManager {
     }
   }
 
+  hasLiveRealtimeTransport() {
+    if (this.isHost) {
+      return Boolean(
+        this.hasAllRemotePeersOnLan() ||
+        this.rtSubscribed ||
+        (this.localRealtimeAvailable && this.sseConnected)
+      );
+    }
+    return Boolean(
+      (this.lanHostChannel && this.lanHostChannel.readyState === 'open') ||
+      this.rtSubscribed ||
+      (this.localRealtimeAvailable && this.sseConnected) ||
+      (this.hostConn && this.hostConn.open)
+    );
+  }
+
+  refreshPollingBackoff() {
+    if (!this.roomId) return;
+    if (this.serverAvailable && this.pollTimer) {
+      this.startServerSyncLoop();
+    }
+    if (this.auctionFastMode) {
+      this.auctionFastMode = false;
+      this.setAuctionFastMode(true);
+    }
+  }
+
   getRtcConfig() {
     return {
       iceServers: [
@@ -420,6 +447,7 @@ class NetworkManager {
     es.addEventListener('ready', () => {
       this.sseConnected = true;
       this.updateTransportStatus();
+      this.refreshPollingBackoff();
       if (this.isHost) {
         this.sendRealtimeSignal('WEBRTC_SIGNAL', {
           kind: 'host_ready',
@@ -468,7 +496,12 @@ class NetworkManager {
     });
 
     es.onerror = () => {
+      const wasConnected = this.sseConnected;
       this.sseConnected = false;
+      if (wasConnected) {
+        this.updateTransportStatus();
+        this.refreshPollingBackoff();
+      }
     };
   }
 
@@ -531,6 +564,7 @@ class NetworkManager {
         this.lanDirectActive = true;
         this.lastHostHeardAt = Date.now();
         this.updateTransportStatus();
+        this.refreshPollingBackoff();
         setTimeout(() => this.detectLanConnectionType(pc), 250);
         // Immediate LAN ping so HUD ping drops to true 2-10ms Wi-Fi RTT right away
         const pingId = `lan-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -557,6 +591,7 @@ class NetworkManager {
           this.lanDirectActive = false;
           this.lanIsLocalWifi = false;
           this.updateTransportStatus();
+          this.refreshPollingBackoff();
         }
       };
 
@@ -626,6 +661,7 @@ class NetworkManager {
             dc.onopen = () => {
               this.lanDirectActive = true;
               this.updateTransportStatus();
+              this.refreshPollingBackoff();
               setTimeout(() => this.detectLanConnectionType(pc, entry), 250);
               if (this.onPeerConnected) this.onPeerConnected(peerId);
             };
@@ -641,6 +677,7 @@ class NetworkManager {
               }
               this.lanDirectActive = this.hasOpenLanPeers() > 0;
               this.updateTransportStatus();
+              this.refreshPollingBackoff();
             };
           };
 
@@ -773,12 +810,23 @@ class NetworkManager {
     }
     if (!next || !this.serverAvailable) return;
 
-    const intervalMs = this.isHost ? 180 : this.rtSubscribed ? 450 : 220;
+    const liveTransport = this.hasLiveRealtimeTransport();
+    // Skip aggressive HTTP auction polling whenever live LAN WebRTC, SSE, or Realtime WS is delivering instant frames;
+    // keep a lightweight fallback watchdog that only fetches over HTTP if live pushes go quiet.
+    const intervalMs = this.isHost
+      ? (this.hasAllRemotePeersOnLan() || this.rtSubscribed ? 1600 : liveTransport ? 750 : 200)
+      : (liveTransport ? 1200 : 220);
+
     this.auctionPollTimer = setInterval(async () => {
       if (!this.serverAvailable || !this.roomId || !this.auctionFastMode) return;
       if (this.isHost) {
+        if (this.hasAllRemotePeersOnLan()) return;
         await this.pollHostActionsOnce();
       } else {
+        // When connected over live LAN / SSE / Realtime WS and recently heard from host, skip redundant HTTP poll
+        if (this.hasLiveRealtimeTransport() && Date.now() - this.lastHostHeardAt < 3200) {
+          return;
+        }
         try {
           const t0 = performance.now();
           const url = `/room-state?roomId=${encodeURIComponent(this.roomId)}&sinceVersion=${this.serverVersion}`;
@@ -1125,14 +1173,25 @@ class NetworkManager {
     if (this.pollTimer) clearInterval(this.pollTimer);
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
 
-    // Responsive fallback polling: 900ms (host) / 1200ms (guest) when Realtime WS is live; 350ms without WS
-    const intervalMs = this.rtSubscribed ? (this.isHost ? 900 : 1200) : 350;
+    const liveTransport = this.hasLiveRealtimeTransport();
+    // Skip redundant HTTP polling while live LAN WebRTC / SSE / Realtime WS is active;
+    // run only a slow safety watchdog, and automatically restore 350ms HTTP fallback if live links drop.
+    const intervalMs = liveTransport ? 6000 : 350;
     this.pollTimer = setInterval(async () => {
       if (!this.serverAvailable || !this.roomId) return;
 
       if (this.isHost) {
+        // Skip DB action polling when all human guests are on direct LAN or Realtime WS CDC is live (check every 15s max as safety net)
+        if (this.hasAllRemotePeersOnLan()) return;
+        const now = Date.now();
+        if (this.rtSubscribed && now - (this._lastHostFallbackPollAt || 0) < 15000) return;
+        this._lastHostFallbackPollAt = now;
         await this.pollHostActionsOnce();
       } else {
+        // Skip HTTP state polling while live LAN / SSE / Realtime WS is healthy and host heartbeat is fresh
+        if (this.hasLiveRealtimeTransport() && Date.now() - this.lastHostHeardAt < 7500) {
+          return;
+        }
         try {
           const url = `/room-state?roomId=${encodeURIComponent(this.roomId)}&sinceVersion=${this.serverVersion}`;
           const res = await fetch(url, { cache: 'no-store' });
@@ -1145,25 +1204,28 @@ class NetworkManager {
       }
     }, intervalMs);
 
-    // Host liveness heartbeat every 4s without forcing full DOM/3D re-renders on guests
+    // Lightweight host liveness heartbeat every 4s over live LAN/SSE/WS; avoid redundant DB writes when state is unchanged
     this.heartbeatTimer = setInterval(() => {
-      if (!this.serverAvailable || !this.isHost || !this.roomId) return;
+      if (!this.isHost || !this.roomId) return;
       const st = window.game?.state;
       if (!st || st.gameOver) return;
       if (!st.started && (!Array.isArray(st.players) || st.players.length <= 1)) return;
+      const now = Date.now();
       try {
         localStorage.setItem('monopoly_host_secret_token', this.hostToken);
-        localStorage.setItem('monopoly_host_token_lock', String(Date.now()));
+        localStorage.setItem('monopoly_host_token_lock', String(now));
       } catch (_) {}
-      if (this.rtChannel && this.rtSubscribed) {
-        this.rtChannel.send({
-          type: 'broadcast',
-          event: 'HEARTBEAT',
-          payload: { ts: Date.now(), version: this.serverVersion }
-        }).catch(() => {});
-      }
-      if (!st.isMoving && !this.pushInFlight) {
-        this.pushStateToServer(st);
+      const hbPayload = { ts: now, version: this.serverVersion };
+      this.broadcast({ type: 'HEARTBEAT', payload: hbPayload });
+      if (this.serverAvailable && !st.isMoving && !this.pushInFlight) {
+        const seq = Number(st.syncSeq || 0);
+        const stateDirty = seq !== this._lastHeartbeatDbSeq;
+        const checkpointDue = now - (this._lastHeartbeatDbPushAt || 0) >= 20000;
+        if (stateDirty || checkpointDue || !this.hasLiveRealtimeTransport()) {
+          this._lastHeartbeatDbSeq = seq;
+          this._lastHeartbeatDbPushAt = now;
+          this.pushStateToServer(st);
+        }
       }
     }, 4000);
   }
@@ -1528,6 +1590,12 @@ class NetworkManager {
           event: 'AUCTION_SYNC',
           payload: data.payload
         }).catch(() => {});
+      } else if (data?.type === 'HEARTBEAT') {
+        this.rtChannel.send({
+          type: 'broadcast',
+          event: 'HEARTBEAT',
+          payload: data.payload
+        }).catch(() => {});
       }
     }
 
@@ -1539,6 +1607,8 @@ class NetworkManager {
           this.sendSseRelay('STATE_SYNC', { version: this.serverVersion + 1, state: data.payload });
         } else if (data?.type === 'AUCTION_SYNC') {
           this.sendSseRelay('AUCTION_SYNC', data.payload);
+        } else if (data?.type === 'HEARTBEAT') {
+          this.sendSseRelay('HEARTBEAT', data.payload);
         } else if (data?.type === 'HOST_HANDOFF') {
           this.sendSseRelay('HOST_HANDOFF', {
             targetSessionToken: data.targetSessionToken,
@@ -1594,7 +1664,9 @@ class NetworkManager {
       auc.warmupMs = auc.startsAt && now < auc.startsAt ? Math.max(0, auc.startsAt - now) : 0;
     }
     this.broadcast({ type: 'STATE_SYNC', payload: stateSnapshot });
-    if (this.serverAvailable && (!options.skipDbPush || !this.rtSubscribed)) {
+    if (this.serverAvailable && (!options.skipDbPush || !this.hasLiveRealtimeTransport())) {
+      this._lastHeartbeatDbSeq = this.localStateSeq;
+      this._lastHeartbeatDbPushAt = now;
       this.pushStateToServer(stateSnapshot);
     }
   }

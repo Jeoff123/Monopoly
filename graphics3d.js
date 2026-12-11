@@ -46,8 +46,24 @@ class BoardRenderer3D {
     this.cardAnim = null;
     this._sharedHouseMats = null;
     this._sharedHotelMats = null;
+    this._sharedIndicatorMats = null;
+    this._sharedBuildingGeos = null;
+    this._sharedTokenGeos = null;
+    this._sharedTokenMats = null;
+    this._sharedTileGeos = null;
+    this._sharedTileSideMat = null;
+    this._deckSliceGeo = null;
+    this._deckSideMat = null;
+    this._deckTopMats = [];
+    this._diceGeo = null;
+    this._diceMats = [];
+    this._outerBoardMesh = null;
     this._hoverDirty = false;
+    this._hoverRafId = null;
     this._lastHoverTile = undefined;
+    this._rafId = null;
+    this._needsRender = true;
+    this._isPageHidden = typeof document !== 'undefined' ? Boolean(document.hidden) : false;
     this._lastAnimTs = typeof performance !== 'undefined' ? performance.now() : Date.now();
 
     this.raycaster = new THREE.Raycaster();
@@ -59,8 +75,54 @@ class BoardRenderer3D {
     this.buildCenterCardDecks();
     this.buildDice();
     this.bindControls();
+    this.bindVisibilityHandler();
     this.resetCamera(false, false);
-    this.animate();
+    this.requestRender();
+  }
+
+  bindVisibilityHandler() {
+    if (this._visibilityBound || typeof document === 'undefined') return;
+    this._visibilityBound = true;
+    document.addEventListener('visibilitychange', () => {
+      this._isPageHidden = Boolean(document.hidden);
+      if (this._isPageHidden) {
+        if (this._rafId !== null) {
+          cancelAnimationFrame(this._rafId);
+          this._rafId = null;
+        }
+        if (this._hoverRafId !== null) {
+          cancelAnimationFrame(this._hoverRafId);
+          this._hoverRafId = null;
+        }
+      } else {
+        this._lastAnimTs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        this.requestRender();
+      }
+    });
+  }
+
+  requestRender() {
+    this._needsRender = true;
+    if (this._inAnimate || this._isPageHidden || this._rafId !== null) return;
+    this._lastAnimTs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    this._rafId = requestAnimationFrame(() => this.animate());
+  }
+
+  scheduleHoverCheck() {
+    this._hoverDirty = true;
+    if (this._isPageHidden || this._hoverRafId !== null) return;
+    this._hoverRafId = requestAnimationFrame(() => {
+      this._hoverRafId = null;
+      if (!this._hoverDirty || !this.onTileHover || this.isDragging || this.isPanning) return;
+      this._hoverDirty = false;
+      this.raycaster.setFromCamera(this.mouseNDC, this.camera);
+      const hits = this.raycaster.intersectObjects(this.tileMeshes);
+      const hitTile = hits.length > 0 ? hits[0].object.userData.tileIndex : null;
+      if (hitTile !== this._lastHoverTile) {
+        this._lastHoverTile = hitTile;
+        this.onTileHover(hitTile);
+      }
+    });
   }
 
   isPhoneDevice() {
@@ -541,7 +603,15 @@ class BoardRenderer3D {
 
   // Draws classic street / railroad / utility / chance / chest / tax tiles
   // with top color band, crisp black border, and single-direction upright text
-  createTileTexture(tile, layout, ownerColor = null, currentRentOrPrice = null, isMortgaged = false) {
+  createTileTexture(
+    tile,
+    layout,
+    ownerColor = null,
+    currentRentOrPrice = null,
+    isMortgaged = false,
+    isMonopoly = false,
+    canBuild = false
+  ) {
     const isSideCol = !layout.isCorner && (layout.side === 1 || layout.side === 3);
     // Match canvas dimensions 1:1 with the 3D tile geometry (W x H) so left & right column tiles
     // have crisp, un-squished proportions!
@@ -568,6 +638,13 @@ class BoardRenderer3D {
     ctx.lineWidth = 10;
     ctx.strokeRect(5, 5, W - 10, H - 10);
 
+    // Subtle luminous inner frame when part of a complete Monopoly set or ready to build
+    if (isMonopoly && !isMortgaged) {
+      ctx.strokeStyle = canBuild ? '#10b981' : '#facc15';
+      ctx.lineWidth = 6;
+      ctx.strokeRect(13, 13, W - 26, H - 26);
+    }
+
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
@@ -589,6 +666,18 @@ class BoardRenderer3D {
       if (tile.type === 'property') {
         ctx.fillStyle = tile.color;
         ctx.fillRect(bandX, 10, bandW, H - 20);
+        if (isMonopoly && !isMortgaged) {
+          ctx.strokeStyle = canBuild ? '#34d399' : '#fde047';
+          ctx.lineWidth = 6;
+          ctx.strokeRect(bandX + 5, 15, bandW - 10, H - 30);
+          ctx.fillStyle = canBuild ? '#dcfce7' : '#fef08a';
+          ctx.strokeStyle = '#111827';
+          ctx.lineWidth = 4;
+          ctx.font = '900 32px Inter, Arial, sans-serif';
+          const badgeChar = canBuild ? '★' : '★';
+          ctx.strokeText(badgeChar, bandX + bandW * 0.5, 42);
+          ctx.fillText(badgeChar, bandX + bandW * 0.5, 42);
+        }
         ctx.strokeStyle = '#111827';
         ctx.lineWidth = 8;
         const lineX = layout.side === 1 ? bandX : bandX + bandW;
@@ -684,6 +773,17 @@ class BoardRenderer3D {
       if (tile.type === 'property') {
         ctx.fillStyle = tile.color;
         ctx.fillRect(10, 10, W - 20, 104);
+        if (isMonopoly && !isMortgaged) {
+          ctx.strokeStyle = canBuild ? '#34d399' : '#fde047';
+          ctx.lineWidth = 6;
+          ctx.strokeRect(15, 15, W - 30, 94);
+          ctx.fillStyle = canBuild ? '#dcfce7' : '#fef08a';
+          ctx.strokeStyle = '#111827';
+          ctx.lineWidth = 4;
+          ctx.font = '900 32px Inter, Arial, sans-serif';
+          ctx.strokeText('★', 42, 42);
+          ctx.fillText('★', 42, 42);
+        }
         ctx.strokeStyle = '#111827';
         ctx.lineWidth = 8;
         ctx.beginPath();
@@ -835,9 +935,10 @@ class BoardRenderer3D {
     );
     outerBoard.position.y = -0.14;
     outerBoard.receiveShadow = true;
+    this._outerBoardMesh = outerBoard;
     this.scene.add(outerBoard);
 
-    // Center Mint-Cream Pit (12.96 x 12.96)
+    // Center Mint-Cream Pit (13.86 x 13.86)
     const centerPlane = new THREE.Mesh(
       new THREE.PlaneGeometry(13.86, 13.86),
       new THREE.MeshBasicMaterial({ map: this.createCenterBoardTexture() })
@@ -847,20 +948,31 @@ class BoardRenderer3D {
     this.centerPlane = centerPlane;
     this.scene.add(centerPlane);
 
+    // Share 3 tile geometries (corner, horizontal edge, vertical edge) and 1 side material across all 40 tiles
+    const C = 2.28;
+    const W = 1.54;
+    this._sharedTileGeos = {
+      corner: new THREE.BoxGeometry(C - 0.02, 0.54, C - 0.02),
+      horiz: new THREE.BoxGeometry(W - 0.02, 0.54, C - 0.02),
+      vert: new THREE.BoxGeometry(C - 0.02, 0.54, W - 0.02)
+    };
+    this._sharedTileSideMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.6 });
+
     // 40 Perimeter Tiles (Rectangular side tiles + Square corners)
     window.BOARD_TILES.forEach((tile, idx) => {
       const layout = this.getTileLayout(idx);
       this.tileCoords.push(layout);
 
-      // Keep top-to-bottom upright reading orientation for every tile on the board
-      // Side tiles on Left & Right use width=W, depth=C rotated 90deg so their color band stays on the inner edge
-      // while text on the texture stays oriented in one unified reading direction!
-      const geo = new THREE.BoxGeometry(layout.w - 0.02, 0.54, layout.d - 0.02);
+      const geo = layout.isCorner
+        ? this._sharedTileGeos.corner
+        : layout.side === 1 || layout.side === 3
+        ? this._sharedTileGeos.vert
+        : this._sharedTileGeos.horiz;
       const topTex = this.createTileTexture(tile, layout);
-      const sideMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.6 });
       const topMat = new THREE.MeshStandardMaterial({ map: topTex, roughness: 0.45 });
+      const sMat = this._sharedTileSideMat;
 
-      const mesh = new THREE.Mesh(geo, [sideMat, sideMat, topMat, sideMat, sideMat, sideMat]);
+      const mesh = new THREE.Mesh(geo, [sMat, sMat, topMat, sMat, sMat, sMat]);
       mesh.position.set(layout.x, 0.1, layout.z);
       mesh.receiveShadow = true;
       mesh.castShadow = true;
@@ -869,7 +981,7 @@ class BoardRenderer3D {
       this.scene.add(mesh);
       this.tileMeshes.push(mesh);
 
-      // Container for 3D Green Houses & Red Hotels on the tile's color band
+      // Container for 3D Green Houses, Red Hotels & Monopoly/Build Indicators
       const bGroup = new THREE.Group();
       bGroup.position.set(layout.x, 0.38, layout.z);
       this.scene.add(bGroup);
@@ -905,11 +1017,80 @@ class BoardRenderer3D {
         gold: new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0xca8a04, emissiveIntensity: 0.35 })
       };
     }
-    return { house: this._sharedHouseMats, hotel: this._sharedHotelMats };
+    if (!this._sharedIndicatorMats) {
+      this._sharedIndicatorMats = {
+        monopolyGold: new THREE.MeshStandardMaterial({
+          color: 0xfacc15,
+          emissive: 0xca8a04,
+          emissiveIntensity: 0.45,
+          roughness: 0.24,
+          metalness: 0.55
+        }),
+        buildableGlow: new THREE.MeshStandardMaterial({
+          color: 0x34d399,
+          emissive: 0x10b981,
+          emissiveIntensity: 0.72,
+          roughness: 0.2,
+          metalness: 0.25
+        })
+      };
+    }
+    return {
+      house: this._sharedHouseMats,
+      hotel: this._sharedHotelMats,
+      indicator: this._sharedIndicatorMats
+    };
   }
 
-  updatePropertyVisuals(propertiesState, players, getRentFn) {
+  getSharedBuildingGeometries() {
+    if (!this._sharedBuildingGeos) {
+      this._sharedBuildingGeos = {
+        houseBody: new THREE.BoxGeometry(0.22, 0.20, 0.22),
+        houseRoof: new THREE.ConeGeometry(0.17, 0.15, 4),
+        houseChimney: new THREE.BoxGeometry(0.045, 0.10, 0.045),
+        houseWin: new THREE.BoxGeometry(0.07, 0.07, 0.23),
+        hotelBody: new THREE.BoxGeometry(0.68, 0.34, 0.30),
+        hotelRoof: new THREE.CylinderGeometry(0.20, 0.20, 0.72, 3),
+        hotelAwning: new THREE.BoxGeometry(0.24, 0.05, 0.36),
+        hotelWinBand: new THREE.BoxGeometry(0.58, 0.08, 0.32),
+        mortSide: new THREE.BoxGeometry(2.28 * 0.56, 0.04, 1.54 * 0.76),
+        mortHoriz: new THREE.BoxGeometry(1.54 * 0.76, 0.04, 2.28 * 0.44),
+        monopolyTrim: new THREE.BoxGeometry(1.44, 0.026, 0.06),
+        buildBeacon: new THREE.OctahedronGeometry(0.115, 0)
+      };
+    }
+    return this._sharedBuildingGeos;
+  }
+
+  getSharedTokenAssets() {
+    if (!this._sharedTokenGeos) {
+      this._sharedTokenGeos = {
+        contactShadow: new THREE.CircleGeometry(0.35, 24),
+        baseRim: new THREE.CylinderGeometry(0.285, 0.295, 0.03, 24),
+        base: new THREE.CylinderGeometry(0.22, 0.28, 0.15, 20),
+        stem: new THREE.CylinderGeometry(0.1, 0.18, 0.4, 20),
+        head: new THREE.SphereGeometry(0.17, 20, 20)
+      };
+    }
+    if (!this._sharedTokenMats) {
+      this._sharedTokenMats = {
+        contactShadow: new THREE.MeshBasicMaterial({
+          color: 0x090d16,
+          transparent: true,
+          opacity: 0.55,
+          depthWrite: false
+        }),
+        baseRim: new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.5 })
+      };
+    }
+    return { geos: this._sharedTokenGeos, mats: this._sharedTokenMats };
+  }
+
+  updatePropertyVisuals(propertiesState, players, getRentFn, visualMeta = null) {
     const sharedMats = this.getSharedBuildingMaterials();
+    const sharedGeos = this.getSharedBuildingGeometries();
+    let visualChanged = false;
+
     window.BOARD_TILES.forEach((tile, idx) => {
       const state = propertiesState[idx];
       const mesh = this.tileMeshes[idx];
@@ -927,43 +1108,79 @@ class BoardRenderer3D {
         }
       }
 
+      const meta = visualMeta ? visualMeta[idx] : null;
+      const isMonopoly = Boolean(meta?.isMonopoly && !isMortgaged);
+      const canBuild = Boolean(meta?.canBuild && !isMortgaged);
+
       if (mesh && mesh.userData.topMat && !layout.isCorner) {
-        const key = `${ownerColor || 'none'}-${displayAmt ?? 'base'}-${isMortgaged ? 'M' : 'A'}`;
+        const key = `${ownerColor || 'none'}-${displayAmt ?? 'base'}-${isMortgaged ? 'M' : 'A'}-${isMonopoly ? 'S' : 'N'}-${canBuild ? 'B' : '0'}`;
         if (mesh.userData.lastTexKey !== key) {
           mesh.userData.lastTexKey = key;
           if (mesh.userData.topMat.map) {
             try { mesh.userData.topMat.map.dispose(); } catch (_) {}
           }
-          mesh.userData.topMat.map = this.createTileTexture(tile, layout, ownerColor, displayAmt, isMortgaged);
+          mesh.userData.topMat.map = this.createTileTexture(
+            tile,
+            layout,
+            ownerColor,
+            displayAmt,
+            isMortgaged,
+            isMonopoly,
+            canBuild
+          );
           mesh.userData.topMat.needsUpdate = true;
+          visualChanged = true;
         }
       }
 
       const buildKey = state && state.ownerId
-        ? `${state.ownerId}:${state.houses || 0}:${isMortgaged ? 1 : 0}`
+        ? `${state.ownerId}:${state.houses || 0}:${isMortgaged ? 1 : 0}:${isMonopoly ? 1 : 0}:${canBuild ? 1 : 0}`
         : 'empty';
       if (bGroup.userData.lastBuildKey === buildKey) {
         return;
       }
       bGroup.userData.lastBuildKey = buildKey;
+      visualChanged = true;
 
       while (bGroup.children.length > 0) bGroup.remove(bGroup.children[0]);
 
       if (!state || !state.ownerId) return;
 
       const bandOffsets = [
-        { bx: 0, bz: -layout.d * 0.385, alongX: true,  rotY: 0 },
-        { bx: layout.w * 0.405, bz: 0,  alongX: false, rotY: Math.PI * 0.5 },
-        { bx: 0, bz: -layout.d * 0.385, alongX: true,  rotY: 0 },
-        { bx: -layout.w * 0.405, bz: 0, alongX: false, rotY: -Math.PI * 0.5 }
+        { bx: 0, bz: -layout.d * 0.385, alongX: true,  rotY: 0,           edgeDx: 0,    edgeDz: 0.23 },
+        { bx: layout.w * 0.405, bz: 0,  alongX: false, rotY: Math.PI * 0.5, edgeDx: -0.21, edgeDz: 0 },
+        { bx: 0, bz: -layout.d * 0.385, alongX: true,  rotY: 0,           edgeDx: 0,    edgeDz: 0.23 },
+        { bx: -layout.w * 0.405, bz: 0, alongX: false, rotY: -Math.PI * 0.5, edgeDx: 0.21, edgeDz: 0 }
       ];
       const bPos = bandOffsets[layout.side] || bandOffsets[0];
 
+      // 3D Monopoly metallic trim bar & Buildable emerald beacon (100% shared geometries/materials)
+      if (tile.type === 'property' && isMonopoly && !isMortgaged) {
+        const trimMesh = new THREE.Mesh(
+          sharedGeos.monopolyTrim,
+          canBuild ? sharedMats.indicator.buildableGlow : sharedMats.indicator.monopolyGold
+        );
+        trimMesh.position.set(bPos.bx + bPos.edgeDx, 0.015, bPos.bz + bPos.edgeDz);
+        trimMesh.rotation.y = bPos.rotY;
+        bGroup.add(trimMesh);
+
+        if (canBuild) {
+          const beacon = new THREE.Mesh(sharedGeos.buildBeacon, sharedMats.indicator.buildableGlow);
+          const cornerShift = 0.58;
+          beacon.position.set(
+            bPos.bx + (bPos.alongX ? -cornerShift : 0),
+            state.houses === 5 ? 0.58 : state.houses > 0 ? 0.46 : 0.22,
+            bPos.bz + (bPos.alongX ? 0 : -cornerShift)
+          );
+          beacon.scale.set(0.85, 1.35, 0.85);
+          bGroup.add(beacon);
+        }
+      }
+
       if (isMortgaged) {
-        const mW = layout.side === 1 || layout.side === 3 ? layout.w * 0.56 : layout.w * 0.76;
-        const mD = layout.side === 1 || layout.side === 3 ? layout.d * 0.76 : layout.d * 0.44;
+        const isSide = layout.side === 1 || layout.side === 3;
         const cardMesh = new THREE.Mesh(
-          new THREE.BoxGeometry(mW, 0.04, mD),
+          isSide ? sharedGeos.mortSide : sharedGeos.mortHoriz,
           sharedMats.house.mort
         );
         cardMesh.position.set(0, 0.025, 0);
@@ -978,19 +1195,19 @@ class BoardRenderer3D {
           const shift = (h - (state.houses - 1) / 2) * 0.29;
           const house = new THREE.Group();
 
-          const body = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.20, 0.22), wallMat);
+          const body = new THREE.Mesh(sharedGeos.houseBody, wallMat);
           body.position.y = 0.10;
           body.castShadow = true;
 
-          const roof = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.15, 4), roofMat);
+          const roof = new THREE.Mesh(sharedGeos.houseRoof, roofMat);
           roof.position.y = 0.27;
           roof.rotation.y = Math.PI * 0.25;
           roof.castShadow = true;
 
-          const chimney = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.10, 0.045), roofMat);
+          const chimney = new THREE.Mesh(sharedGeos.houseChimney, roofMat);
           chimney.position.set(0.05, 0.29, 0.035);
 
-          const win = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.07, 0.23), trimMat);
+          const win = new THREE.Mesh(sharedGeos.houseWin, trimMat);
           win.position.set(0, 0.11, 0);
 
           house.add(body, roof, chimney, win);
@@ -1006,19 +1223,19 @@ class BoardRenderer3D {
         const hotel = new THREE.Group();
         const { wall: wallMat, roof: roofMat, gold: goldMat } = sharedMats.hotel;
 
-        const mainBody = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.34, 0.30), wallMat);
+        const mainBody = new THREE.Mesh(sharedGeos.hotelBody, wallMat);
         mainBody.position.y = 0.17;
         mainBody.castShadow = true;
 
-        const roofPrism = new THREE.Mesh(new THREE.CylinderGeometry(0.20, 0.20, 0.72, 3), roofMat);
+        const roofPrism = new THREE.Mesh(sharedGeos.hotelRoof, roofMat);
         roofPrism.rotation.z = Math.PI * 0.5;
         roofPrism.position.y = 0.40;
         roofPrism.castShadow = true;
 
-        const awning = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.05, 0.36), goldMat);
+        const awning = new THREE.Mesh(sharedGeos.hotelAwning, goldMat);
         awning.position.set(0, 0.11, 0);
 
-        const winBand = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.08, 0.32), goldMat);
+        const winBand = new THREE.Mesh(sharedGeos.hotelWinBand, goldMat);
         winBand.position.set(0, 0.23, 0);
 
         hotel.add(mainBody, roofPrism, awning, winBand);
@@ -1027,6 +1244,10 @@ class BoardRenderer3D {
         bGroup.add(hotel);
       }
     });
+
+    if (visualChanged) {
+      this.requestRender();
+    }
   }
 
   getTokenSlotCoords(pos, inJail, idx, totalPlayers) {
@@ -1060,10 +1281,15 @@ class BoardRenderer3D {
   }
 
   syncTokens(players) {
+    const tokenAssets = this.getSharedTokenAssets();
+    let changed = false;
+
     this.tokenMeshes.forEach((mesh, id) => {
       if (!players.some((p) => p.id === id)) {
+        try { mesh.userData?.mat?.dispose(); } catch (_) {}
         this.scene.remove(mesh);
         this.tokenMeshes.delete(id);
+        changed = true;
       }
     });
 
@@ -1073,28 +1299,20 @@ class BoardRenderer3D {
         token = new THREE.Group();
         const mat = new THREE.MeshStandardMaterial({ color: p.color, metalness: 0.3, roughness: 0.25 });
         const contactShadow = new THREE.Mesh(
-          new THREE.CircleGeometry(0.35, 24),
-          new THREE.MeshBasicMaterial({
-            color: 0x090d16,
-            transparent: true,
-            opacity: 0.55,
-            depthWrite: false
-          })
+          tokenAssets.geos.contactShadow,
+          tokenAssets.mats.contactShadow
         );
         contactShadow.rotation.x = -Math.PI / 2;
         contactShadow.position.y = 0.002;
 
-        const baseRim = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.285, 0.295, 0.03, 24),
-          new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.5 })
-        );
+        const baseRim = new THREE.Mesh(tokenAssets.geos.baseRim, tokenAssets.mats.baseRim);
         baseRim.position.y = 0.015;
 
-        const base = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.28, 0.15, 20), mat);
+        const base = new THREE.Mesh(tokenAssets.geos.base, mat);
         base.position.y = 0.095;
-        const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.18, 0.4, 20), mat);
+        const stem = new THREE.Mesh(tokenAssets.geos.stem, mat);
         stem.position.y = 0.34;
-        const head = new THREE.Mesh(new THREE.SphereGeometry(0.17, 20, 20), mat);
+        const head = new THREE.Mesh(tokenAssets.geos.head, mat);
         head.position.y = 0.6;
         base.castShadow = stem.castShadow = head.castShadow = true;
         token.add(contactShadow, baseRim, base, stem, head);
@@ -1105,9 +1323,11 @@ class BoardRenderer3D {
         token.userData.activeHop = null;
         this.scene.add(token);
         this.tokenMeshes.set(p.id, token);
+        changed = true;
       } else if (token.userData.mat && token.userData.color !== p.color) {
         token.userData.mat.color.set(p.color);
         token.userData.color = p.color;
+        changed = true;
       }
 
       token.visible = !p.bankrupt;
@@ -1161,10 +1381,18 @@ class BoardRenderer3D {
         }
         token.userData.boardPos = p.pos;
         token.userData.wasInJail = Boolean(p.inJail);
+        changed = true;
       } else if (!token.userData.activeHop && (!token.userData.stepQueue || token.userData.stepQueue.length === 0)) {
-        token.userData.targetPos = new THREE.Vector3(dest.x, 0.37, dest.z);
+        if (Math.hypot(token.position.x - dest.x, token.position.z - dest.z) > 0.02) {
+          token.userData.targetPos = new THREE.Vector3(dest.x, 0.37, dest.z);
+          changed = true;
+        }
       }
     });
+
+    if (changed) {
+      this.requestRender();
+    }
   }
 
   queuePredictedPawnMove(playerId, fromPos, steps, players) {
@@ -1195,6 +1423,7 @@ class BoardRenderer3D {
         steps,
         startedAt: Date.now()
       };
+      this.requestRender();
     }
   }
 
@@ -1230,12 +1459,18 @@ class BoardRenderer3D {
 
   buildCenterCardDecks() {
     const scale = this.getBoardTexScale('deck');
+    const cardW = 2.95;
+    const cardD = 1.92;
+    const cardH = 0.028;
+    const layers = 10;
+
+    // Share one BoxGeometry and one edge material across all 20 stacked card slices
+    this._deckSliceGeo = new THREE.BoxGeometry(cardW, cardH, cardD);
+    this._deckSideMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.55 });
+    this._deckTopMats = [];
+
     const createStack = (isChest) => {
       const group = new THREE.Group();
-      const cardW = 2.95;
-      const cardD = 1.92;
-      const cardH = 0.028;
-      const layers = 10;
 
       // Top card face canvas matching the board deck artwork
       const c = document.createElement('canvas');
@@ -1266,16 +1501,16 @@ class BoardRenderer3D {
       ctx.fillText(isChest ? 'COMMUNITY CHEST' : 'CHANCE', 256, 248);
       const topTex = this.configureHighResTexture(new THREE.CanvasTexture(c));
 
-      const sideMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.55 });
+      const sideMat = this._deckSideMat;
       const topMat = new THREE.MeshStandardMaterial({ map: topTex, roughness: 0.35 });
+      this._deckTopMats.push(topMat);
 
       for (let i = 0; i < layers; i++) {
         const isTop = i === layers - 1;
-        const geo = new THREE.BoxGeometry(cardW, cardH, cardD);
         const mats = isTop
           ? [sideMat, sideMat, topMat, sideMat, sideMat, sideMat]
           : sideMat;
-        const slice = new THREE.Mesh(geo, mats);
+        const slice = new THREE.Mesh(this._deckSliceGeo, mats);
         slice.position.y = i * cardH + cardH * 0.5;
         slice.position.x = (i % 2 === 0 ? 1 : -1) * 0.012;
         slice.rotation.y = ((i - layers * 0.5) * 0.008);
@@ -1303,6 +1538,8 @@ class BoardRenderer3D {
       (n) => new THREE.MeshStandardMaterial({ map: this.createDieFaceTexture(n), roughness: 0.3 })
     );
     const geo = new THREE.BoxGeometry(0.95, 0.95, 0.95);
+    this._diceGeo = geo;
+    this._diceMats = mats;
 
     for (let i = 0; i < 2; i++) {
       const die = new THREE.Mesh(geo, mats);
@@ -1414,6 +1651,7 @@ class BoardRenderer3D {
       progress: 0,
       holdTimer: 0
     };
+    this.requestRender();
   }
 
   getDieFaceRotation(num) {
@@ -1437,6 +1675,7 @@ class BoardRenderer3D {
       progress: 0,
       targets: [this.getDieFaceRotation(1), this.getDieFaceRotation(1)]
     };
+    this.requestRender();
   }
 
   cancelOptimisticDiceRoll() {
@@ -1445,6 +1684,7 @@ class BoardRenderer3D {
         die.position.y = 0.85;
       });
       this.diceAnim = null;
+      this.requestRender();
     }
   }
 
@@ -1458,6 +1698,7 @@ class BoardRenderer3D {
         speed: 2.75,
         targets
       };
+      this.requestRender();
       return;
     }
     this.rollDiceVisual(d1, d2);
@@ -1470,6 +1711,7 @@ class BoardRenderer3D {
       speed: 2.7,
       targets: [this.getDieFaceRotation(d1), this.getDieFaceRotation(d2)]
     };
+    this.requestRender();
   }
 
   updateCamera() {
@@ -1478,6 +1720,7 @@ class BoardRenderer3D {
     this.camera.position.y = this.camTarget.y + radius * Math.cos(phi);
     this.camera.position.z = this.camTarget.z + radius * Math.sin(phi) * Math.sin(theta);
     this.camera.lookAt(this.camTarget);
+    this.requestRender();
   }
 
   computeFullBoardRadius() {
@@ -1512,6 +1755,7 @@ class BoardRenderer3D {
     this.scene.add(mesh);
 
     this._landingGlow = { mesh, geo, mat, age: 0 };
+    this.requestRender();
   }
 
   spawnFloatingCash(tileIndex, deltaAmount) {
@@ -1552,6 +1796,7 @@ class BoardRenderer3D {
 
     if (!this.floatingPopups) this.floatingPopups = [];
     this.floatingPopups.push({ sprite, mat, tex, age: 0 });
+    this.requestRender();
   }
 
   startFollowPawn(playerId) {
@@ -1569,6 +1814,7 @@ class BoardRenderer3D {
     this.followPawnId = playerId;
     this.goalSpherical = null;
     this.goalTarget = null;
+    this.requestRender();
   }
 
   stopFollowPawn(restoreDelayMs = 650) {
@@ -1583,6 +1829,7 @@ class BoardRenderer3D {
         this.goalSpherical = { ...this._savedFollowCam.spherical };
         this.goalTarget = this._savedFollowCam.target.clone();
         this._savedFollowCam = null;
+        this.requestRender();
       }
     }, restoreDelayMs);
   }
@@ -1596,12 +1843,23 @@ class BoardRenderer3D {
       theta: this.camSpherical.theta,
       phi: Math.min(this.camSpherical.phi, 0.58)
     };
+    this.requestRender();
   }
 
   reloadGraphics(recreateContext = true) {
+    if (this._rafId !== null) {
+      cancelAnimationFrame(this._rafId);
+      this._rafId = null;
+    }
     if (this.cardAnim && this.cardAnim.mesh) {
       this.disposeCardAnimMesh(this.cardAnim.mesh);
       this.cardAnim = null;
+    }
+    if (this._outerBoardMesh) {
+      this.scene.remove(this._outerBoardMesh);
+      try { this._outerBoardMesh.geometry?.dispose(); } catch (_) {}
+      try { this._outerBoardMesh.material?.dispose(); } catch (_) {}
+      this._outerBoardMesh = null;
     }
     if (this.centerPlane) {
       this.scene.remove(this.centerPlane);
@@ -1609,6 +1867,14 @@ class BoardRenderer3D {
       this.centerPlane.material?.map?.dispose();
       this.centerPlane.material?.dispose();
       this.centerPlane = null;
+    }
+    if (this._turnIndicatorMesh) {
+      this.scene.remove(this._turnIndicatorMesh);
+      this._turnIndicatorMesh.geometry?.dispose();
+      this._turnIndicatorMesh.material?.map?.dispose();
+      this._turnIndicatorMesh.material?.dispose();
+      this._turnIndicatorMesh = null;
+      this._turnIndicatorCacheKey = null;
     }
     if (this._landingGlow) {
       this.scene.remove(this._landingGlow.mesh);
@@ -1631,11 +1897,63 @@ class BoardRenderer3D {
     this.tileMeshes.forEach((m) => {
       if (m.userData?.topMat?.map) m.userData.topMat.map.dispose();
       if (m.userData?.topMat) m.userData.topMat.dispose();
-      m.geometry?.dispose();
       this.scene.remove(m);
     });
+    if (this._sharedTileGeos) {
+      Object.values(this._sharedTileGeos).forEach((g) => { try { g?.dispose(); } catch (_) {} });
+      this._sharedTileGeos = null;
+    }
+    if (this._sharedTileSideMat) {
+      try { this._sharedTileSideMat.dispose(); } catch (_) {}
+      this._sharedTileSideMat = null;
+    }
+    if (this._sharedBuildingGeos) {
+      Object.values(this._sharedBuildingGeos).forEach((g) => { try { g?.dispose(); } catch (_) {} });
+      this._sharedBuildingGeos = null;
+    }
+    [this._sharedHouseMats, this._sharedHotelMats, this._sharedIndicatorMats, this._sharedTokenMats].forEach((bag) => {
+      if (!bag) return;
+      Object.values(bag).forEach((m) => { try { m?.dispose(); } catch (_) {} });
+    });
+    this._sharedHouseMats = null;
+    this._sharedHotelMats = null;
+    this._sharedIndicatorMats = null;
+    this._sharedTokenMats = null;
+    if (this._sharedTokenGeos) {
+      Object.values(this._sharedTokenGeos).forEach((g) => { try { g?.dispose(); } catch (_) {} });
+      this._sharedTokenGeos = null;
+    }
+    this.tokenMeshes.forEach((t) => {
+      try { t.userData?.mat?.dispose(); } catch (_) {}
+      this.scene.remove(t);
+    });
+    if (this._deckSliceGeo) {
+      try { this._deckSliceGeo.dispose(); } catch (_) {}
+      this._deckSliceGeo = null;
+    }
+    if (this._deckSideMat) {
+      try { this._deckSideMat.dispose(); } catch (_) {}
+      this._deckSideMat = null;
+    }
+    if (Array.isArray(this._deckTopMats)) {
+      this._deckTopMats.forEach((m) => {
+        try { m?.map?.dispose(); } catch (_) {}
+        try { m?.dispose(); } catch (_) {}
+      });
+      this._deckTopMats = [];
+    }
+    if (this._diceGeo) {
+      try { this._diceGeo.dispose(); } catch (_) {}
+      this._diceGeo = null;
+    }
+    if (Array.isArray(this._diceMats)) {
+      this._diceMats.forEach((m) => {
+        try { m?.map?.dispose(); } catch (_) {}
+        try { m?.dispose(); } catch (_) {}
+      });
+      this._diceMats = [];
+    }
     this.buildingGroups.forEach((g) => this.scene.remove(g));
-    this.tokenMeshes.forEach((t) => this.scene.remove(t));
     this.diceMeshes.forEach((d) => this.scene.remove(d));
 
     while (this.scene.children.length > 0) {
@@ -1648,8 +1966,6 @@ class BoardRenderer3D {
     this.buildingGroups = [];
     this.tokenMeshes.clear();
     this.diceMeshes = [];
-    this._sharedHouseMats = null;
-    this._sharedHotelMats = null;
 
     const ctxLost = Boolean(this.renderer?.getContext?.()?.isContextLost?.());
     if (recreateContext || ctxLost) {
@@ -1665,7 +1981,7 @@ class BoardRenderer3D {
     this.buildCenterCardDecks();
     this.buildDice();
     this.resetCamera(false, false);
-    this.renderer.render(this.scene, this.camera);
+    this.requestRender();
     if (typeof this.onGraphicsReloaded === 'function') {
       this.onGraphicsReloaded();
     }
@@ -1679,6 +1995,7 @@ class BoardRenderer3D {
         this._turnIndicatorMesh.material?.map?.dispose();
         this._turnIndicatorMesh.material?.dispose();
         this._turnIndicatorMesh = null;
+        this.requestRender();
       }
       this._turnIndicatorCacheKey = null;
       return;
@@ -1686,7 +2003,10 @@ class BoardRenderer3D {
 
     const cacheKey = `${text}::${colorHex}`;
     if (this._turnIndicatorMesh && this._turnIndicatorCacheKey === cacheKey) {
-      this._turnIndicatorMesh.visible = true;
+      if (!this._turnIndicatorMesh.visible) {
+        this._turnIndicatorMesh.visible = true;
+        this.requestRender();
+      }
       return;
     }
 
@@ -1748,6 +2068,7 @@ class BoardRenderer3D {
     this.scene.add(mesh);
     this._turnIndicatorMesh = mesh;
     this._turnIndicatorCacheKey = cacheKey;
+    this.requestRender();
   }
 
   resetCamera(topDown = false, smooth = true) {
@@ -1761,6 +2082,7 @@ class BoardRenderer3D {
     if (smooth) {
       this.goalSpherical = nextSpherical;
       this.goalTarget = nextTarget;
+      this.requestRender();
     } else {
       this.goalSpherical = null;
       this.goalTarget = null;
@@ -1847,6 +2169,7 @@ class BoardRenderer3D {
           Math.max(-10, Math.min(10, pt.z))
         );
         this.goalSpherical = { radius: 10.5, theta: this.camSpherical.theta, phi: Math.min(this.camSpherical.phi, 0.55) };
+        this.requestRender();
       }
     });
 
@@ -1859,7 +2182,6 @@ class BoardRenderer3D {
       window.addEventListener('mousemove', (e) => {
         this.mouseNDC.x = (e.clientX / window.innerWidth) * 2 - 1;
         this.mouseNDC.y = -(e.clientY / window.innerHeight) * 2 + 1;
-        this._hoverDirty = true;
 
         const dx = e.clientX - this.prevMouse.x;
         const dy = e.clientY - this.prevMouse.y;
@@ -1871,6 +2193,8 @@ class BoardRenderer3D {
           this.updateCamera();
         } else if (this.isPanning) {
           this.panByScreenDelta(dx, dy);
+        } else {
+          this.scheduleHoverCheck();
         }
       });
       window.addEventListener('resize', () => {
@@ -1878,6 +2202,7 @@ class BoardRenderer3D {
         this.camera.updateProjectionMatrix();
         this.renderer.setPixelRatio(this.getTargetPixelRatio());
         this.renderer.setSize(window.innerWidth, window.innerHeight);
+        this.requestRender();
       });
     }
 
@@ -1994,6 +2319,7 @@ class BoardRenderer3D {
                 theta: this.camSpherical.theta,
                 phi: Math.min(this.camSpherical.phi, 0.55)
               };
+              this.requestRender();
             }
           } else if (this.onTileHover) {
             this.raycaster.setFromCamera(this.mouseNDC, this.camera);
@@ -2007,24 +2333,31 @@ class BoardRenderer3D {
         this.touchState.startSingle = null;
         this.touchState.prevDist = 0;
         this.touchState.prevMid = null;
+        if (this.panVelocity.lengthSq() > 0.02 || Math.abs(this.rotVelocity.theta) > 0.0002 || Math.abs(this.rotVelocity.phi) > 0.0002) {
+          this.requestRender();
+        }
       }
     });
   }
 
   animate() {
-    requestAnimationFrame(() => this.animate());
+    this._rafId = null;
+    if (this._isPageHidden) return;
+    this._inAnimate = true;
 
     const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const dt = Math.min(0.05, Math.max(0.001, (nowMs - (this._lastAnimTs || nowMs)) / 1000));
     this._lastAnimTs = nowMs;
     const dt60 = dt * 60;
     const camAlpha = 1 - Math.exp(-8.5 * dt);
+    let keepAnimating = false;
 
     if (!this.touchState?.prevSingle && !this.isDragging && !this.isPanning) {
       const velDecay = Math.pow(0.86, dt60);
       if (this.panVelocity.lengthSq() > 0.02) {
         this.panByScreenDelta(this.panVelocity.x * dt60, this.panVelocity.y * dt60);
         this.panVelocity.multiplyScalar(velDecay);
+        keepAnimating = true;
       } else {
         this.panVelocity.set(0, 0);
       }
@@ -2034,6 +2367,7 @@ class BoardRenderer3D {
         this.rotVelocity.theta *= velDecay;
         this.rotVelocity.phi *= velDecay;
         this.updateCamera();
+        keepAnimating = true;
       }
     }
 
@@ -2048,6 +2382,7 @@ class BoardRenderer3D {
         this.camSpherical.radius += (desiredRadius - this.camSpherical.radius) * camAlpha;
         this.camSpherical.phi += (desiredPhi - this.camSpherical.phi) * camAlpha;
         this.updateCamera();
+        keepAnimating = true;
       }
     } else if (this.goalSpherical && this.goalTarget) {
       this.camSpherical.radius += (this.goalSpherical.radius - this.camSpherical.radius) * camAlpha;
@@ -2065,6 +2400,8 @@ class BoardRenderer3D {
         this.updateCamera();
         this.goalSpherical = null;
         this.goalTarget = null;
+      } else {
+        keepAnimating = true;
       }
     }
 
@@ -2104,12 +2441,18 @@ class BoardRenderer3D {
           if (typeof window !== 'undefined' && window.net && !window.net.isHost && window.sfx?.step) {
             window.sfx.step();
           }
+          if (Array.isArray(token.userData.stepQueue) && token.userData.stepQueue.length > 0) {
+            keepAnimating = true;
+          }
+        } else {
+          keepAnimating = true;
         }
       } else if (token.userData.targetPos) {
         const dist = token.position.distanceTo(token.userData.targetPos);
         if (dist > 0.015) {
           token.position.lerp(token.userData.targetPos, Math.min(1, 1 - Math.exp(-10 * dt)));
           token.position.y = 0.37;
+          keepAnimating = true;
         } else {
           token.position.copy(token.userData.targetPos);
           token.position.y = 0.37;
@@ -2137,6 +2480,8 @@ class BoardRenderer3D {
         });
         if (this.diceAnim.elapsed >= this.diceAnim.maxDuration) {
           this.cancelOptimisticDiceRoll();
+        } else {
+          keepAnimating = true;
         }
       } else {
         this.diceAnim.progress += dt * (this.diceAnim.speed || 2.7);
@@ -2154,6 +2499,7 @@ class BoardRenderer3D {
           }
         });
         if (t >= 1) this.diceAnim = null;
+        else keepAnimating = true;
       }
     }
 
@@ -2167,12 +2513,15 @@ class BoardRenderer3D {
         ca.mesh.position.y += Math.sin(ease * Math.PI) * 2.2;
         ca.mesh.rotation.x = Math.PI * (1 - ease) + 0.38 * ease;
         ca.mesh.rotation.y = (-Math.PI / 4) * (1 - ease);
+        keepAnimating = true;
       } else {
         ca.holdTimer += dt60;
         ca.mesh.position.y = ca.endPos.y + Math.sin(ca.holdTimer * 0.06) * 0.08;
         if (ca.holdTimer > 165) {
           this.disposeCardAnimMesh(ca.mesh);
           this.cardAnim = null;
+        } else {
+          keepAnimating = true;
         }
       }
     }
@@ -2199,6 +2548,8 @@ class BoardRenderer3D {
         this._landingGlow.geo.dispose();
         this._landingGlow.mat.dispose();
         this._landingGlow = null;
+      } else {
+        keepAnimating = true;
       }
     }
 
@@ -2217,9 +2568,18 @@ class BoardRenderer3D {
           this.floatingPopups.splice(i, 1);
         }
       }
+      if (this.floatingPopups.length > 0) {
+        keepAnimating = true;
+      }
     }
 
+    this._needsRender = false;
+    this._inAnimate = false;
     this.renderer.render(this.scene, this.camera);
+
+    if (keepAnimating && !this._isPageHidden && this._rafId === null) {
+      this._rafId = requestAnimationFrame(() => this.animate());
+    }
   }
 }
 

@@ -2927,12 +2927,28 @@ class MonopolyGame {
     }
   }
 
+  buildPropertyVisualMeta() {
+    const ctrl = this.getControlledPlayer();
+    const meta = {};
+    window.BOARD_TILES.forEach((tile, idx) => {
+      if (tile.type !== 'property' || !tile.group) return;
+      const prop = this.state.properties[idx];
+      if (!prop || !prop.ownerId || prop.mortgaged) return;
+      const isMonopoly = this.playerOwnsGroup(prop.ownerId, tile.group);
+      if (!isMonopoly) return;
+      const canBuild = Boolean(ctrl && prop.ownerId === ctrl.id && this.canBuildOnTile(ctrl.id, idx).ok);
+      meta[idx] = { isMonopoly: true, canBuild };
+    });
+    return meta;
+  }
+
   renderAll() {
     this.ensureGraphicsHealthy();
     this.renderer3d.updatePropertyVisuals(
       this.state.properties,
       this.state.players,
-      (tile, prop) => this.calculateRent(tile, prop)
+      (tile, prop) => this.calculateRent(tile, prop),
+      this.buildPropertyVisualMeta()
     );
     this.renderer3d.syncTokens(this.state.players);
     this.renderPlayersHUD();
@@ -3412,7 +3428,9 @@ class MonopolyGame {
     this.renderer3d?.setTurnIndicator?.(statusMsg, active.color || '#38bdf8', true);
 
     const isMyTurn = active.id === ctrl.id && !active.isBot && !this.state.auction && !this.state.isMoving;
-    const ownsAny = window.BOARD_TILES.some((t) => this.state.properties[t.id]?.ownerId === ctrl.id);
+    const ownedCtrlTiles = window.BOARD_TILES.filter((t) => this.state.properties[t.id]?.ownerId === ctrl.id);
+    const ownsAny = ownedCtrlTiles.length > 0;
+    const buildableCount = ownedCtrlTiles.filter((t) => this.canBuildOnTile(ctrl.id, t.id).ok).length;
     const canOwnAuction = isMyTurn && (ownsAny || this.state.pendingBuyTile !== null);
     const inDebt = ctrl.cash < 0;
 
@@ -3429,6 +3447,7 @@ class MonopolyGame {
       this.state.auction ? 1 : 0,
       this.state.pendingBuyTile ?? '',
       ownsAny ? 1 : 0,
+      buildableCount,
       this._pendingActionType || ''
     ].join('|');
 
@@ -3438,12 +3457,16 @@ class MonopolyGame {
     box.dataset.lastActKey = actKey;
     box.innerHTML = '';
 
+    const propsBtnHtml = buildableCount > 0
+      ? `<button id="act-props" class="monopoly-action-btn has-buildable">🏠 Properties <span class="btn-build-badge">Build ${buildableCount}</span></button>`
+      : `<button id="act-props" class="monopoly-action-btn">🏠 Properties</button>`;
+
     if (pendingTile && isMyTurn) {
       const rightActionBtn = this.state.hasRolled
         ? `<button id="act-end" class="monopoly-action-btn" ${inDebt ? 'disabled' : ''}>⌛ End turn</button>`
         : `<button id="act-roll" class="monopoly-action-btn" ${inDebt ? 'disabled' : ''}>🎲 Roll dice</button>`;
       box.innerHTML = `
-        <button id="act-props" class="monopoly-action-btn">🏠 Properties</button>
+        ${propsBtnHtml}
         <button id="act-auction" class="monopoly-action-btn">🔒 Own Auction</button>
         <button id="act-buy-now" class="monopoly-action-btn" ${!canBuyPending ? 'disabled' : ''}>💰 Buy ${this.esc(pendingTile.name)} ($${pendingTile.price})</button>
         ${rightActionBtn}
@@ -3454,7 +3477,7 @@ class MonopolyGame {
         : '⌛ End turn';
 
       box.innerHTML = `
-        <button id="act-props" class="monopoly-action-btn">🏠 Properties</button>
+        ${propsBtnHtml}
         <button id="act-auction" class="monopoly-action-btn" ${!canOwnAuction ? 'disabled' : ''}>🔒 Own Auction</button>
         <button id="act-end" class="monopoly-action-btn" ${!isMyTurn || inDebt ? 'disabled' : ''}>${endLabel}</button>
       `;
@@ -3462,12 +3485,12 @@ class MonopolyGame {
       box.innerHTML = `
         <button id="act-bailout" class="monopoly-action-btn" ${!isMyTurn || ctrl.cash < 50 ? 'disabled' : ''}>💳 Buy out for $50</button>
         <button id="act-pardon" class="monopoly-action-btn dark-variant" ${!isMyTurn || ctrl.pardonCards <= 0 ? 'disabled' : ''}>🎫 Use pardon card</button>
-        <button id="act-props" class="monopoly-action-btn">🏠 Properties</button>
+        ${propsBtnHtml}
         <button id="act-roll" class="monopoly-action-btn" ${!isMyTurn ? 'disabled' : ''}>🎲 Roll dice</button>
       `;
     } else {
       box.innerHTML = `
-        <button id="act-props" class="monopoly-action-btn">🏠 Properties</button>
+        ${propsBtnHtml}
         <button id="act-auction" class="monopoly-action-btn" ${!canOwnAuction ? 'disabled' : ''}>🔒 Own Auction</button>
         <button id="act-roll" class="monopoly-action-btn" ${!isMyTurn ? 'disabled' : ''}>🎲 Roll dice</button>
       `;
@@ -4216,7 +4239,7 @@ class MonopolyGame {
       rSelect.classList.add('hidden');
     }
 
-    const renderPropCards = (ownerId, selectedSet, containerId) => {
+    const renderPropCards = (ownerId, recipientId, selectedSet, recipientOutgoingSet, containerId) => {
       const box = document.getElementById(containerId);
       box.innerHTML = '';
       const tiles = window.BOARD_TILES.filter((t) => {
@@ -4227,13 +4250,46 @@ class MonopolyGame {
 
       tiles.forEach((tile) => {
         const prop = this.state.properties[tile.id] || { houses: 0 };
+        let setTagHtml = '';
+        let completesSet = false;
+
+        if (tile.group) {
+          const groupTiles = this.getGroupTiles(tile.group);
+          const ownerCount = groupTiles.filter((gt) => this.state.properties[gt.id]?.ownerId === ownerId).length;
+          const isOwnerFull = ownerCount === groupTiles.length;
+
+          // Check whether acquiring this tile (plus any currently selected tiles from this owner) completes the set for recipient
+          const recWouldOwnAll = groupTiles.every((gt) => {
+            if (gt.id === tile.id) return true;
+            if (selectedSet.has(gt.id)) return true;
+            return this.state.properties[gt.id]?.ownerId === recipientId && !recipientOutgoingSet.has(gt.id);
+          });
+          completesSet = recWouldOwnAll && !this.playerOwnsGroup(recipientId, tile.group);
+
+          if (completesSet) {
+            setTagHtml = `<span class="set-pill completes">★ Completes Set</span>`;
+          } else if (isOwnerFull) {
+            setTagHtml = `<span class="set-pill full">★ Full Set</span>`;
+          } else {
+            setTagHtml = `<span class="set-pill partial">${ownerCount}/${groupTiles.length}</span>`;
+          }
+        } else if (tile.type === 'railroad' || tile.type === 'utility') {
+          const sameType = window.BOARD_TILES.filter((gt) => gt.type === tile.type);
+          const ownerCount = sameType.filter((gt) => this.state.properties[gt.id]?.ownerId === ownerId).length;
+          setTagHtml = `<span class="set-pill partial">${ownerCount}/${sameType.length}</span>`;
+        }
+
         const card = document.createElement('div');
-        card.className = 'trade-prop-card' + (selectedSet.has(tile.id) ? ' selected' : '');
+        card.className =
+          'trade-prop-card' +
+          (selectedSet.has(tile.id) ? ' selected' : '') +
+          (completesSet ? ' completes-set' : '');
         card.innerHTML = `
           <div class="tp-left">
             <div class="tp-top">
               <span style="display:inline-block;width:12px;height:12px;border-radius:2px;background:${tile.color}"></span>
               <span>${this.esc(tile.name)}</span>
+              ${setTagHtml}
             </div>
             <div class="tp-houses">🏠 ${prop.houses} ${prop.mortgaged ? '• Mortgaged' : ''}</div>
           </div>
@@ -4250,8 +4306,8 @@ class MonopolyGame {
       });
     };
 
-    renderPropCards(leftP.id, d.leftProps, 'tr-left-props');
-    renderPropCards(rightP.id, d.rightProps, 'tr-right-props');
+    renderPropCards(leftP.id, rightP.id, d.leftProps, d.rightProps, 'tr-left-props');
+    renderPropCards(rightP.id, leftP.id, d.rightProps, d.leftProps, 'tr-right-props');
 
     const ctrl = this.getControlledPlayer();
     const footer = document.getElementById('trade-footer-btns');
@@ -4385,13 +4441,23 @@ class MonopolyGame {
       return;
     }
 
-    const filtered = owned.filter((t) => {
-      const p = this.state.properties[t.id];
-      const hasFullSet = Boolean(t.group && this.playerOwnsGroup(ctrl.id, t.group));
-      if (activeFilter === 'set') return hasFullSet;
-      if (activeFilter === 'mortgaged') return Boolean(p?.mortgaged);
-      return true;
-    });
+    const filtered = owned
+      .filter((t) => {
+        const p = this.state.properties[t.id];
+        const hasFullSet = Boolean(t.group && this.playerOwnsGroup(ctrl.id, t.group));
+        if (activeFilter === 'set') return hasFullSet;
+        if (activeFilter === 'mortgaged') return Boolean(p?.mortgaged);
+        return true;
+      })
+      .sort((a, b) => {
+        const aBuild = this.canBuildOnTile(ctrl.id, a.id).ok ? 1 : 0;
+        const bBuild = this.canBuildOnTile(ctrl.id, b.id).ok ? 1 : 0;
+        if (bBuild !== aBuild) return bBuild - aBuild;
+        const aSet = a.group && this.playerOwnsGroup(ctrl.id, a.group) ? 1 : 0;
+        const bSet = b.group && this.playerOwnsGroup(ctrl.id, b.group) ? 1 : 0;
+        if (bSet !== aSet) return bSet - aSet;
+        return a.id - b.id;
+      });
 
     if (filtered.length === 0) {
       list.innerHTML = '<p class="muted">No properties match this filter.</p>';
@@ -4411,11 +4477,22 @@ class MonopolyGame {
           ? tile.rent[prop.houses + 1]
           : null;
 
-      const setBadge = tile.group
-        ? ownsSet
-          ? '✓ Set'
-          : `${this.getGroupTiles(tile.group).filter((gt) => this.state.properties[gt.id]?.ownerId === ctrl.id).length}/${this.getGroupTiles(tile.group).length}`
-        : tile.type.toUpperCase();
+      let setBadgeHtml = '';
+      if (tile.group) {
+        const grp = this.getGroupTiles(tile.group);
+        const ownedInGrp = grp.filter((gt) => this.state.properties[gt.id]?.ownerId === ctrl.id).length;
+        if (ownsSet && buildCheck.ok) {
+          setBadgeHtml = `<span class="set-pill completes">★ Ready to Build</span>`;
+        } else if (ownsSet) {
+          setBadgeHtml = `<span class="set-pill full">★ Monopoly</span>`;
+        } else {
+          setBadgeHtml = `<span class="set-pill partial">${ownedInGrp}/${grp.length}</span>`;
+        }
+      } else {
+        const sameType = window.BOARD_TILES.filter((gt) => gt.type === tile.type);
+        const ownedSame = sameType.filter((gt) => this.state.properties[gt.id]?.ownerId === ctrl.id).length;
+        setBadgeHtml = `<span class="set-pill partial">${ownedSame}/${sameType.length}</span>`;
+      }
 
       const hintText = !buildCheck.ok && ownsSet && prop.houses < 5
         ? buildCheck.reason
@@ -4426,11 +4503,14 @@ class MonopolyGame {
         : '';
 
       const item = document.createElement('div');
-      item.className = 'manage-item';
+      item.className =
+        'manage-item' +
+        (ownsSet && !prop.mortgaged ? ' is-monopoly' : '') +
+        (buildCheck.ok ? ' can-build' : '');
       item.style.borderTop = `3px solid ${tile.color}`;
       item.innerHTML = `
-        <div style="display:flex;justify-content:space-between;align-items:center;font-weight:700;font-size:0.85rem;">
-          <span>${this.esc(tile.name)} <span class="muted" style="font-size:0.7rem;">(${this.esc(setBadge)})</span></span>
+        <div style="display:flex;justify-content:space-between;align-items:center;font-weight:700;font-size:0.85rem;gap:6px;">
+          <span style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">${this.esc(tile.name)} ${setBadgeHtml}</span>
           <span>${prop.mortgaged ? 'Mortgaged' : prop.houses === 5 ? '🏨 Hotel' : `🏠 ${prop.houses}`}</span>
         </div>
         <div class="manage-rent-meta">
@@ -4541,7 +4621,23 @@ class MonopolyGame {
       document.getElementById('insp-house-cost').textContent = tile.houseCost ? `$ ${tile.houseCost}` : '-';
       document.getElementById('insp-hotel-cost').textContent = tile.houseCost ? `$ ${tile.houseCost}` : '-';
       document.getElementById('insp-rows').innerHTML = this.buildRentTableHTML(tile);
-      document.getElementById('insp-owner').textContent = owner ? `Owner: ${owner.name}` : 'Unowned';
+      let ownerSummary = 'Unowned';
+      if (owner) {
+        let setSuffix = '';
+        if (tile.group) {
+          const grp = this.getGroupTiles(tile.group);
+          const cnt = grp.filter((gt) => this.state.properties[gt.id]?.ownerId === owner.id).length;
+          if (cnt === grp.length) {
+            const ctrl = this.getControlledPlayer();
+            const canBuildHere = ctrl && ctrl.id === owner.id && this.canBuildOnTile(ctrl.id, idx).ok;
+            setSuffix = canBuildHere ? ' • ★ Ready to Build' : ' • ★ Full Set';
+          } else {
+            setSuffix = ` • Set ${cnt}/${grp.length}`;
+          }
+        }
+        ownerSummary = `Owner: ${owner.name}${prop?.mortgaged ? ' (Mortgaged)' : setSuffix}`;
+      }
+      document.getElementById('insp-owner').textContent = ownerSummary;
       card.classList.remove('hidden');
     };
 
