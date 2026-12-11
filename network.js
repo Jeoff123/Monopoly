@@ -19,8 +19,6 @@ class NetworkManager {
     this.heartbeatTimer = null;
     this.failoverTimer = null;
     this.lastHostHeardAt = Date.now();
-    this.hostEpoch = 1;
-    this.hostPingTimer = null;
     this.failoverInFlight = false;
     this.pushInFlight = false;
     this.queuedStatePush = null;
@@ -161,63 +159,33 @@ class NetworkManager {
         }
       } catch (_) {}
     }
-    if (!this.roomId) {
-      this.roomId = this.generateCode();
-    }
     this.initBroadcastChannel();
-    if (!joinRoom) {
-      this.isHost = true;
-      this.startHostPingLoop();
-    }
-    this.updateStatus(
-      joinRoom
-        ? `Joining Room (${this.roomId})...`
-        : `Room Ready (${this.roomId}) — Device & Peer Sync`
-    );
 
     // Pure device-to-device sync (WebRTC + BroadcastChannel + localStorage device snapshots; no Supabase required)
 
     if (typeof Peer === 'undefined') {
-      this.updateStatus(`Room Ready (${this.roomId}) — Local & Multi-Tab Sync`);
+      if (!this.serverAvailable) {
+        this.updateStatus('Offline / Local & Multi-Tab mode ready');
+      }
       return;
     }
 
     const desiredId = joinRoom ? undefined : this.roomId;
-    try {
-      this.peer = new Peer(desiredId, { debug: 0 });
-    } catch (_) {
-      this.peer = null;
-      this.updateStatus(`Room Ready (${this.roomId}) — Local & Multi-Tab Sync`);
-      return;
-    }
-
-    let peerOpened = false;
-    const peerOpenTimeout = setTimeout(() => {
-      if (peerOpened) return;
-      if (this.pendingJoinRoom) {
-        const target = this.pendingJoinRoom;
-        this.pendingJoinRoom = null;
-        this.updateStatus(`Room (${target}) Ready — Broadcast & Local Sync`);
-      } else {
-        if (!this.roomId) this.roomId = this.generateCode();
-        this.isHost = true;
-        this.startHostPingLoop();
-        this.updateStatus(`Room Ready (${this.roomId}) — Broadcast & Local Sync`);
-      }
-    }, 1500);
+    this.peer = new Peer(desiredId, { debug: 1 });
 
     this.peer.on('open', (id) => {
-      peerOpened = true;
-      clearTimeout(peerOpenTimeout);
       if (this.onPeerOpen) this.onPeerOpen(id);
       if (!this.pendingJoinRoom) {
         if (!this.serverAvailable && id) {
-          this.roomId = String(id).toUpperCase();
+          this.roomId = id;
           this.initBroadcastChannel();
         }
         this.isHost = true;
-        this.startHostPingLoop();
-        this.updateStatus(`P2P Room Ready (${this.roomId}) — Share link to play online`);
+        this.updateStatus(
+          this.serverAvailable
+            ? `Cloud Room (${this.roomId}) — ${this.rtSubscribed ? 'Realtime WS' : 'Supabase'} Live`
+            : `P2P Room Ready (${this.roomId}) — Share link to play online`
+        );
       } else {
         const target = this.pendingJoinRoom;
         this.pendingJoinRoom = null;
@@ -227,20 +195,10 @@ class NetworkManager {
 
     this.peer.on('connection', (conn) => this.setupConnection(conn));
     this.peer.on('error', (err) => {
-      clearTimeout(peerOpenTimeout);
-      if (err?.type === 'unavailable-id' && !joinRoom) {
-        this.roomId = this.generateCode();
-        this.initBroadcastChannel();
-      }
-      if (this.pendingJoinRoom) {
-        const target = this.pendingJoinRoom;
-        this.pendingJoinRoom = null;
-        this.updateStatus(`Room (${target}) — Broadcast & Local Sync (${err?.type || 'peer fallback'})`);
+      if (this.serverAvailable) {
+        this.updateStatus(`Cloud Room (${this.roomId}) — ${this.rtSubscribed ? 'Realtime WS' : 'Supabase'} Connected`);
       } else {
-        if (!this.roomId) this.roomId = this.generateCode();
-        this.isHost = true;
-        this.startHostPingLoop();
-        this.updateStatus(`Room Ready (${this.roomId}) — Local & Multi-Tab Sync`);
+        this.updateStatus(`P2P Notice: ${err.type} (Local & Multi-Tab ready)`);
       }
     });
   }
@@ -273,16 +231,6 @@ class NetworkManager {
       this.heartbeatTimer = null;
     }
   }
-
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') {
-        if (!this.isHost && this.hostConn && this.hostConn.open) {
-          this.lastHostHeardAt = Date.now();
-        } else if (this.isHost) {
-          this.startHostPingLoop();
-        }
-      }
-    });
 
   startHostFailoverMonitor() {
     if (this.failoverTimer) clearInterval(this.failoverTimer);
@@ -321,7 +269,6 @@ class NetworkManager {
     if (this.isHost || this.failoverInFlight || !this.roomId) return;
     this.failoverInFlight = true;
     try {
-      this.hostEpoch = Number(this.hostEpoch || 1) + 1;
       this.isHost = true;
       this.hostConn = null;
       this.lastHostHeardAt = Date.now();
@@ -329,17 +276,10 @@ class NetworkManager {
         localStorage.setItem('monopoly_active_host_room', this.roomId);
       } catch (_) {}
 
-      this.startHostPingLoop();
-      this.updateStatus(`Device Takeover Active (${this.roomId}) — Epoch #${this.hostEpoch}`);
+      this.updateStatus(`Device Takeover Active (${this.roomId}) — Local Peer Sync`);
 
       if (typeof this.onHostMigrated === 'function') {
         this.onHostMigrated(null, deviceStateSnapshot);
-      }
-
-      const activeSnap = window.game?.state || deviceStateSnapshot;
-      this.broadcast({ type: 'HOST_CLAIMED', epoch: this.hostEpoch });
-      if (activeSnap) {
-        this.broadcast({ type: 'STATE_SYNC', payload: activeSnap });
       }
     } catch (_) {
     } finally {
@@ -425,46 +365,11 @@ class NetworkManager {
     });
   }
 
-  startHostPingLoop() {
-    if (this.hostPingTimer) clearInterval(this.hostPingTimer);
-    this.hostPingTimer = setInterval(() => {
-      if (!this.isHost || !this.roomId) return;
-      const st = window.game?.state;
-      if (!st || !st.started || st.gameOver) return;
-      this.broadcast({
-        type: 'HOST_PING',
-        epoch: this.hostEpoch,
-        sentAt: Date.now()
-      });
-    }, 1000);
-  }
-
   handleMessage(msg, senderId) {
     if (!msg || typeof msg !== 'object' || !msg.type) return;
-    if (msg.type === 'HOST_PING' && !this.isHost) {
-      const incomingEpoch = Number(msg.epoch || 1);
-      if (incomingEpoch >= this.hostEpoch) {
-        this.hostEpoch = incomingEpoch;
-        this.lastHostHeardAt = Date.now();
-      }
-      return;
-    }
-    if (msg.type === 'HOST_CLAIMED' && !this.isHost) {
-      const claimedEpoch = Number(msg.epoch || 0);
-      if (claimedEpoch > this.hostEpoch) {
-        this.hostEpoch = claimedEpoch;
-        this.lastHostHeardAt = Date.now();
-        this.updateStatus(`Host Switched (${this.roomId}) — Epoch #${this.hostEpoch}`);
-      }
-      return;
-    }
     if (msg.type === 'STATE_SYNC' && !this.isHost) {
-      const incomingEpoch = Number(msg.epoch || this.hostEpoch || 1);
-      if (incomingEpoch >= this.hostEpoch) {
-        this.hostEpoch = incomingEpoch;
-        this.lastHostHeardAt = Date.now();
-        if (this.onStateReceived) this.onStateReceived(msg.payload);
-      }
+      this.lastHostHeardAt = Date.now();
+      if (this.onStateReceived) this.onStateReceived(msg.payload);
     } else if (msg.type === 'CLIENT_ACTION' && this.isHost) {
       if (!senderId) return;
       this.dispatchIncomingAction(msg.payload, senderId);
@@ -472,12 +377,10 @@ class NetworkManager {
   }
 
   broadcast(data, excludePeer = null) {
-    const outgoing = data?.type === 'STATE_SYNC' ? { ...data, epoch: this.hostEpoch } : data;
     this.connections.forEach((conn, peerId) => {
-      if (peerId !== excludePeer && conn.open) conn.send(outgoing);
+      if (peerId !== excludePeer && conn.open) conn.send(data);
     });
-    const stamped = data?.type === 'STATE_SYNC' ? { ...data, epoch: this.hostEpoch } : data;
-    if (this.bc) this.bc.postMessage(stamped);
+    if (this.bc) this.bc.postMessage(data);
     if (this.rtChannel && this.rtSubscribed && data?.type === 'STATE_SYNC') {
       this.rtChannel.send({
         type: 'broadcast',
