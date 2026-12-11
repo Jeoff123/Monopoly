@@ -31,12 +31,6 @@ class BoardRenderer3D {
     this.tileCoords = [];
     this.ownerStrips = [];
     this.buildingGroups = [];
-    this.dangerGroup = new THREE.Group();
-    this.scene.add(this.dangerGroup);
-    this._sharedDangerGeos = null;
-    this._sharedDangerMats = null;
-    this._dangerBadgeSprites = [];
-    this._lastDangerKey = '';
     this.tokenMeshes = new Map();
     this.diceMeshes = [];
     this._turnIndicatorMesh = null;
@@ -1256,206 +1250,6 @@ class BoardRenderer3D {
     }
   }
 
-  createBorderFrameGeometry(width, depth, thickness = 0.12) {
-    const hw = width * 0.5;
-    const hd = depth * 0.5;
-    const ihw = Math.max(0.05, hw - thickness);
-    const ihd = Math.max(0.05, hd - thickness);
-    const shape = new THREE.Shape();
-    shape.moveTo(-hw, -hd);
-    shape.lineTo(hw, -hd);
-    shape.lineTo(hw, hd);
-    shape.lineTo(-hw, hd);
-    shape.closePath();
-
-    const hole = new THREE.Path();
-    hole.moveTo(-ihw, -ihd);
-    hole.lineTo(ihw, -ihd);
-    hole.lineTo(ihw, ihd);
-    hole.lineTo(-ihw, ihd);
-    hole.closePath();
-    shape.holes.push(hole);
-
-    const geo = new THREE.ShapeGeometry(shape);
-    geo.rotateX(-Math.PI / 2);
-    return geo;
-  }
-
-  getSharedDangerAssets() {
-    if (!this._sharedDangerGeos) {
-      const C = 2.24;
-      const W = 1.50;
-      const fillCorner = new THREE.PlaneGeometry(C, C);
-      fillCorner.rotateX(-Math.PI / 2);
-      const fillHoriz = new THREE.PlaneGeometry(W, C);
-      fillHoriz.rotateX(-Math.PI / 2);
-      const fillVert = new THREE.PlaneGeometry(C, W);
-      fillVert.rotateX(-Math.PI / 2);
-
-      this._sharedDangerGeos = {
-        fillCorner,
-        fillHoriz,
-        fillVert,
-        frameCorner: this.createBorderFrameGeometry(C, C, 0.13),
-        frameHoriz: this.createBorderFrameGeometry(W, C, 0.115),
-        frameVert: this.createBorderFrameGeometry(C, W, 0.115)
-      };
-    }
-    if (!this._sharedDangerMats) {
-      const makeFill = (color, opacity) => new THREE.MeshBasicMaterial({
-        color,
-        transparent: true,
-        opacity,
-        depthWrite: false,
-        polygonOffset: true,
-        polygonOffsetFactor: -2,
-        polygonOffsetUnits: -2
-      });
-      const makeFrame = (color, opacity) => new THREE.MeshBasicMaterial({
-        color,
-        transparent: true,
-        opacity,
-        depthWrite: false,
-        polygonOffset: true,
-        polygonOffsetFactor: -3,
-        polygonOffsetUnits: -3
-      });
-      this._sharedDangerMats = {
-        criticalFill: makeFill(0xef4444, 0.28),
-        criticalFrame: makeFrame(0xf87171, 0.94),
-        highFill: makeFill(0xf97316, 0.22),
-        highFrame: makeFrame(0xfb923c, 0.88),
-        warnFill: makeFill(0xf59e0b, 0.16),
-        warnFrame: makeFrame(0xfbbf24, 0.78)
-      };
-    }
-    return { geos: this._sharedDangerGeos, mats: this._sharedDangerMats };
-  }
-
-  createDangerBadgeSprite(item) {
-    const canvas = document.createElement('canvas');
-    canvas.width = 320;
-    canvas.height = 112;
-    const ctx = canvas.getContext('2d');
-
-    const bg = item.severity === 'critical'
-      ? 'rgba(127, 29, 29, 0.94)'
-      : item.severity === 'high'
-        ? 'rgba(124, 45, 18, 0.94)'
-        : 'rgba(113, 63, 18, 0.92)';
-    const border = item.severity === 'critical'
-      ? '#f87171'
-      : item.severity === 'high'
-        ? '#fb923c'
-        : '#facc15';
-    const accent = item.severity === 'critical' ? '#fecaca' : '#fef08a';
-
-    const r = 22;
-    ctx.beginPath();
-    ctx.moveTo(10 + r, 10);
-    ctx.lineTo(310 - r, 10);
-    ctx.quadraticCurveTo(310, 10, 310, 10 + r);
-    ctx.lineTo(310, 102 - r);
-    ctx.quadraticCurveTo(310, 102, 310 - r, 102);
-    ctx.lineTo(10 + r, 102);
-    ctx.quadraticCurveTo(10, 102, 10, 102 - r);
-    ctx.lineTo(10, 10 + r);
-    ctx.quadraticCurveTo(10, 10, 10 + r, 10);
-    ctx.closePath();
-    ctx.fillStyle = bg;
-    ctx.fill();
-    ctx.lineWidth = 6;
-    ctx.strokeStyle = border;
-    ctx.stroke();
-
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '900 38px Inter, Arial, sans-serif';
-    const topLabel = item.isJailTrap ? `🎲 ${item.steps}  JAIL` : `🎲 ${item.steps}  -$${item.rent}`;
-    ctx.fillText(topLabel, 160, 44, 276);
-
-    ctx.fillStyle = accent;
-    ctx.font = '800 24px Inter, Arial, sans-serif';
-    const subLabel = item.isLethal ? `${item.pct}% • LETHAL` : `${item.pct}% ODDS`;
-    ctx.fillText(subLabel, 160, 80, 276);
-
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.needsUpdate = true;
-    const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
-    const sprite = new THREE.Sprite(mat);
-    sprite.renderOrder = 18;
-    sprite.scale.set(1.55, 0.54, 1);
-    return { sprite, tex, mat };
-  }
-
-  clearDangerZones() {
-    if (Array.isArray(this._dangerBadgeSprites)) {
-      this._dangerBadgeSprites.forEach((b) => {
-        try { b.tex?.dispose(); } catch (_) {}
-        try { b.mat?.dispose(); } catch (_) {}
-      });
-      this._dangerBadgeSprites = [];
-    }
-    if (this.dangerGroup) {
-      while (this.dangerGroup.children.length > 0) {
-        this.dangerGroup.remove(this.dangerGroup.children[0]);
-      }
-    }
-  }
-
-  updateDangerZones(dangerItems = []) {
-    if (!this.dangerGroup) return;
-    const list = Array.isArray(dangerItems) ? dangerItems : [];
-    const key = list.map((d) => `${d.tileId}:${d.steps}:${d.rent}:${d.pct}:${d.severity}:${d.isLethal ? 1 : 0}:${d.isJailTrap ? 1 : 0}`).join('|');
-    if (this._lastDangerKey === key) return;
-    this._lastDangerKey = key;
-
-    this.clearDangerZones();
-    if (list.length === 0) {
-      this.requestRender();
-      return;
-    }
-
-    const { geos, mats } = this.getSharedDangerAssets();
-    list.forEach((item) => {
-      const layout = this.tileCoords[item.tileId];
-      if (!layout) return;
-
-      const isVert = !layout.isCorner && (layout.side === 1 || layout.side === 3);
-      const fillGeo = layout.isCorner ? geos.fillCorner : isVert ? geos.fillVert : geos.fillHoriz;
-      const frameGeo = layout.isCorner ? geos.frameCorner : isVert ? geos.frameVert : geos.frameHoriz;
-      const fillMat = item.severity === 'critical'
-        ? mats.criticalFill
-        : item.severity === 'high'
-          ? mats.highFill
-          : mats.warnFill;
-      const frameMat = item.severity === 'critical'
-        ? mats.criticalFrame
-        : item.severity === 'high'
-          ? mats.highFrame
-          : mats.warnFrame;
-
-      const fillMesh = new THREE.Mesh(fillGeo, fillMat);
-      fillMesh.position.set(layout.x, 0.382, layout.z);
-      fillMesh.renderOrder = 6;
-      this.dangerGroup.add(fillMesh);
-
-      const frameMesh = new THREE.Mesh(frameGeo, frameMat);
-      frameMesh.position.set(layout.x, 0.388, layout.z);
-      frameMesh.renderOrder = 7;
-      this.dangerGroup.add(frameMesh);
-
-      const badge = this.createDangerBadgeSprite(item);
-      badge.sprite.position.set(layout.x, item.hasHotel ? 1.15 : item.hasHouses ? 1.02 : 0.88, layout.z);
-      this.dangerGroup.add(badge.sprite);
-      this._dangerBadgeSprites.push(badge);
-    });
-
-    this.requestRender();
-  }
-
   getTokenSlotCoords(pos, inJail, idx, totalPlayers) {
     const coord = this.tileCoords[pos] || { x: 0, z: 0 };
     if (pos === 10) {
@@ -2052,18 +1846,6 @@ class BoardRenderer3D {
     this.requestRender();
   }
 
-  focusOnTile(tileId) {
-    const coord = this.tileCoords[tileId];
-    if (!coord) return;
-    this.goalTarget = new THREE.Vector3(coord.x, 0, coord.z);
-    this.goalSpherical = {
-      radius: 14.5,
-      theta: this.camSpherical.theta,
-      phi: Math.min(this.camSpherical.phi, 0.58)
-    };
-    this.requestRender();
-  }
-
   reloadGraphics(recreateContext = true) {
     if (this._rafId !== null) {
       cancelAnimationFrame(this._rafId);
@@ -2111,22 +1893,6 @@ class BoardRenderer3D {
     this.diceAnim = null;
     this.followPawnId = null;
     this._savedFollowCam = null;
-
-    this.clearDangerZones();
-    this._lastDangerKey = '';
-    if (this._sharedDangerGeos) {
-      Object.values(this._sharedDangerGeos).forEach((g) => { try { g?.dispose(); } catch (_) {} });
-      this._sharedDangerGeos = null;
-    }
-    if (this._sharedDangerMats) {
-      Object.values(this._sharedDangerMats).forEach((m) => { try { m?.dispose(); } catch (_) {} });
-      this._sharedDangerMats = null;
-    }
-    if (this.dangerGroup) {
-      this.scene.remove(this.dangerGroup);
-      this.dangerGroup = new THREE.Group();
-      this.scene.add(this.dangerGroup);
-    }
 
     this.tileMeshes.forEach((m) => {
       if (m.userData?.topMat?.map) m.userData.topMat.map.dispose();

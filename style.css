@@ -192,42 +192,7 @@ body {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  width: 374px;
-}
-
-.hud-standings-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 2px 4px 2px 122px;
-  gap: 8px;
-}
-
-.hud-standings-title {
-  font-size: 0.62rem;
-  font-weight: 800;
-  letter-spacing: 0.08em;
-  color: rgba(226, 232, 240, 0.72);
-  text-transform: uppercase;
-}
-
-.hud-sort-toggle {
-  background: rgba(15, 23, 42, 0.78);
-  border: 1px solid rgba(148, 163, 184, 0.28);
-  color: #e2e8f0;
-  font-size: 0.62rem;
-  font-weight: 700;
-  padding: 2px 7px;
-  border-radius: 4px;
-  cursor: pointer;
-  line-height: 1.3;
-  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
-}
-
-.hud-sort-toggle:hover {
-  border-color: rgba(56, 189, 248, 0.65);
-  color: #38bdf8;
-  background: rgba(15, 23, 42, 0.94);
+  width: 350px;
 }
 
 .monopoly-player-row {
@@ -261,7 +226,6 @@ body {
   font-size: 0.88rem;
   font-weight: 700;
   color: #f8fafc;
-  font-variant-numeric: tabular-nums;
 }
 
 .p-cash-val.negative {
@@ -286,30 +250,17 @@ body {
 
 .p-card-box {
   flex: 1;
-  min-width: 0;
   background: rgba(24, 28, 38, 0.92);
-  border-radius: 5px;
+  border-radius: 4px;
   padding: 6px 10px;
   display: flex;
   align-items: center;
   gap: 10px;
   border: 1px solid rgba(255, 255, 255, 0.06);
-  transition: border-color 0.2s ease, box-shadow 0.2s ease;
-}
-
-.p-card-box.is-leader {
-  border-color: rgba(250, 204, 21, 0.45);
-  background: linear-gradient(135deg, rgba(36, 33, 24, 0.94), rgba(24, 28, 38, 0.94));
-  box-shadow: 0 0 12px rgba(250, 204, 21, 0.14);
 }
 
 .p-card-box.active-turn {
-  border-color: rgba(56, 189, 248, 0.65);
-  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.45), 0 0 12px rgba(56, 189, 248, 0.18);
-}
-
-.p-card-box.is-leader.active-turn {
-  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.55), 0 0 14px rgba(250, 204, 21, 0.22);
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.55);
 }
 
 .p-card-box.bankrupt {
@@ -318,7 +269,6 @@ body {
 
 .p-details {
   flex: 1;
-  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 3px;
@@ -327,90 +277,13 @@ body {
 .p-top-line {
   display: flex;
   justify-content: space-between;
-  align-items: center;
-  gap: 6px;
-}
-
-.p-name-group {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  min-width: 0;
-  flex: 1;
-}
-
-.p-rank-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 0.62rem;
-  font-weight: 800;
-  padding: 1px 5px;
-  border-radius: 3px;
-  line-height: 1.25;
-  flex-shrink: 0;
-  letter-spacing: 0.02em;
-  font-variant-numeric: tabular-nums;
-}
-
-.p-rank-badge.rank-1 {
-  background: rgba(250, 204, 21, 0.18);
-  color: #fde047;
-  border: 1px solid rgba(250, 204, 21, 0.48);
-}
-
-.p-rank-badge.rank-2 {
-  background: rgba(203, 213, 225, 0.14);
-  color: #e2e8f0;
-  border: 1px solid rgba(203, 213, 225, 0.34);
-}
-
-.p-rank-badge.rank-3 {
-  background: rgba(217, 119, 6, 0.18);
-  color: #fdba74;
-  border: 1px solid rgba(217, 119, 6, 0.4);
-}
-
-.p-rank-badge.rank-other {
-  background: rgba(100, 116, 139, 0.16);
-  color: #94a3b8;
-  border: 1px solid rgba(100, 116, 139, 0.28);
-}
-
-.p-rank-badge.rank-out {
-  background: rgba(239, 68, 68, 0.16);
-  color: #fca5a5;
-  border: 1px solid rgba(239, 68, 68, 0.36);
+  align-items: baseline;
 }
 
 .p-username {
-  font-size: 0.88rem;
+  font-size: 0.92rem;
   font-weight: 700;
   color: #ffffff;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.p-nw-val {
-  font-size: 0.72rem;
-  font-weight: 800;
-  color: #fde68a;
-  white-space: nowrap;
-  flex-shrink: 0;
-  font-variant-numeric: tabular-nums;
-}
-
-.p-nw-val.negative {
-  color: #f87171;
-}
-
-.p-nw-lbl {
-  font-size: 0.58rem;
-  font-weight: 700;
-  color: #94a3b8;
-  letter-spacing: 0.04em;
-  margin-right: 1px;
 }
 
 .p-level {
@@ -424,67 +297,25 @@ body {
 }
 
 .p-status-line {
-  font-size: 0.69rem;
+  font-size: 0.72rem;
   color: #cbd5e1;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-}
-
-.p-role-wrap {
-  display: inline-flex;
-  align-items: center;
   gap: 5px;
-  white-space: nowrap;
-}
-
-.p-turn-tag {
-  color: #38bdf8;
-  letter-spacing: 0.04em;
-  font-size: 0.65rem;
-}
-
-.p-asset-meta {
-  font-size: 0.66rem;
-  color: #94a3b8;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.p-set-tag {
-  color: #facc15;
-  font-weight: 700;
 }
 
 .status-dot {
-  width: 7px;
-  height: 7px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
   background: #4ade80;
-  flex-shrink: 0;
 }
 
-.status-dot.is-turn {
-  background: #38bdf8;
-  box-shadow: 0 0 6px rgba(56, 189, 248, 0.85);
-}
-
-.p-underline,
-.p-worth-bar {
-  height: 3px;
+.p-underline {
+  height: 2px;
   width: 100%;
-  background: rgba(255, 255, 255, 0.1);
-  border-radius: 999px;
-  margin-top: 2px;
-  overflow: hidden;
-}
-
-.p-worth-fill {
-  height: 100%;
-  border-radius: 999px;
-  transition: width 0.35s ease;
+  background: rgba(255, 255, 255, 0.12);
+  margin-top: 3px;
 }
 
 /* Bottom-Left Action Buttons (Stacked vertically on every device) */
@@ -532,160 +363,6 @@ body {
 .monopoly-action-btn.dark-variant {
   background: rgba(34, 40, 52, 0.94);
   border: 1px solid var(--border-subtle);
-}
-
-/* Danger-Zone Roll Odds Preview Card */
-.roll-odds-card {
-  width: 100%;
-  background: rgba(18, 22, 32, 0.94);
-  border: 1px solid rgba(251, 146, 60, 0.35);
-  border-radius: 5px;
-  padding: 7px 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.42);
-}
-
-.roll-odds-card.risk-lethal {
-  border-color: rgba(248, 113, 113, 0.72);
-  background: linear-gradient(155deg, rgba(46, 16, 22, 0.96), rgba(18, 22, 32, 0.95));
-  box-shadow: 0 0 14px rgba(239, 68, 68, 0.24);
-}
-
-.roll-odds-card.risk-high {
-  border-color: rgba(251, 146, 60, 0.62);
-  background: linear-gradient(155deg, rgba(42, 22, 16, 0.95), rgba(18, 22, 32, 0.95));
-}
-
-.roll-odds-card.risk-moderate,
-.roll-odds-card.risk-low {
-  border-color: rgba(250, 204, 21, 0.36);
-}
-
-.roll-odds-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-}
-
-.roll-odds-title {
-  font-size: 0.6rem;
-  font-weight: 800;
-  letter-spacing: 0.06em;
-  color: #e2e8f0;
-  text-transform: uppercase;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.roll-odds-right {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
-}
-
-.roll-odds-pill {
-  font-size: 0.58rem;
-  font-weight: 800;
-  padding: 1px 5px;
-  border-radius: 3px;
-  letter-spacing: 0.03em;
-  font-variant-numeric: tabular-nums;
-  background: rgba(250, 204, 21, 0.16);
-  color: #fde047;
-  border: 1px solid rgba(250, 204, 21, 0.38);
-}
-
-.roll-odds-card.risk-high .roll-odds-pill {
-  background: rgba(249, 115, 22, 0.2);
-  color: #fdba74;
-  border-color: rgba(251, 146, 60, 0.52);
-}
-
-.roll-odds-card.risk-lethal .roll-odds-pill {
-  background: rgba(239, 68, 68, 0.24);
-  color: #fecaca;
-  border-color: rgba(248, 113, 113, 0.62);
-}
-
-.roll-odds-eye {
-  background: rgba(30, 41, 59, 0.9);
-  border: 1px solid rgba(148, 163, 184, 0.3);
-  color: #cbd5e1;
-  font-size: 0.55rem;
-  font-weight: 800;
-  padding: 1px 4px;
-  border-radius: 3px;
-  cursor: pointer;
-  line-height: 1.3;
-}
-
-.roll-odds-eye:hover {
-  border-color: #38bdf8;
-  color: #38bdf8;
-}
-
-.roll-odds-eye.is-off {
-  opacity: 0.58;
-  color: #94a3b8;
-}
-
-.roll-odds-sub {
-  font-size: 0.65rem;
-  font-weight: 600;
-  color: #cbd5e1;
-  font-variant-numeric: tabular-nums;
-}
-
-.roll-odds-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-
-.danger-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 2px 5px;
-  border-radius: 3px;
-  font-size: 0.62rem;
-  font-weight: 700;
-  cursor: pointer;
-  font-variant-numeric: tabular-nums;
-  border: 1px solid rgba(250, 204, 21, 0.35);
-  background: rgba(113, 63, 18, 0.42);
-  color: #fef08a;
-  transition: transform 0.12s ease, border-color 0.15s ease;
-}
-
-.danger-chip:hover {
-  transform: translateY(-1px);
-  border-color: #ffffff;
-}
-
-.danger-chip.sev-high {
-  background: rgba(124, 45, 18, 0.56);
-  border-color: rgba(251, 146, 60, 0.55);
-  color: #ffedd5;
-}
-
-.danger-chip.sev-critical {
-  background: rgba(127, 29, 29, 0.68);
-  border-color: rgba(248, 113, 113, 0.65);
-  color: #fee2e2;
-}
-
-.danger-chip .dc-die {
-  opacity: 0.92;
-}
-
-.danger-chip .dc-amt {
-  font-weight: 800;
 }
 
 /* Bottom-Center Utility Buttons */
@@ -1919,10 +1596,6 @@ body {
   display: none;
 }
 
-.hud-standings-bar {
-  display: none;
-}
-
 .monopoly-player-row {
   flex-direction: column-reverse;
   align-items: stretch;
@@ -1931,13 +1604,8 @@ body {
   border-radius: 8px;
   padding: 5px 7px;
   gap: 4px;
-  min-width: 170px;
+  min-width: 148px;
   flex-shrink: 0;
-}
-
-.monopoly-player-row.is-leader-row {
-  border-color: rgba(250, 204, 21, 0.45);
-  box-shadow: 0 0 10px rgba(250, 204, 21, 0.16);
 }
 
 .p-card-box {
@@ -1945,12 +1613,6 @@ body {
   border: none;
   padding: 0;
   gap: 6px;
-}
-
-.p-card-box.is-leader {
-  background: transparent;
-  border: none;
-  box-shadow: none;
 }
 
 .p-card-box.active-turn {
@@ -1963,35 +1625,22 @@ body {
 }
 
 .monopoly-oct-avatar {
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
 }
 
 .monopoly-oct-avatar::after {
-  width: 24px;
-  height: 24px;
-  font-size: 0.95rem;
+  width: 26px;
+  height: 26px;
+  font-size: 1rem;
 }
 
 .p-username {
-  font-size: 0.72rem;
-  max-width: 68px;
+  font-size: 0.76rem;
+  max-width: 78px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.p-rank-badge {
-  font-size: 0.56rem;
-  padding: 1px 4px;
-}
-
-.p-nw-val {
-  font-size: 0.62rem;
-}
-
-.p-nw-lbl {
-  display: none;
 }
 
 .p-level,
@@ -1999,18 +1648,8 @@ body {
   display: none;
 }
 
-.p-worth-bar {
-  display: block;
-  height: 2.5px;
-  margin-top: 1px;
-}
-
 .p-status-line {
-  font-size: 0.58rem;
-}
-
-.p-asset-meta {
-  font-size: 0.56rem;
+  font-size: 0.62rem;
 }
 
 .p-left-controls {
@@ -2071,30 +1710,6 @@ body {
   border-radius: 7px;
   justify-content: center;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
-}
-
-.roll-odds-card {
-  padding: 5px 6px;
-  gap: 3px;
-  border-radius: 7px;
-}
-
-.roll-odds-title {
-  font-size: 0.54rem;
-}
-
-.roll-odds-pill {
-  font-size: 0.52rem;
-  padding: 1px 4px;
-}
-
-.roll-odds-sub {
-  font-size: 0.58rem;
-}
-
-.danger-chip {
-  font-size: 0.56rem;
-  padding: 2px 4px;
 }
 
 .hud-bottom-right {
