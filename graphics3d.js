@@ -1797,7 +1797,7 @@ class BoardRenderer3D {
       if (token.userData.targetPos) {
         const dist = token.position.distanceTo(token.userData.targetPos);
         if (dist > 0.015) {
-          token.position.lerp(token.userData.targetPos, 0.13);
+          token.position.lerp(token.userData.targetPos, 0.045);
           const hop = Math.sin(Math.min(dist, 1.5) * Math.PI) * 0.42;
           token.position.y = 0.37 + hop;
           if (token.userData.contactShadow) {
