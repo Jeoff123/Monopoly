@@ -10,7 +10,6 @@
   <link rel="stylesheet" href="style.css" />
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 </head>
 <body>
   <!-- Full-Viewport 3D Isometric Board -->
@@ -398,7 +397,7 @@
   <div id="modal-lobby" class="monopoly-overlay">
     <div class="monopoly-lobby-window">
       <div class="modal-bar">
-        <h2>🌐 Monopoly — Serverless Online Lobby</h2>
+        <h2>🌐 Monopoly — Server-Hosted Online Lobby</h2>
         <button class="trade-close-x static" data-close="modal-lobby">✕</button>
       </div>
       <div class="lobby-cols">
@@ -415,7 +414,7 @@
             <input type="text" id="host-room-id" class="monopoly-input mono" readonly value="ZRHSTN" />
             <button id="btn-copy-link" class="monopoly-cyan-btn">Copy Link</button>
           </div>
-          <small id="peer-status-text" class="muted">Initializing P2P WebRTC...</small>
+          <small id="peer-status-text" class="muted">Connecting to Server...</small>
         </div>
 
         <div class="lobby-box">

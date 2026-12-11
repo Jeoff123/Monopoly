@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
+import { settleTimedEvents } from './server-engine.js';
 
 function getSupabase() {
   const url = process.env.SUPABASE_URL;
@@ -32,6 +33,25 @@ export default async function handler(req, res) {
 
       if (error) return res.status(500).json({ error: error.message });
       if (!room) return res.status(404).json({ error: 'ROOM_NOT_FOUND' });
+
+      const workingState = JSON.parse(JSON.stringify(room.state || {}));
+      if (settleTimedEvents(workingState, Date.now())) {
+        const nextVersion = Number(room.version || 1) + 1;
+        const { data: settled } = await supabase
+          .from('monopoly_rooms')
+          .update({
+            version: nextVersion,
+            state: workingState,
+            updated_at: new Date().toISOString()
+          })
+          .eq('room_id', cleanRoom)
+          .eq('version', room.version)
+          .select('room_id, status, version, state, updated_at')
+          .maybeSingle();
+        if (settled) {
+          return res.status(200).json({ ok: true, unchanged: false, room: settled });
+        }
+      }
 
       if (sinceVersion && Number(room.version) <= sinceVersion) {
         return res.status(200).json({
@@ -69,92 +89,31 @@ export default async function handler(req, res) {
       return res.status(200).json({ ok: true, purgedRooms: purgedCount });
     }
 
-    if (req.method === 'POST' && req.body?.mode === 'claim_host') {
-      const cleanRoom = String(req.body?.roomId || '').trim().toUpperCase();
-      const newHostToken = String(req.body?.newHostToken || '').slice(0, 64);
-      const claimantSessionToken = String(req.body?.claimantSessionToken || '').slice(0, 64);
-      if (!cleanRoom || !newHostToken || !claimantSessionToken) {
-        return res.status(400).json({ error: 'Missing roomId, newHostToken, or claimantSessionToken' });
-      }
-
-      const { data: room, error: fetchErr } = await supabase
-        .from('monopoly_rooms')
-        .select('room_id, host_token, status, version, state, updated_at')
-        .eq('room_id', cleanRoom)
-        .maybeSingle();
-
-      if (fetchErr) return res.status(500).json({ error: fetchErr.message });
-      if (!room) return res.status(404).json({ error: 'ROOM_NOT_FOUND' });
-      if (room.status === 'finished') return res.status(409).json({ error: 'GAME_FINISHED' });
-
-      if (room.host_token === newHostToken) {
-        return res.status(200).json({ ok: true, claimed: true, room });
-      }
-
-      const lastBeatMs = room.updated_at ? Date.parse(room.updated_at) : 0;
-      const silentMs = Date.now() - lastBeatMs;
-      if (lastBeatMs > 0 && silentMs < 8500) {
-        return res.status(409).json({
-          error: 'HOST_STILL_ACTIVE',
-          silentMs
-        });
-      }
-
-      const players = Array.isArray(room.state?.players) ? room.state.players : [];
-      const claimant = players.find(
-        (p) => !p.isBot && !p.bankrupt && p.sessionToken && p.sessionToken === claimantSessionToken
-      );
-      if (!claimant) {
-        return res.status(403).json({ error: 'CLAIMANT_NOT_ACTIVE_PLAYER' });
-      }
-
-      const nextVersion = Number(room.version || 0) + 1;
-      const { data: updated, error: updErr } = await supabase
-        .from('monopoly_rooms')
-        .update({
-          host_token: newHostToken,
-          version: nextVersion,
-          updated_at: new Date().toISOString()
-        })
-        .eq('room_id', cleanRoom)
-        .eq('host_token', room.host_token)
-        .select('room_id, host_token, status, version, state, updated_at')
-        .maybeSingle();
-
-      if (updErr) return res.status(500).json({ error: updErr.message });
-      if (!updated) {
-        return res.status(409).json({ error: 'CLAIM_RACE_LOST' });
-      }
-
-      return res.status(200).json({
-        ok: true,
-        claimed: true,
-        promotedPlayerId: claimant.id,
-        room: updated
-      });
-    }
-
     if (req.method === 'DELETE' || (req.method === 'POST' && req.body?.mode === 'cleanup')) {
       const src = req.method === 'DELETE' ? req.query : req.body;
       const cleanRoom = String(src?.roomId || '').trim().toUpperCase();
-      const cleanHostToken = String(src?.hostToken || '').slice(0, 64);
-      if (!cleanRoom || !cleanHostToken) {
-        return res.status(400).json({ error: 'Missing roomId or hostToken' });
+      const cleanToken = String(src?.sessionToken || src?.hostToken || '').slice(0, 64);
+      if (!cleanRoom) {
+        return res.status(400).json({ error: 'Missing roomId' });
       }
 
       const { data: existing, error: fetchErr } = await supabase
         .from('monopoly_rooms')
-        .select('host_token')
+        .select('host_token, status, state')
         .eq('room_id', cleanRoom)
         .maybeSingle();
 
       if (fetchErr) return res.status(500).json({ error: fetchErr.message });
       if (!existing) {
-        // Already deleted — treat cleanup as idempotent success
         return res.status(200).json({ ok: true, deleted: true });
       }
-      if (existing.host_token !== cleanHostToken) {
-        return res.status(403).json({ error: 'UNAUTHORIZED_HOST' });
+
+      const isAuthorized =
+        existing.status === 'finished' ||
+        Boolean(cleanToken && (existing.host_token === cleanToken || existing.state?.creatorToken === cleanToken));
+
+      if (!isAuthorized) {
+        return res.status(403).json({ error: 'UNAUTHORIZED_CLEANUP' });
       }
 
       await supabase.from('monopoly_room_actions').delete().eq('room_id', cleanRoom);
@@ -162,55 +121,6 @@ export default async function handler(req, res) {
       if (delErr) return res.status(500).json({ error: delErr.message });
 
       return res.status(200).json({ ok: true, deleted: true });
-    }
-
-    if (req.method === 'POST') {
-      const { roomId, hostToken, state } = req.body || {};
-      const cleanRoom = String(roomId || '').trim().toUpperCase();
-      const cleanHostToken = String(hostToken || '').slice(0, 64);
-      if (!cleanRoom || !cleanHostToken || !state || typeof state !== 'object') {
-        return res.status(400).json({ error: 'Invalid payload' });
-      }
-
-      const { data: existing, error: fetchErr } = await supabase
-        .from('monopoly_rooms')
-        .select('host_token, version')
-        .eq('room_id', cleanRoom)
-        .maybeSingle();
-
-      if (fetchErr) return res.status(500).json({ error: fetchErr.message });
-      if (!existing) return res.status(404).json({ error: 'ROOM_NOT_FOUND' });
-      if (existing.host_token !== cleanHostToken) {
-        return res.status(403).json({ error: 'UNAUTHORIZED_HOST' });
-      }
-
-      const nextVersion = Number(existing.version || 0) + 1;
-      const status = state.gameOver ? 'finished' : state.started ? 'active' : 'lobby';
-
-      const { data: updated, error: updErr } = await supabase
-        .from('monopoly_rooms')
-        .update({
-          status,
-          version: nextVersion,
-          state,
-          updated_at: new Date().toISOString()
-        })
-        .eq('room_id', cleanRoom)
-        .select('room_id, status, version, updated_at')
-        .single();
-
-      if (updErr) return res.status(500).json({ error: updErr.message });
-
-      if (state.gameOver) {
-        // Immediately purge all queued/processed action rows for this finished room
-        await supabase.from('monopoly_room_actions').delete().eq('room_id', cleanRoom);
-      }
-
-      return res.status(200).json({
-        ok: true,
-        version: updated.version,
-        status: updated.status
-      });
     }
 
     return res.status(405).json({ error: 'Method not allowed' });

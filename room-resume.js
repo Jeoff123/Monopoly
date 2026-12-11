@@ -20,26 +20,18 @@ export default async function handler(req, res) {
   }
 
   try {
-    const { roomId, hostToken, sessionToken, playerName, newSenderId } = req.body || {};
+    const { roomId, sessionToken, playerName } = req.body || {};
     const cleanRoom = String(roomId || '').trim().toUpperCase();
     if (!cleanRoom) return res.status(400).json({ error: 'Missing roomId' });
 
     const { data: room, error } = await supabase
       .from('monopoly_rooms')
-      .select('room_id, host_token, status, version, state, updated_at')
+      .select('room_id, status, version, state, updated_at')
       .eq('room_id', cleanRoom)
       .maybeSingle();
 
     if (error) return res.status(500).json({ error: error.message });
     if (!room) return res.status(404).json({ error: 'ROOM_NOT_FOUND' });
-
-    if (hostToken && room.host_token === String(hostToken)) {
-      return res.status(200).json({
-        ok: true,
-        role: 'host',
-        room
-      });
-    }
 
     const st = room.state || {};
     const players = Array.isArray(st.players) ? st.players : [];
@@ -47,8 +39,8 @@ export default async function handler(req, res) {
     const cleanName = playerName ? String(playerName).trim().toLowerCase() : '';
 
     const matchedPlayer =
-      (cleanToken && players.find((p) => p.sessionToken === cleanToken && !p.isBot)) ||
-      (cleanName && players.find((p) => !p.isBot && p.id !== 'host' && String(p.name || '').trim().toLowerCase() === cleanName));
+      (cleanToken && players.find((p) => (p.sessionToken === cleanToken || p.controllerToken === cleanToken) && !p.isBot)) ||
+      (cleanName && players.find((p) => !p.isBot && String(p.name || '').trim().toLowerCase() === cleanName));
 
     if (!matchedPlayer) {
       return res.status(200).json({
@@ -68,23 +60,9 @@ export default async function handler(req, res) {
       });
     }
 
-    if (newSenderId) {
-      await supabase.from('monopoly_room_actions').insert({
-        room_id: cleanRoom,
-        sender_id: String(newSenderId).slice(0, 64),
-        session_token: cleanToken || null,
-        action: {
-          type: 'JOIN_PLAYER',
-          name: matchedPlayer.name,
-          sessionToken: cleanToken || matchedPlayer.sessionToken
-        },
-        processed: false
-      });
-    }
-
     return res.status(200).json({
       ok: true,
-      role: 'guest',
+      role: matchedPlayer.isCreator ? 'creator' : 'player',
       canResume: true,
       playerId: matchedPlayer.id,
       playerName: matchedPlayer.name,

@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
+import { createInitialRoomState } from './server-engine.js';
 
 const STALE_GAME_TTL_MS = 10 * 60 * 60 * 1000; // 10 hours
 
@@ -26,7 +27,6 @@ async function purgeStaleRooms(supabase, currentRoomId = '') {
         await supabase.from('monopoly_rooms').delete().in('room_id', staleIds);
       }
     }
-    // Also clean up any orphaned or stale action rows older than 10 hours
     await supabase.from('monopoly_room_actions').delete().lt('created_at', cutoffIso);
   } catch (_) {}
 }
@@ -47,17 +47,17 @@ export default async function handler(req, res) {
   }
 
   try {
-    const { roomId, hostToken, initialState, forceNewGame } = req.body || {};
+    const { roomId, hostToken, sessionToken, creatorName, ringIndex, forceNewGame } = req.body || {};
     const cleanRoom = String(roomId || '').trim().toUpperCase();
     if (!cleanRoom || cleanRoom.length > 16) {
       return res.status(400).json({ error: 'Invalid roomId' });
     }
-    const cleanHostToken = String(hostToken || '').slice(0, 64);
+    const cleanHostToken = String(hostToken || sessionToken || '').slice(0, 64);
+    const cleanCreatorToken = String(sessionToken || hostToken || '').slice(0, 64);
     if (!cleanHostToken) {
-      return res.status(400).json({ error: 'Missing hostToken' });
+      return res.status(400).json({ error: 'Missing sessionToken' });
     }
 
-    // Automatically remove all abandoned/unfinished games older than 10 hours
     await purgeStaleRooms(supabase, cleanRoom);
 
     const { data: existing } = await supabase
@@ -70,37 +70,30 @@ export default async function handler(req, res) {
       const updatedMs = existing.updated_at ? Date.parse(existing.updated_at) : 0;
       const isOlderThan10Hours = updatedMs > 0 && Date.now() - updatedMs >= STALE_GAME_TTL_MS;
 
-      if (existing.host_token === cleanHostToken && !forceNewGame && !isOlderThan10Hours) {
+      if (!forceNewGame && !isOlderThan10Hours && existing.status !== 'finished') {
         return res.status(200).json({
           ok: true,
           reclaimed: true,
           room: existing
         });
       }
-      if (existing.status !== 'finished' && !isOlderThan10Hours && existing.host_token !== cleanHostToken) {
-        return res.status(409).json({
-          error: 'ROOM_TAKEN',
-          message: 'Room code already active with another host'
-        });
-      }
-      // Clear stale actions for this room before resetting it for the new game
       await supabase.from('monopoly_room_actions').delete().eq('room_id', cleanRoom);
     }
 
-    const status = initialState?.gameOver
-      ? 'finished'
-      : initialState?.started
-      ? 'active'
-      : 'lobby';
+    const initialState = createInitialRoomState({
+      creatorName: creatorName || 'Player 1',
+      creatorSessionToken: cleanCreatorToken,
+      ringIndex: Number(ringIndex) || 0
+    });
 
     const { data, error } = await supabase
       .from('monopoly_rooms')
       .upsert({
         room_id: cleanRoom,
         host_token: cleanHostToken,
-        status,
+        status: 'lobby',
         version: 1,
-        state: initialState || {},
+        state: initialState,
         updated_at: new Date().toISOString()
       })
       .select('room_id, status, version, state, updated_at')
