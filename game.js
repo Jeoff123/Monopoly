@@ -1345,19 +1345,28 @@ class MonopolyGame {
     document.getElementById('card-svg-art').innerHTML = isChest ? chestSvg : mascotSvg;
     document.getElementById('card-text').textContent = card.text;
 
-    inner.style.animation = 'none';
-    void inner.offsetWidth;
-    inner.style.animation = '';
-    document.getElementById('modal-card').classList.remove('hidden');
-
-    const ctrl = this.getControlledPlayer();
-    const isMyCard = Boolean(targetPlayerId && ctrl && ctrl.id === targetPlayerId && !ctrl.isBot);
-    if (!isMyCard) {
-      this._cardAutoCloseTimer = setTimeout(() => {
-        this._cardAutoCloseTimer = null;
-        document.getElementById('modal-card')?.classList.add('hidden');
-      }, 1000);
+    if (this._cardRevealTimer) {
+      clearTimeout(this._cardRevealTimer);
+      this._cardRevealTimer = null;
     }
+
+    document.getElementById('modal-card')?.classList.add('hidden');
+    this._cardRevealTimer = setTimeout(() => {
+      this._cardRevealTimer = null;
+      inner.style.animation = 'none';
+      void inner.offsetWidth;
+      inner.style.animation = '';
+      document.getElementById('modal-card')?.classList.remove('hidden');
+
+      const ctrl = this.getControlledPlayer();
+      const isMyCard = Boolean(targetPlayerId && ctrl && ctrl.id === targetPlayerId && !ctrl.isBot);
+      if (!isMyCard) {
+        this._cardAutoCloseTimer = setTimeout(() => {
+          this._cardAutoCloseTimer = null;
+          document.getElementById('modal-card')?.classList.add('hidden');
+        }, 1000);
+      }
+    }, 200);
   }
 
   // Fix #4: Chance & Community Chest "Advance to..." cards now resolve the destination landing!
