@@ -1,15 +1,12 @@
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
-  const url = (process.env.SUPABASE_URL || '').trim().replace(/^['"]+|['"]+$/g, '');
-  let serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim().replace(/^['"]+|['"]+$/g, '');
-  if (serviceKey.startsWith('EyJ')) serviceKey = 'e' + serviceKey.slice(1);
-  let anonKey = (
+  const url = process.env.SUPABASE_URL || '';
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+  const anonKey =
     process.env.SUPABASE_ANON_KEY ||
     process.env.SUPABASE_PUBLISHABLE_KEY ||
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
-    ''
-  ).trim().replace(/^['"]+|['"]+$/g, '');
-  if (anonKey.startsWith('EyJ')) anonKey = 'e' + anonKey.slice(1);
+    '';
   const configured = Boolean(url && (serviceKey || anonKey));
   return res.status(200).json({
     ok: true,
