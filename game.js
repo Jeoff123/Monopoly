@@ -3298,33 +3298,182 @@ class MonopolyGame {
     this.scheduleOptimisticReconcile();
   }
 
+  getPlayerWealthStandings() {
+    const assetMap = new Map();
+    this.state.players.forEach((p, idx) => {
+      assetMap.set(p.id, {
+        player: p,
+        orderIdx: idx,
+        cash: Number(p.cash) || 0,
+        propertyValue: 0,
+        buildingValue: 0,
+        deeds: 0,
+        monopolyGroups: new Set()
+      });
+    });
+
+    window.BOARD_TILES.forEach((tile) => {
+      const prop = this.state.properties[tile.id];
+      if (!prop || !prop.ownerId) return;
+      const entry = assetMap.get(prop.ownerId);
+      if (!entry) return;
+      entry.deeds += 1;
+      entry.propertyValue += prop.mortgaged ? Math.floor((tile.price || 0) * 0.5) : (tile.price || 0);
+      if ((prop.houses || 0) > 0 && tile.houseCost) {
+        entry.buildingValue += prop.houses * Math.floor(tile.houseCost * 0.5);
+      }
+      if (tile.type === 'property' && tile.group && this.playerOwnsGroup(prop.ownerId, tile.group)) {
+        entry.monopolyGroups.add(tile.group);
+      }
+    });
+
+    const entries = Array.from(assetMap.values()).map((e) => {
+      const netWorth = e.player.bankrupt ? 0 : e.cash + e.propertyValue + e.buildingValue;
+      return {
+        ...e,
+        monopolies: e.monopolyGroups.size,
+        netWorth,
+        sortWorth: e.player.bankrupt ? -Infinity : netWorth,
+        rank: null,
+        isSoleLeader: false,
+        pctOfLeader: 0,
+        gapToLeader: 0
+      };
+    });
+
+    const ranked = [...entries].sort((a, b) => {
+      if (a.player.bankrupt !== b.player.bankrupt) return a.player.bankrupt ? 1 : -1;
+      if (b.sortWorth !== a.sortWorth) return b.sortWorth - a.sortWorth;
+      if (b.cash !== a.cash) return b.cash - a.cash;
+      if (b.monopolies !== a.monopolies) return b.monopolies - a.monopolies;
+      if (b.deeds !== a.deeds) return b.deeds - a.deeds;
+      return a.orderIdx - b.orderIdx;
+    });
+
+    let activeCount = 0;
+    let prev = null;
+    ranked.forEach((item) => {
+      if (item.player.bankrupt) {
+        item.rank = null;
+        return;
+      }
+      activeCount += 1;
+      if (
+        prev &&
+        !prev.player.bankrupt &&
+        prev.netWorth === item.netWorth &&
+        prev.deeds === item.deeds &&
+        prev.monopolies === item.monopolies
+      ) {
+        item.rank = prev.rank;
+      } else {
+        item.rank = activeCount;
+      }
+      prev = item;
+    });
+
+    const topActive = ranked.find((item) => !item.player.bankrupt) || null;
+    const leaderWorth = topActive ? Math.max(0, topActive.netWorth) : 0;
+    const rankOneCount = ranked.filter((item) => item.rank === 1).length;
+
+    ranked.forEach((item) => {
+      if (item.player.bankrupt) return;
+      item.isSoleLeader = Boolean(this.state.started && item.rank === 1 && rankOneCount === 1 && leaderWorth > 0);
+      item.gapToLeader = Math.max(0, leaderWorth - item.netWorth);
+      item.pctOfLeader = leaderWorth > 0
+        ? Math.max(4, Math.min(100, Math.round((Math.max(0, item.netWorth) / leaderWorth) * 100)))
+        : 0;
+    });
+
+    const byId = new Map(ranked.map((item) => [item.player.id, item]));
+    return { ranked, byId, leaderWorth };
+  }
+
   renderPlayersHUD() {
     const panel = document.getElementById('players-panel');
+    if (!panel) return;
     const active = this.getActivePlayer();
     const hostId = this.getHostPlayerId();
+    const sortByRank = this._hudSortByRank !== false;
+    const { ranked, byId } = this.getPlayerWealthStandings();
+    const displayList = (this.state.started && sortByRank)
+      ? ranked.map((item) => item.player)
+      : this.state.players;
+
     const hudKey = [
       window.net?.isHost ? 1 : 0,
       this.localPeerId,
       active?.id || '',
+      this.state.started ? 1 : 0,
       this.state.isMoving ? 1 : 0,
-      ...this.state.players.map((p) => `${p.id}:${p.name}:${p.color}:${p.cash}:${p.bankrupt ? 1 : 0}:${p.isBot ? 1 : 0}`)
+      sortByRank ? 1 : 0,
+      ...displayList.map((p) => {
+        const s = byId.get(p.id);
+        return `${p.id}:${p.name}:${p.color}:${p.cash}:${p.bankrupt ? 1 : 0}:${p.isBot ? 1 : 0}:${s?.rank ?? 'x'}:${s?.netWorth ?? 0}:${s?.deeds ?? 0}:${s?.monopolies ?? 0}:${s?.isSoleLeader ? 1 : 0}`;
+      })
     ].join('|');
     if (panel.dataset.lastHudKey === hudKey) return;
     panel.dataset.lastHudKey = hudKey;
 
     panel.innerHTML = '';
 
-    this.state.players.forEach((p) => {
+    if (this.state.started && this.state.players.length > 1) {
+      const header = document.createElement('div');
+      header.className = 'hud-standings-bar';
+      header.innerHTML = `
+        <span class="hud-standings-title">NET WORTH RANKINGS</span>
+        <button type="button" class="hud-sort-toggle" data-toggle-hud-sort title="Switch between live Net Worth standings and turn order">
+          ${sortByRank ? 'Ranked ⇅' : 'Turn Order ⇅'}
+        </button>
+      `;
+      panel.appendChild(header);
+    }
+
+    displayList.forEach((p) => {
+      const s = byId.get(p.id);
       const row = document.createElement('div');
-      row.className = 'monopoly-player-row';
+      row.className = `monopoly-player-row${s?.isSoleLeader ? ' is-leader-row' : ''}`;
       const isMe = p.id === this.localPeerId || String(p.id).startsWith('local-');
+      const isTurn = active?.id === p.id;
       const roleTxt = p.isBot ? 'Bot' : p.id === hostId ? 'Owner' : 'User';
+
+      const rankClass = p.bankrupt
+        ? 'rank-out'
+        : s?.rank === 1
+          ? 'rank-1'
+          : s?.rank === 2
+            ? 'rank-2'
+            : s?.rank === 3
+              ? 'rank-3'
+              : 'rank-other';
+      const rankLabel = p.bankrupt
+        ? 'OUT'
+        : s?.isSoleLeader
+          ? '👑 #1'
+          : `#${s?.rank || 1}`;
+
+      const assetBits = [];
+      if (!p.bankrupt) {
+        assetBits.push(`${s.deeds} ${s.deeds === 1 ? 'deed' : 'deeds'}`);
+        if (s.monopolies > 0) {
+          assetBits.push(`<span class="p-set-tag">★${s.monopolies} ${s.monopolies === 1 ? 'set' : 'sets'}</span>`);
+        }
+      }
+      const assetMetaHtml = assetBits.length > 0 ? `<span class="p-asset-meta">${assetBits.join(' • ')}</span>` : '';
+
+      const nwTooltip = p.bankrupt
+        ? 'Bankrupt'
+        : `Net Worth: ${this.fmtCash(s.netWorth)} (Cash ${this.fmtCash(s.cash)} + Deeds ${this.fmtCash(s.propertyValue)} + Buildings ${this.fmtCash(s.buildingValue)})${s.gapToLeader > 0 ? ` • ${this.fmtCash(s.gapToLeader)} behind #1` : ''}`;
+
+      const barFillStyle = s?.isSoleLeader
+        ? `width:${s.pctOfLeader}%;background:linear-gradient(90deg,#f59e0b,#fde047);`
+        : `width:${s?.pctOfLeader || 0}%;background:${p.color};`;
 
       row.innerHTML = `
         <div class="p-left-controls">
           <button type="button" class="p-target-btn" data-find-player="${this.esc(p.id)}" title="Find player on board">⌖</button>
           <div class="p-money-stack">
-            <div class="p-cash-val ${p.cash < 0 ? 'negative' : ''}">${this.fmtCash(p.cash)}</div>
+            <div class="p-cash-val ${p.cash < 0 ? 'negative' : ''}" title="Liquid cash">${this.fmtCash(p.cash)}</div>
             ${
               isMe
                 ? `<button class="monopoly-cyan-mini" data-bankrupt="${this.esc(p.id)}" ${p.bankrupt || this.state.isMoving ? 'disabled' : ''}>Bankrupt</button>`
@@ -3337,21 +3486,44 @@ class MonopolyGame {
             }
           </div>
         </div>
-        <div class="p-card-box ${active?.id === p.id ? 'active-turn' : ''} ${p.bankrupt ? 'bankrupt' : ''}">
+        <div class="p-card-box ${isTurn ? 'active-turn' : ''} ${p.bankrupt ? 'bankrupt' : ''} ${s?.isSoleLeader ? 'is-leader' : ''}">
           <div class="monopoly-oct-avatar" style="--ring:${p.color}" data-glyph="?"></div>
           <div class="p-details">
             <div class="p-top-line">
-              <span class="p-username">${this.esc(p.name)}</span>
+              <div class="p-name-group">
+                ${this.state.started ? `<span class="p-rank-badge ${rankClass}">${rankLabel}</span>` : ''}
+                <span class="p-username">${this.esc(p.name)}</span>
+              </div>
+              ${
+                this.state.started && !p.bankrupt
+                  ? `<span class="p-nw-val ${s.netWorth < 0 ? 'negative' : ''}" title="${this.esc(nwTooltip)}"><span class="p-nw-lbl">NW</span> ${this.fmtCash(s.netWorth)}</span>`
+                  : ''
+              }
             </div>
             <div class="p-status-line">
-              <span class="status-dot"></span> ${p.bankrupt ? '<strong style="color:#f87171;">BANKRUPT</strong>' : roleTxt}
+              <span class="p-role-wrap">
+                <span class="status-dot ${isTurn && !p.bankrupt ? 'is-turn' : ''}"></span>
+                ${p.bankrupt ? '<strong style="color:#f87171;">BANKRUPT</strong>' : (isTurn && this.state.started ? '<strong class="p-turn-tag">TURN</strong>' : roleTxt)}
+              </span>
+              ${this.state.started ? assetMetaHtml : ''}
             </div>
-            <div class="p-underline"></div>
+            <div class="p-worth-bar" title="${this.esc(nwTooltip)}">
+              <div class="p-worth-fill" style="${barFillStyle}"></div>
+            </div>
           </div>
         </div>
       `;
       panel.appendChild(row);
     });
+
+    const toggleSortBtn = panel.querySelector('[data-toggle-hud-sort]');
+    if (toggleSortBtn) {
+      toggleSortBtn.onclick = () => {
+        this._hudSortByRank = !sortByRank;
+        panel.dataset.lastHudKey = '';
+        this.renderPlayersHUD();
+      };
+    }
 
     panel.querySelectorAll('[data-bankrupt]').forEach((b) => {
       b.onclick = () => {
