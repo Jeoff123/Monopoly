@@ -183,7 +183,22 @@ class NetworkManager {
           resolve();
         }
       };
-      const guardTimer = setTimeout(done, 3500);
+      this.updateStatus(
+        joinRoom
+          ? `Joining room ${this.roomId} (P2P / Multi-Tab ready)...`
+          : `P2P Room Ready (${this.roomId}) — Local & Multi-Tab ready`
+      );
+
+      const guardTimer = setTimeout(() => {
+        if (!this.peer || !this.peer.open) {
+          this.updateStatus(
+            this.cloudEnabled && this.serverAvailable
+              ? `Cloud Room (${this.roomId}) — Ready`
+              : `P2P / Local & Multi-Tab Ready (${this.roomId})`
+          );
+        }
+        done();
+      }, 2200);
 
       try {
         this.peer = new Peer(desiredId, { debug: 1 });

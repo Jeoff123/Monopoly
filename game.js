@@ -547,6 +547,15 @@ class MonopolyGame {
     };
 
     try {
+      const roomCodeNow = String(window.net?.roomId || '').trim().toUpperCase();
+      if (roomCodeNow) {
+        const hudRoom = document.getElementById('hud-room-code');
+        const hostRoom = document.getElementById('host-room-id');
+        const peerStatus = document.getElementById('peer-status-text');
+        if (hudRoom) hudRoom.textContent = roomCodeNow;
+        if (hostRoom) hostRoom.value = roomCodeNow;
+        if (peerStatus) peerStatus.textContent = `P2P Room Ready (${roomCodeNow}) — Local & Multi-Tab ready`;
+      }
       const savedName = localStorage.getItem('monopoly_player_name');
       const nameInput = document.getElementById('input-player-name');
       if (savedName && nameInput && !nameInput.value) {
