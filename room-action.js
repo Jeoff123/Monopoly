@@ -1,15 +1,12 @@
 import { createClient } from '@supabase/supabase-js';
-import { applyServerAction } from './server-engine.js';
 
 function normalizeSupabaseKey(raw) {
   let k = String(raw || '').trim().replace(/^['"]+|['"]+$/g, '');
-  if (k.startsWith('EyJ')) {
-    k = 'e' + k.slice(1);
-  }
+  if (k.startsWith('EyJ')) k = 'e' + k.slice(1);
   return k;
 }
 
-function getSupabaseClients() {
+function getSupabase() {
   const url = (process.env.SUPABASE_URL || '').trim().replace(/^['"]+|['"]+$/g, '');
   const serviceKey = normalizeSupabaseKey(process.env.SUPABASE_SERVICE_ROLE_KEY);
   const anonKey = normalizeSupabaseKey(
@@ -18,34 +15,10 @@ function getSupabaseClients() {
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
     ''
   );
-  if (!url) return [];
-  const keys = Array.from(new Set([serviceKey, anonKey].filter(Boolean)));
-  return keys.map((k) => createClient(url, k, { auth: { persistSession: false } }));
+  const key = serviceKey || anonKey;
+  if (!url || !key) return null;
+  return createClient(url, key, { auth: { persistSession: false } });
 }
-
-function isInvalidApiKeyError(err) {
-  const msg = String(err?.message || err || '').toLowerCase();
-  return msg.includes('invalid api key') || msg.includes('jwt') || msg.includes('api key');
-}
-
-async function withSupabase(fn) {
-  const clients = getSupabaseClients();
-  if (clients.length === 0) {
-    return { client: null, notConfigured: true };
-  }
-  let lastRes = null;
-  for (let i = 0; i < clients.length; i++) {
-    const client = clients[i];
-    const res = await fn(client);
-    lastRes = res;
-    if (res?.error && isInvalidApiKeyError(res.error) && i + 1 < clients.length) {
-      continue;
-    }
-    return { client, ...res };
-  }
-  return { client: clients[0], ...(lastRes || {}) };
-}
-
 
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -53,107 +26,117 @@ export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
   if (req.method === 'OPTIONS') return res.status(204).end();
 
-  if (getSupabaseClients().length === 0) {
+  const supabase = getSupabase();
+  if (!supabase) {
     return res.status(503).json({ error: 'SUPABASE_NOT_CONFIGURED' });
   }
 
   try {
-    if (req.method === 'GET') {
-      const cleanRoom = String(req.query?.roomId || '').trim().toUpperCase();
-      if (!cleanRoom) return res.status(400).json({ error: 'Missing roomId' });
+    if (req.method === 'POST') {
+      const body = req.body || {};
 
-      const { data: room, error } = await withSupabase((supabase) =>
-        supabase
+      // Mode 1: Host acknowledges actions AFTER processing them locally and saving state
+      if (body.mode === 'ack') {
+        const cleanRoom = String(body.roomId || '').trim().toUpperCase();
+        const hostToken = String(body.hostToken || '').slice(0, 64);
+        const rawIds = Array.isArray(body.actionIds) ? body.actionIds.map(Number).filter((n) => Number.isInteger(n) && n > 0) : [];
+        if (!cleanRoom || !hostToken) {
+          return res.status(400).json({ error: 'Missing roomId or hostToken' });
+        }
+        if (rawIds.length === 0) {
+          return res.status(200).json({ ok: true, acknowledged: 0 });
+        }
+
+        const { data: room } = await supabase
           .from('monopoly_rooms')
-          .select('room_id, status, version, state, updated_at')
+          .select('host_token')
           .eq('room_id', cleanRoom)
-          .maybeSingle()
-      );
+          .maybeSingle();
+
+        if (!room) return res.status(404).json({ error: 'ROOM_NOT_FOUND' });
+        if (room.host_token !== hostToken) return res.status(403).json({ error: 'UNAUTHORIZED_HOST' });
+
+        const { error: ackErr } = await supabase
+          .from('monopoly_room_actions')
+          .update({ processed: true })
+          .eq('room_id', cleanRoom)
+          .in('id', rawIds);
+
+        if (ackErr) return res.status(500).json({ error: ackErr.message });
+        return res.status(200).json({ ok: true, acknowledged: rawIds.length });
+      }
+
+      // Mode 2: Guest enqueues a new client action
+      const { roomId, senderId, sessionToken, action } = body;
+      const cleanRoom = String(roomId || '').trim().toUpperCase();
+      const cleanSender = String(senderId || '').trim().slice(0, 64);
+      if (!cleanRoom || !cleanSender || !action || typeof action !== 'object' || !action.type) {
+        return res.status(400).json({ error: 'Invalid action payload' });
+      }
+
+      if (cleanSender === 'host' || cleanSender.startsWith('local-') || cleanSender.startsWith('bot-')) {
+        return res.status(403).json({ error: 'Reserved senderId' });
+      }
+
+      const { data: room } = await supabase
+        .from('monopoly_rooms')
+        .select('room_id, status')
+        .eq('room_id', cleanRoom)
+        .maybeSingle();
+
+      if (!room) return res.status(404).json({ error: 'ROOM_NOT_FOUND' });
+      if (room.status === 'finished') return res.status(409).json({ error: 'GAME_FINISHED' });
+
+      const { data, error } = await supabase
+        .from('monopoly_room_actions')
+        .insert({
+          room_id: cleanRoom,
+          sender_id: cleanSender,
+          session_token: sessionToken ? String(sessionToken).slice(0, 64) : null,
+          action,
+          processed: false
+        })
+        .select('id, created_at')
+        .single();
 
       if (error) return res.status(500).json({ error: error.message });
+      return res.status(200).json({ ok: true, actionId: data.id });
+    }
+
+    // Host polls unprocessed actions WITHOUT marking them processed until host confirms via mode='ack'
+    if (req.method === 'GET') {
+      const cleanRoom = String(req.query?.roomId || '').trim().toUpperCase();
+      const hostToken = String(req.query?.hostToken || '').slice(0, 64);
+      if (!cleanRoom || !hostToken) {
+        return res.status(400).json({ error: 'Missing roomId or hostToken' });
+      }
+
+      const { data: room } = await supabase
+        .from('monopoly_rooms')
+        .select('host_token')
+        .eq('room_id', cleanRoom)
+        .maybeSingle();
+
       if (!room) return res.status(404).json({ error: 'ROOM_NOT_FOUND' });
+      if (room.host_token !== hostToken) return res.status(403).json({ error: 'UNAUTHORIZED_HOST' });
 
-      return res.status(200).json({ ok: true, room });
-    }
+      const { data: rows, error } = await supabase
+        .from('monopoly_room_actions')
+        .select('id, sender_id, session_token, action, created_at')
+        .eq('room_id', cleanRoom)
+        .eq('processed', false)
+        .order('id', { ascending: true })
+        .limit(40);
 
-    if (req.method !== 'POST') {
-      return res.status(405).json({ error: 'Method not allowed' });
-    }
+      if (error) return res.status(500).json({ error: error.message });
 
-    const { roomId, senderId, sessionToken, action } = req.body || {};
-    const cleanRoom = String(roomId || '').trim().toUpperCase();
-    const cleanSender = String(senderId || '').trim().slice(0, 64);
-    const cleanToken = sessionToken ? String(sessionToken).trim().slice(0, 64) : '';
-
-    if (!cleanRoom || !action || typeof action !== 'object' || !action.type) {
-      return res.status(400).json({ error: 'Invalid action payload' });
-    }
-
-    for (let attempt = 0; attempt < 4; attempt++) {
-      const { data: room, error: fetchErr } = await withSupabase((supabase) =>
-        supabase
-          .from('monopoly_rooms')
-          .select('room_id, status, version, state, updated_at')
-          .eq('room_id', cleanRoom)
-          .maybeSingle()
-      );
-
-      if (fetchErr) return res.status(500).json({ error: fetchErr.message });
-      if (!room) return res.status(404).json({ error: 'ROOM_NOT_FOUND' });
-
-      const currentVersion = Number(room.version || 1);
-      const now = Date.now();
-      const { state: nextState, changed } = applyServerAction(room.state, {
-        action,
-        senderId: cleanSender,
-        sessionToken: cleanToken,
-        now
+      return res.status(200).json({
+        ok: true,
+        actions: rows || []
       });
-
-      if (!changed) {
-        return res.status(200).json({
-          ok: true,
-          changed: false,
-          version: currentVersion,
-          status: room.status,
-          room
-        });
-      }
-
-      const nextVersion = currentVersion + 1;
-      const nextStatus = nextState.gameOver ? 'finished' : nextState.started ? 'active' : 'lobby';
-
-      const { data: updated, error: updErr } = await withSupabase((supabase) =>
-        supabase
-          .from('monopoly_rooms')
-          .update({
-            status: nextStatus,
-            version: nextVersion,
-            state: nextState,
-            updated_at: new Date().toISOString()
-          })
-          .eq('room_id', cleanRoom)
-          .eq('version', currentVersion)
-          .select('room_id, status, version, state, updated_at')
-          .maybeSingle()
-      );
-
-      if (updErr) return res.status(500).json({ error: updErr.message });
-      if (updated) {
-        if (nextState.gameOver) {
-          await withSupabase((supabase) => supabase.from('monopoly_room_actions').delete().eq('room_id', cleanRoom));
-        }
-        return res.status(200).json({
-          ok: true,
-          changed: true,
-          version: updated.version,
-          status: updated.status,
-          room: updated
-        });
-      }
     }
 
-    return res.status(409).json({ error: 'CONCURRENT_UPDATE_RETRY' });
+    return res.status(405).json({ error: 'Method not allowed' });
   } catch (err) {
     return res.status(500).json({ error: err?.message || 'Internal server error' });
   }
