@@ -48,6 +48,126 @@ app.all('/api/room/action', noStore(roomActionHandler));
 app.all('/room-resume', noStore(roomResumeHandler));
 app.all('/api/room/resume', noStore(roomResumeHandler));
 
+// Built-in low-latency SSE real-time relay & WebRTC LAN signaling (zero external signaling server needed)
+const ALLOWED_REALTIME_EVENTS = new Set([
+  'STATE_SYNC',
+  'AUCTION_SYNC',
+  'CLIENT_ACTION',
+  'AUCTION_BID',
+  'WEBRTC_SIGNAL',
+  'PING',
+  'PONG',
+  'HEARTBEAT',
+  'HOST_HANDOFF',
+]);
+
+const realtimeRooms = new Map<string, Map<string, Response>>();
+
+const sanitizeRoomId = (raw: unknown): string => {
+  const clean = String(raw ?? '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+  return clean.slice(0, 24);
+};
+
+const sanitizeClientId = (raw: unknown): string => {
+  const clean = String(raw ?? '').trim().replace(/[^A-Za-z0-9_.-]/g, '');
+  return clean.slice(0, 64);
+};
+
+app.get('/api/realtime/stream', (req: Request, res: Response) => {
+  const roomId = sanitizeRoomId(req.query.roomId);
+  const clientId = sanitizeClientId(req.query.clientId);
+  if (!roomId || !clientId) {
+    res.status(400).json({ ok: false, error: 'Missing roomId or clientId' });
+    return;
+  }
+
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+
+  let roomMap = realtimeRooms.get(roomId);
+  if (!roomMap) {
+    roomMap = new Map<string, Response>();
+    realtimeRooms.set(roomId, roomMap);
+  }
+  const prev = roomMap.get(clientId);
+  if (prev && prev !== res) {
+    try {
+      prev.end();
+    } catch (_) {}
+  }
+  roomMap.set(clientId, res);
+
+  try {
+    res.write(`event: ready\ndata: ${JSON.stringify({ ok: true, roomId, clientId })}\n\n`);
+  } catch (_) {}
+
+  const keepAlive = setInterval(() => {
+    try {
+      res.write(': keepalive\n\n');
+    } catch (_) {}
+  }, 20000);
+
+  req.on('close', () => {
+    clearInterval(keepAlive);
+    const curRoom = realtimeRooms.get(roomId);
+    if (curRoom && curRoom.get(clientId) === res) {
+      curRoom.delete(clientId);
+      if (curRoom.size === 0) {
+        realtimeRooms.delete(roomId);
+      }
+    }
+  });
+});
+
+app.post('/api/realtime/send', (req: Request, res: Response) => {
+  const body = req.body || {};
+  const roomId = sanitizeRoomId(body.roomId);
+  const senderId = sanitizeClientId(body.senderId);
+  const targetId = body.targetId ? sanitizeClientId(body.targetId) : '';
+  const event = String(body.event ?? '');
+
+  if (!roomId || !senderId || !ALLOWED_REALTIME_EVENTS.has(event)) {
+    res.status(400).json({ ok: false, error: 'Invalid realtime payload' });
+    return;
+  }
+
+  const roomMap = realtimeRooms.get(roomId);
+  if (!roomMap || roomMap.size === 0) {
+    res.status(200).json({ ok: true, delivered: 0 });
+    return;
+  }
+
+  const frame = `event: msg\ndata: ${JSON.stringify({
+    event,
+    senderId,
+    payload: body.payload ?? null,
+  })}\n\n`;
+
+  let delivered = 0;
+  if (targetId) {
+    const targetRes = roomMap.get(targetId);
+    if (targetRes && targetId !== senderId) {
+      try {
+        targetRes.write(frame);
+        delivered = 1;
+      } catch (_) {}
+    }
+  } else {
+    roomMap.forEach((clientRes, cid) => {
+      if (cid === senderId) return;
+      try {
+        clientRes.write(frame);
+        delivered += 1;
+      } catch (_) {}
+    });
+  }
+
+  res.status(200).json({ ok: true, delivered });
+});
+
 // Serve only the public game assets from the repository root
 const STATIC_FILES = new Map<string, string>([
   ['/', 'index.html'],

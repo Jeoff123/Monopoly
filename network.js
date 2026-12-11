@@ -9,11 +9,15 @@ class NetworkManager {
     this.hostToken = this.loadOrCreateHostToken();
     this.isHost = true;
     this.serverAvailable = false;
+    this.localRealtimeAvailable = false;
     this.supabaseUrl = null;
     this.supabaseAnonKey = null;
     this.sbClient = null;
     this.rtChannel = null;
     this.rtSubscribed = false;
+    this.sseSource = null;
+    this.sseConnected = false;
+    this._sseJoinNotified = false;
     this.serverVersion = 0;
     this.localStateSeq = 0;
     this.lastAppliedSyncSeq = 0;
@@ -31,6 +35,16 @@ class NetworkManager {
     this.inflightDbRowIds = new Set();
     this.connections = new Map();
     this.hostConn = null;
+    this.lanPeers = new Map();
+    this.lanHostPc = null;
+    this.lanHostChannel = null;
+    this.lanHostPendingIce = [];
+    this.lanDirectActive = false;
+    this.lanIsLocalWifi = false;
+    this._lanOfferStartedAt = 0;
+    this._lanRetryTimer = null;
+    this._peerReconnectAttempts = 0;
+    this._peerReconnectTimer = null;
     this.pendingJoinRoom = null;
     this.bc = null;
     this.rttMs = 80;
@@ -187,20 +201,21 @@ class NetworkManager {
     }
     this.initBroadcastChannel();
 
-    // Probe cloud backend & Realtime WebSockets first; only fall back to PeerJS P2P if cloud server is unavailable
+    // Probe built-in real-time signaling relay & cloud backend first; never depend on external PeerJS cloud when server is available
     await this.initCloudServer();
 
-    if (this.serverAvailable || typeof Peer === 'undefined') {
-      if (!this.serverAvailable) {
+    if (this.serverAvailable || this.localRealtimeAvailable || typeof Peer === 'undefined') {
+      if (!this.serverAvailable && !this.localRealtimeAvailable) {
         this.updateStatus('Offline / Local & Multi-Tab mode ready');
       }
       return;
     }
 
     const desiredId = joinRoom ? undefined : this.roomId;
-    this.peer = new Peer(desiredId, { debug: 1 });
+    this.peer = new Peer(desiredId, { debug: 0 });
 
     this.peer.on('open', (id) => {
+      this._peerReconnectAttempts = 0;
       if (this.onPeerOpen) this.onPeerOpen(id);
       if (!this.pendingJoinRoom) {
         if (!this.serverAvailable && id) {
@@ -208,11 +223,7 @@ class NetworkManager {
           this.initBroadcastChannel();
         }
         this.isHost = true;
-        this.updateStatus(
-          this.serverAvailable
-            ? `Cloud Room (${this.roomId}) — ${this.rtSubscribed ? 'Realtime WS' : 'Supabase'} Live`
-            : `P2P Room Ready (${this.roomId}) — Share link to play online`
-        );
+        this.updateStatus(`P2P Room Ready (${this.roomId}) — Share link to play online`);
       } else {
         const target = this.pendingJoinRoom;
         this.pendingJoinRoom = null;
@@ -221,12 +232,24 @@ class NetworkManager {
     });
 
     this.peer.on('connection', (conn) => this.setupConnection(conn));
-    this.peer.on('error', (err) => {
-      if (this.serverAvailable) {
-        this.updateStatus(`Cloud Room (${this.roomId}) — ${this.rtSubscribed ? 'Realtime WS' : 'Supabase'} Connected`);
-      } else {
-        this.updateStatus(`P2P Notice: ${err.type} (Local & Multi-Tab ready)`);
-      }
+
+    this.peer.on('disconnected', () => {
+      if (!this.peer || this.peer.destroyed) return;
+      if (this._peerReconnectAttempts >= 4) return;
+      this._peerReconnectAttempts += 1;
+      const delayMs = Math.min(8000, 1200 * this._peerReconnectAttempts);
+      if (this._peerReconnectTimer) clearTimeout(this._peerReconnectTimer);
+      this._peerReconnectTimer = setTimeout(() => {
+        try {
+          if (this.peer && !this.peer.destroyed && this.peer.disconnected) {
+            this.peer.reconnect();
+          }
+        } catch (_) {}
+      }, delayMs);
+    });
+
+    this.peer.on('error', () => {
+      this.updateStatus(`Room (${this.roomId}) — Local & Multi-Tab ready`);
     });
   }
 
@@ -237,30 +260,476 @@ class NetworkManager {
       this.recordRtt(Math.round(performance.now() - t0));
       if (!res.ok) return;
       const info = await res.json();
-      if (!info || !info.ok || !info.supabaseConfigured) return;
+      if (!info || !info.ok) return;
 
-      this.serverAvailable = true;
-      this.supabaseUrl = info.supabaseUrl || null;
-      this.supabaseAnonKey = info.supabaseAnonKey || null;
+      this.localRealtimeAvailable = Boolean(info.localRealtimeAvailable);
       this.lastHostHeardAt = Date.now();
 
-      this.initRealtimeChannel();
-      this.startServerSyncLoop();
-      this.startHostFailoverMonitor();
-      this.startPingLoop();
-      this.updateStatus(
-        this.isHost
-          ? `Cloud Room (${this.roomId}) — ${this.rtSubscribed ? 'Realtime WS' : 'Supabase'} Live`
-          : `Connected to Cloud Room (${this.roomId})`
-      );
+      if (info.supabaseConfigured) {
+        this.serverAvailable = true;
+        this.supabaseUrl = info.supabaseUrl || null;
+        this.supabaseAnonKey = info.supabaseAnonKey || null;
+        this.initRealtimeChannel();
+        this.startServerSyncLoop();
+      }
+
+      if (this.localRealtimeAvailable) {
+        this.initLocalRealtimeStream();
+      }
+
+      if (this.serverAvailable || this.localRealtimeAvailable) {
+        this.startHostFailoverMonitor();
+        this.startPingLoop();
+        this.updateTransportStatus();
+      }
     } catch (_) {
       this.serverAvailable = false;
+      this.localRealtimeAvailable = false;
+    }
+  }
+
+  hasOpenLanPeers() {
+    let count = 0;
+    this.lanPeers.forEach((entry) => {
+      if (entry?.dc && entry.dc.readyState === 'open') count += 1;
+    });
+    return count;
+  }
+
+  hasAllRemotePeersOnLan() {
+    if (!this.isHost) {
+      return Boolean(this.lanHostChannel && this.lanHostChannel.readyState === 'open');
+    }
+    const openLan = this.hasOpenLanPeers();
+    if (openLan === 0) return false;
+    const players = window.game?.state?.players || [];
+    const hostId = window.game?.getHostPlayerId?.() || 'host';
+    const remoteHumans = players.filter(
+      (p) => !p.isBot && !p.bankrupt && p.id !== hostId && !String(p.id).startsWith('local-')
+    );
+    return remoteHumans.length > 0 && openLan >= remoteHumans.length;
+  }
+
+  updateTransportStatus() {
+    if (this.isHost) {
+      const lanCount = this.hasOpenLanPeers();
+      if (lanCount > 0) {
+        const tag = this.lanIsLocalWifi ? 'Wi-Fi Direct P2P' : 'Direct P2P';
+        this.updateStatus(`Room (${this.roomId}) — ${lanCount} ${tag} Live`);
+      } else if (this.rtSubscribed) {
+        this.updateStatus(`Cloud Room (${this.roomId}) — Realtime WS + Wi-Fi P2P Ready`);
+      } else if (this.sseConnected) {
+        this.updateStatus(`Room (${this.roomId}) — Live Relay + Wi-Fi P2P Ready`);
+      } else if (this.serverAvailable) {
+        this.updateStatus(`Cloud Room (${this.roomId}) — Supabase Live`);
+      }
+    } else {
+      if (this.lanHostChannel && this.lanHostChannel.readyState === 'open') {
+        const tag = this.lanIsLocalWifi ? 'Wi-Fi Direct' : 'Direct P2P';
+        this.updateStatus(`${tag} (${this.roomId}) — ${this.rttMs}ms Live`);
+      } else if (this.rtSubscribed) {
+        this.updateStatus(`Connected (${this.roomId}) — Realtime WS Live`);
+      } else if (this.sseConnected) {
+        this.updateStatus(`Connected (${this.roomId}) — Live Relay`);
+      } else if (this.serverAvailable) {
+        this.updateStatus(`Connected to Cloud Room (${this.roomId})`);
+      }
+    }
+  }
+
+  getRtcConfig() {
+    return {
+      iceServers: [
+        { urls: 'stun:stun.l.google.com:19302' },
+        { urls: 'stun:stun1.l.google.com:19302' }
+      ],
+      iceCandidatePoolSize: 4
+    };
+  }
+
+  async detectLanConnectionType(pc, peerEntry = null) {
+    if (!pc || typeof pc.getStats !== 'function') return;
+    try {
+      const stats = await pc.getStats();
+      let selectedPair = null;
+      stats.forEach((report) => {
+        if (report.type === 'transport' && report.selectedCandidatePairId) {
+          selectedPair = stats.get(report.selectedCandidatePairId);
+        } else if (report.type === 'candidate-pair' && report.selected) {
+          selectedPair = report;
+        }
+      });
+      if (!selectedPair) return;
+      const localCand = stats.get(selectedPair.localCandidateId);
+      const remoteCand = stats.get(selectedPair.remoteCandidateId);
+      const isHostPair = localCand?.candidateType === 'host' && remoteCand?.candidateType === 'host';
+      if (isHostPair) {
+        this.lanIsLocalWifi = true;
+        if (peerEntry) peerEntry.isLan = true;
+        this.updateTransportStatus();
+      }
+      if (typeof selectedPair.currentRoundTripTime === 'number' && selectedPair.currentRoundTripTime > 0) {
+        this.recordRtt(Math.max(1, Math.round(selectedPair.currentRoundTripTime * 1000)));
+      }
+    } catch (_) {}
+  }
+
+  sendSseRelay(event, payload, targetId = null) {
+    if (!this.localRealtimeAvailable || !this.roomId) return;
+    const senderId = this.getClientSenderId();
+    fetch('/api/realtime/send', {
+      method: 'POST',
+      keepalive: true,
+      priority: event === 'AUCTION_BID' || event === 'AUCTION_SYNC' ? 'high' : 'auto',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        roomId: this.roomId,
+        senderId,
+        targetId: targetId || undefined,
+        event,
+        payload
+      })
+    }).catch(() => {});
+  }
+
+  sendRealtimeSignal(event, payload, targetId = null) {
+    if (!this.roomId) return;
+    if (this.rtChannel && this.rtSubscribed) {
+      this.rtChannel.send({
+        type: 'broadcast',
+        event,
+        payload
+      }).catch(() => {});
+    }
+    this.sendSseRelay(event, payload, targetId);
+  }
+
+  initLocalRealtimeStream() {
+    if (!this.localRealtimeAvailable || !this.roomId || typeof EventSource === 'undefined') return;
+    if (this.sseSource) {
+      try { this.sseSource.close(); } catch (_) {}
+      this.sseSource = null;
+      this.sseConnected = false;
+    }
+    const cleanRoom = this.roomId.trim().toUpperCase();
+    const clientId = this.getClientSenderId();
+    const url = `/api/realtime/stream?roomId=${encodeURIComponent(cleanRoom)}&clientId=${encodeURIComponent(clientId)}`;
+    const es = new EventSource(url);
+    this.sseSource = es;
+
+    es.addEventListener('ready', () => {
+      this.sseConnected = true;
+      this.updateTransportStatus();
+      if (this.isHost) {
+        this.sendRealtimeSignal('WEBRTC_SIGNAL', {
+          kind: 'host_ready',
+          from: clientId
+        });
+      } else {
+        this.initiateLanWebRtcToHost();
+        if (!this._sseJoinNotified) {
+          this._sseJoinNotified = true;
+          if (this.onPeerConnected) this.onPeerConnected('sse-host');
+        }
+      }
+    });
+
+    es.addEventListener('msg', (ev) => {
+      let data = null;
+      try { data = JSON.parse(ev.data); } catch (_) { return; }
+      if (!data || !data.event) return;
+      const { event, senderId, payload } = data;
+      if (event === 'STATE_SYNC' && !this.isHost && payload?.state) {
+        this.applyIncomingState(payload.state, payload.version);
+      } else if (event === 'AUCTION_SYNC' && !this.isHost && payload) {
+        this.applyIncomingAuctionSync(payload);
+      } else if (event === 'HOST_HANDOFF' && !this.isHost && payload) {
+        this.handleMessage({ type: 'HOST_HANDOFF', ...payload }, senderId);
+      } else if (event === 'HEARTBEAT' && !this.isHost) {
+        this.lastHostHeardAt = Date.now();
+      } else if ((event === 'CLIENT_ACTION' || event === 'AUCTION_BID') && this.isHost && payload?.action) {
+        const actorSender = payload.senderId || senderId;
+        if (actorSender && !this.isReservedId(actorSender)) {
+          this.dispatchIncomingAction(payload.action, actorSender);
+        }
+      } else if (event === 'WEBRTC_SIGNAL' && payload) {
+        this.handleWebRtcSignal(payload, senderId);
+      } else if (event === 'PING' && this.isHost && payload?.id) {
+        this.sendRealtimeSignal(
+          'PONG',
+          { id: payload.id, senderId: payload.senderId || senderId, hostNow: Date.now() },
+          senderId
+        );
+      } else if (event === 'PONG' && !this.isHost && payload?.id && this._pendingPings.has(payload.id)) {
+        const sentAt = this._pendingPings.get(payload.id);
+        this._pendingPings.delete(payload.id);
+        this.recordRtt(performance.now() - sentAt);
+      }
+    });
+
+    es.onerror = () => {
+      this.sseConnected = false;
+    };
+  }
+
+  closeAllLanConnections() {
+    if (this._lanRetryTimer) {
+      clearTimeout(this._lanRetryTimer);
+      this._lanRetryTimer = null;
+    }
+    this.lanPeers.forEach((entry) => {
+      try { entry?.dc?.close(); } catch (_) {}
+      try { entry?.pc?.close(); } catch (_) {}
+    });
+    this.lanPeers.clear();
+    if (this.lanHostChannel) {
+      try { this.lanHostChannel.close(); } catch (_) {}
+      this.lanHostChannel = null;
+    }
+    if (this.lanHostPc) {
+      try { this.lanHostPc.close(); } catch (_) {}
+      this.lanHostPc = null;
+    }
+    this.lanHostPendingIce = [];
+    this.lanDirectActive = false;
+    this.lanIsLocalWifi = false;
+  }
+
+  async initiateLanWebRtcToHost() {
+    if (this.isHost || typeof RTCPeerConnection === 'undefined' || !this.roomId) return;
+    if (this.lanHostChannel && this.lanHostChannel.readyState === 'open') return;
+    const now = Date.now();
+    if (
+      this.lanHostPc &&
+      (this.lanHostPc.connectionState === 'connecting' || this.lanHostPc.connectionState === 'new') &&
+      now - this._lanOfferStartedAt < 4500
+    ) {
+      return;
+    }
+
+    this._lanOfferStartedAt = now;
+    if (this.lanHostChannel) {
+      try { this.lanHostChannel.close(); } catch (_) {}
+      this.lanHostChannel = null;
+    }
+    if (this.lanHostPc) {
+      try { this.lanHostPc.close(); } catch (_) {}
+      this.lanHostPc = null;
+    }
+    this.lanHostPendingIce = [];
+
+    try {
+      const myId = this.getClientSenderId();
+      const pc = new RTCPeerConnection(this.getRtcConfig());
+      this.lanHostPc = pc;
+
+      const dc = pc.createDataChannel('monopoly-lan', { ordered: true });
+      this.lanHostChannel = dc;
+
+      dc.onopen = () => {
+        if (this.lanHostChannel !== dc) return;
+        this.lanDirectActive = true;
+        this.lastHostHeardAt = Date.now();
+        this.updateTransportStatus();
+        setTimeout(() => this.detectLanConnectionType(pc), 250);
+        // Immediate LAN ping so HUD ping drops to true 2-10ms Wi-Fi RTT right away
+        const pingId = `lan-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        this._pendingPings.set(pingId, performance.now());
+        try {
+          dc.send(JSON.stringify({ type: 'PING', payload: { id: pingId, senderId: myId, clientNow: Date.now() } }));
+        } catch (_) {}
+        if (!this._sseJoinNotified) {
+          this._sseJoinNotified = true;
+          if (this.onPeerConnected) this.onPeerConnected('lan-host');
+        }
+      };
+
+      dc.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(ev.data);
+          this.handleMessage(msg, 'lan-host');
+        } catch (_) {}
+      };
+
+      dc.onclose = () => {
+        if (this.lanHostChannel === dc) {
+          this.lanHostChannel = null;
+          this.lanDirectActive = false;
+          this.lanIsLocalWifi = false;
+          this.updateTransportStatus();
+        }
+      };
+
+      pc.onicecandidate = (ev) => {
+        if (ev.candidate && this.lanHostPc === pc) {
+          this.sendRealtimeSignal('WEBRTC_SIGNAL', {
+            kind: 'ice',
+            from: myId,
+            to: 'HOST',
+            candidate: ev.candidate.toJSON ? ev.candidate.toJSON() : ev.candidate
+          });
+        }
+      };
+
+      pc.onconnectionstatechange = () => {
+        if (this.lanHostPc !== pc) return;
+        if (pc.connectionState === 'connected') {
+          this.detectLanConnectionType(pc);
+        } else if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
+          this.lanDirectActive = false;
+          this.lanIsLocalWifi = false;
+          this.updateTransportStatus();
+          if (this._lanRetryTimer) clearTimeout(this._lanRetryTimer);
+          this._lanRetryTimer = setTimeout(() => {
+            if (!this.isHost && (!this.lanHostChannel || this.lanHostChannel.readyState !== 'open')) {
+              this.initiateLanWebRtcToHost();
+            }
+          }, 3000);
+        }
+      };
+
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      this.sendRealtimeSignal('WEBRTC_SIGNAL', {
+        kind: 'offer',
+        from: myId,
+        to: 'HOST',
+        sdp: pc.localDescription
+      });
+    } catch (_) {}
+  }
+
+  async handleWebRtcSignal(signal, rawSenderId = null) {
+    if (!signal || typeof signal !== 'object' || typeof RTCPeerConnection === 'undefined') return;
+    const myId = this.getClientSenderId();
+
+    if (this.isHost) {
+      const peerId = signal.from || rawSenderId;
+      if (!peerId || peerId === myId || this.isReservedId(peerId)) return;
+
+      if (signal.kind === 'offer' && signal.sdp) {
+        const existing = this.lanPeers.get(peerId);
+        if (existing) {
+          try { existing.dc?.close(); } catch (_) {}
+          try { existing.pc?.close(); } catch (_) {}
+          this.lanPeers.delete(peerId);
+        }
+
+        try {
+          const pc = new RTCPeerConnection(this.getRtcConfig());
+          const entry = { pc, dc: null, isLan: false, pendingIce: [] };
+          this.lanPeers.set(peerId, entry);
+
+          pc.ondatachannel = (ev) => {
+            const dc = ev.channel;
+            entry.dc = dc;
+            dc.onopen = () => {
+              this.lanDirectActive = true;
+              this.updateTransportStatus();
+              setTimeout(() => this.detectLanConnectionType(pc, entry), 250);
+              if (this.onPeerConnected) this.onPeerConnected(peerId);
+            };
+            dc.onmessage = (msgEv) => {
+              try {
+                const msg = JSON.parse(msgEv.data);
+                this.handleMessage(msg, peerId);
+              } catch (_) {}
+            };
+            dc.onclose = () => {
+              if (this.lanPeers.get(peerId) === entry) {
+                this.lanPeers.delete(peerId);
+              }
+              this.lanDirectActive = this.hasOpenLanPeers() > 0;
+              this.updateTransportStatus();
+            };
+          };
+
+          pc.onicecandidate = (ev) => {
+            if (ev.candidate && this.lanPeers.get(peerId) === entry) {
+              this.sendRealtimeSignal(
+                'WEBRTC_SIGNAL',
+                {
+                  kind: 'ice',
+                  from: myId,
+                  to: peerId,
+                  candidate: ev.candidate.toJSON ? ev.candidate.toJSON() : ev.candidate
+                },
+                peerId
+              );
+            }
+          };
+
+          pc.onconnectionstatechange = () => {
+            if (pc.connectionState === 'connected') {
+              this.detectLanConnectionType(pc, entry);
+            } else if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+              if (this.lanPeers.get(peerId) === entry) {
+                this.lanPeers.delete(peerId);
+                this.lanDirectActive = this.hasOpenLanPeers() > 0;
+                this.updateTransportStatus();
+              }
+            }
+          };
+
+          await pc.setRemoteDescription(new RTCSessionDescription(signal.sdp));
+          while (entry.pendingIce.length > 0) {
+            const cand = entry.pendingIce.shift();
+            try { await pc.addIceCandidate(new RTCIceCandidate(cand)); } catch (_) {}
+          }
+          const answer = await pc.createAnswer();
+          await pc.setLocalDescription(answer);
+          this.sendRealtimeSignal(
+            'WEBRTC_SIGNAL',
+            {
+              kind: 'answer',
+              from: myId,
+              to: peerId,
+              sdp: pc.localDescription
+            },
+            peerId
+          );
+        } catch (_) {}
+      } else if (signal.kind === 'ice' && signal.candidate) {
+        const entry = this.lanPeers.get(peerId);
+        if (!entry || !entry.pc) return;
+        if (entry.pc.remoteDescription) {
+          try { await entry.pc.addIceCandidate(new RTCIceCandidate(signal.candidate)); } catch (_) {}
+        } else {
+          entry.pendingIce.push(signal.candidate);
+        }
+      }
+      return;
+    }
+
+    // Guest side
+    if (signal.to && signal.to !== myId) return;
+
+    if (signal.kind === 'host_ready') {
+      if (!this.lanHostChannel || this.lanHostChannel.readyState !== 'open') {
+        this.initiateLanWebRtcToHost();
+      }
+    } else if (signal.kind === 'answer' && signal.sdp && this.lanHostPc) {
+      try {
+        if (this.lanHostPc.signalingState === 'have-local-offer') {
+          await this.lanHostPc.setRemoteDescription(new RTCSessionDescription(signal.sdp));
+          while (this.lanHostPendingIce.length > 0) {
+            const cand = this.lanHostPendingIce.shift();
+            try { await this.lanHostPc.addIceCandidate(new RTCIceCandidate(cand)); } catch (_) {}
+          }
+        }
+      } catch (_) {}
+    } else if (signal.kind === 'ice' && signal.candidate && this.lanHostPc) {
+      if (this.lanHostPc.remoteDescription) {
+        try { await this.lanHostPc.addIceCandidate(new RTCIceCandidate(signal.candidate)); } catch (_) {}
+      } else {
+        this.lanHostPendingIce.push(signal.candidate);
+      }
     }
   }
 
   recordRtt(sampleMs) {
-    const val = Math.max(12, Math.min(2500, Math.round(Number(sampleMs) || 80)));
-    this.rttMs = Math.round(this.rttMs * 0.65 + val * 0.35);
+    const val = Math.max(1, Math.min(2500, Math.round(Number(sampleMs) || 80)));
+    this.rttMs = val <= 15 && this.rttMs > 40 ? val : Math.round(this.rttMs * 0.65 + val * 0.35);
     const el = typeof document !== 'undefined' ? document.getElementById('ping-ms') : null;
     if (el) el.textContent = String(this.rttMs);
     if (this.onPingUpdate) this.onPingUpdate(this.rttMs);
@@ -278,12 +747,20 @@ class NetworkManager {
         if (firstKey) this._pendingPings.delete(firstKey);
       }
       const payload = { id: pingId, senderId: this.getClientSenderId(), clientNow: Date.now() };
+      if (this.lanHostChannel && this.lanHostChannel.readyState === 'open') {
+        try {
+          this.lanHostChannel.send(JSON.stringify({ type: 'PING', payload }));
+          return;
+        } catch (_) {}
+      }
       if (this.rtChannel && this.rtSubscribed) {
         this.rtChannel.send({ type: 'broadcast', event: 'PING', payload }).catch(() => {});
+      } else if (this.localRealtimeAvailable && this.sseConnected) {
+        this.sendRealtimeSignal('PING', payload);
       } else if (this.hostConn && this.hostConn.open) {
         this.hostConn.send({ type: 'PING', payload });
       }
-    }, 3500);
+    }, 3000);
   }
 
   setAuctionFastMode(enabled) {
@@ -387,6 +864,12 @@ class NetworkManager {
         }
       });
 
+      ch.on('broadcast', { event: 'WEBRTC_SIGNAL' }, ({ payload }) => {
+        if (payload) {
+          this.handleWebRtcSignal(payload, payload.from || null);
+        }
+      });
+
       ch.on('broadcast', { event: 'PING' }, ({ payload }) => {
         if (this.isHost && payload?.id) {
           ch.send({
@@ -432,16 +915,22 @@ class NetworkManager {
       ch.subscribe((status) => {
         this.rtSubscribed = status === 'SUBSCRIBED';
         if (this.rtSubscribed) {
-          this.updateStatus(
-            this.isHost
-              ? `Cloud Room (${this.roomId}) — Realtime WebSocket Live`
-              : `Connected (${this.roomId}) — Realtime WebSocket Live`
-          );
+          this.updateTransportStatus();
           // Restart sync loop with relaxed fallback interval since WebSockets are live
           this.startServerSyncLoop();
           if (this.auctionFastMode) {
             this.auctionFastMode = false;
             this.setAuctionFastMode(true);
+          }
+          // Automatically establish direct Same-Wi-Fi WebRTC LAN DataChannels over Supabase signaling!
+          if (this.isHost) {
+            ch.send({
+              type: 'broadcast',
+              event: 'WEBRTC_SIGNAL',
+              payload: { kind: 'host_ready', from: this.getClientSenderId() }
+            }).catch(() => {});
+          } else {
+            this.initiateLanWebRtcToHost();
           }
         }
       });
@@ -750,6 +1239,7 @@ class NetworkManager {
 
       this.isHost = true;
       this.hostConn = null;
+      this.closeAllLanConnections();
       this.lastHostHeardAt = Date.now();
       this.localStateSeq = Math.max(this.localStateSeq, this.lastAppliedSyncSeq, Number(serverState?.syncSeq || 0)) + 1;
       this.lastAppliedSyncSeq = 0;
@@ -763,6 +1253,10 @@ class NetworkManager {
       if (this.serverAvailable) {
         this.startServerSyncLoop();
       }
+      if (this.localRealtimeAvailable) {
+        this.initLocalRealtimeStream();
+      }
+      this.sendRealtimeSignal('WEBRTC_SIGNAL', { kind: 'host_ready', from: this.getClientSenderId() });
 
       if (typeof this.onHostMigrated === 'function') {
         this.onHostMigrated(promotedPlayerId, serverState);
@@ -885,25 +1379,36 @@ class NetworkManager {
     this.roomId = targetRoomId.trim().toUpperCase();
     this.serverVersion = 0;
     this.lastHostHeardAt = Date.now();
+    this._sseJoinNotified = false;
+    this.closeAllLanConnections();
     this.initBroadcastChannel();
 
     if (this.serverAvailable) {
       this.initRealtimeChannel();
       this.startServerSyncLoop();
       this.startHostFailoverMonitor();
-      this.updateStatus(`Connected to Cloud Room (${this.roomId})`);
+    }
+
+    if (this.localRealtimeAvailable) {
+      this.initLocalRealtimeStream();
+      this.startHostFailoverMonitor();
+    }
+
+    if (this.serverAvailable || this.localRealtimeAvailable) {
+      this.startPingLoop();
+      this.updateTransportStatus();
     }
 
     if (!this.peer) return;
     if (!this.peer.open) {
       this.pendingJoinRoom = this.roomId;
-      if (!this.serverAvailable) {
+      if (!this.serverAvailable && !this.localRealtimeAvailable) {
         this.updateStatus(`Initializing peer to join ${this.roomId}...`);
       }
       return;
     }
 
-    if (!this.serverAvailable) {
+    if (!this.serverAvailable && !this.localRealtimeAvailable) {
       this.updateStatus(`Connecting to ${this.roomId}...`);
     }
     const conn = this.peer.connect(this.roomId, { reliable: true });
@@ -967,9 +1472,13 @@ class NetworkManager {
     } else if (msg.type === 'HEARTBEAT' && !this.isHost) {
       this.lastHostHeardAt = Date.now();
     } else if (msg.type === 'PING' && this.isHost && msg.payload?.id) {
-      const conn = senderId ? this.connections.get(senderId) : null;
-      if (conn && conn.open) {
-        conn.send({ type: 'PONG', payload: { id: msg.payload.id, hostNow: Date.now() } });
+      const pongMsg = { type: 'PONG', payload: { id: msg.payload.id, hostNow: Date.now() } };
+      const lanEntry = senderId ? this.lanPeers.get(senderId) : null;
+      if (lanEntry?.dc && lanEntry.dc.readyState === 'open') {
+        try { lanEntry.dc.send(JSON.stringify(pongMsg)); } catch (_) {}
+      } else {
+        const conn = senderId ? this.connections.get(senderId) : null;
+        if (conn && conn.open) conn.send(pongMsg);
       }
     } else if (msg.type === 'PONG' && !this.isHost && msg.payload?.id) {
       if (this._pendingPings.has(msg.payload.id)) {
@@ -984,10 +1493,28 @@ class NetworkManager {
   }
 
   broadcast(data, excludePeer = null) {
+    // 1. FASTEST PATH: Direct Same-Wi-Fi WebRTC LAN DataChannels (~2-8ms local router hop!)
+    if (this.lanPeers.size > 0) {
+      let serialized = null;
+      try { serialized = JSON.stringify(data); } catch (_) {}
+      if (serialized) {
+        this.lanPeers.forEach((entry, peerId) => {
+          if (peerId !== excludePeer && entry?.dc && entry.dc.readyState === 'open') {
+            try { entry.dc.send(serialized); } catch (_) {}
+          }
+        });
+      }
+    }
+
+    // 2. PeerJS fallback connections (offline static mode)
     this.connections.forEach((conn, peerId) => {
       if (peerId !== excludePeer && conn.open) conn.send(data);
     });
+
+    // 3. Same-browser multi-tab instant sync
     if (this.bc) this.bc.postMessage(data);
+
+    // 4. Cloud Supabase Realtime WebSocket broadcast
     if (this.rtChannel && this.rtSubscribed) {
       if (data?.type === 'STATE_SYNC') {
         this.rtChannel.send({
@@ -1001,6 +1528,23 @@ class NetworkManager {
           event: 'AUCTION_SYNC',
           payload: data.payload
         }).catch(() => {});
+      }
+    }
+
+    // 5. Built-in Express SSE real-time relay (for any player still upgrading to LAN P2P or behind strict NAT)
+    if (this.localRealtimeAvailable && this.roomId) {
+      const allOnLan = this.hasAllRemotePeersOnLan();
+      if (!allOnLan || data?.type === 'HOST_HANDOFF') {
+        if (data?.type === 'STATE_SYNC') {
+          this.sendSseRelay('STATE_SYNC', { version: this.serverVersion + 1, state: data.payload });
+        } else if (data?.type === 'AUCTION_SYNC') {
+          this.sendSseRelay('AUCTION_SYNC', data.payload);
+        } else if (data?.type === 'HOST_HANDOFF') {
+          this.sendSseRelay('HOST_HANDOFF', {
+            targetSessionToken: data.targetSessionToken,
+            payload: data.payload
+          });
+        }
       }
     }
   }
@@ -1067,7 +1611,17 @@ class NetworkManager {
     }
 
     const senderId = this.getClientSenderId();
-    // 1. Fastest path: dedicated low-latency Realtime WebSocket broadcast
+    let lanSent = false;
+
+    // 1. FASTEST PATH: Direct Same-Wi-Fi WebRTC LAN DataChannel (~2-5ms)
+    if (this.lanHostChannel && this.lanHostChannel.readyState === 'open') {
+      try {
+        this.lanHostChannel.send(JSON.stringify({ type: 'CLIENT_ACTION', payload: stampedAction }));
+        lanSent = true;
+      } catch (_) {}
+    }
+
+    // 2. Dual-path redundant Realtime WS / Express SSE (guarantees zero lost bids even on Wi-Fi hiccups)
     if (this.rtChannel && this.rtSubscribed) {
       this.rtChannel.send({
         type: 'broadcast',
@@ -1075,15 +1629,18 @@ class NetworkManager {
         payload: { action: stampedAction, senderId }
       }).catch(() => {});
     }
+    if (this.localRealtimeAvailable && !lanSent) {
+      this.sendSseRelay('AUCTION_BID', { action: stampedAction, senderId });
+    }
 
-    // 2. PeerJS / BroadcastChannel direct delivery if available
-    if (this.hostConn && this.hostConn.open) {
+    // 3. PeerJS / BroadcastChannel direct delivery if available
+    if (!lanSent && this.hostConn && this.hostConn.open) {
       this.hostConn.send({ type: 'CLIENT_ACTION', payload: stampedAction });
     } else if (this.bc) {
       this.bc.postMessage({ type: 'CLIENT_ACTION', payload: stampedAction, senderId });
     }
 
-    // 3. Reliable HTTP backup (deduplicated by actionId on host)
+    // 4. Reliable HTTP backup when Supabase is configured (deduplicated by actionId on host)
     if (this.serverAvailable && this.roomId) {
       const sessionToken = stampedAction?.sessionToken || window.game?.mySessionToken || null;
       fetch('/room-action', {
@@ -1115,15 +1672,32 @@ class NetworkManager {
     }
 
     const senderId = this.getClientSenderId();
-    if (this.rtChannel && this.rtSubscribed) {
-      this.rtChannel.send({
-        type: 'broadcast',
-        event: 'CLIENT_ACTION',
-        payload: { action: stampedAction, senderId }
-      }).catch(() => {});
+    let lanSent = false;
+
+    // 1. FASTEST PATH: Direct Same-Wi-Fi WebRTC LAN DataChannel (~2-5ms)
+    if (this.lanHostChannel && this.lanHostChannel.readyState === 'open') {
+      try {
+        this.lanHostChannel.send(JSON.stringify({ type: 'CLIENT_ACTION', payload: stampedAction }));
+        lanSent = true;
+      } catch (_) {}
     }
 
-    if (this.serverAvailable && this.roomId) {
+    // 2. Real-time fallback (Supabase Realtime WS / Express SSE) when LAN channel isn't open yet
+    if (!lanSent) {
+      if (this.rtChannel && this.rtSubscribed) {
+        this.rtChannel.send({
+          type: 'broadcast',
+          event: 'CLIENT_ACTION',
+          payload: { action: stampedAction, senderId }
+        }).catch(() => {});
+      }
+      if (this.localRealtimeAvailable) {
+        this.sendSseRelay('CLIENT_ACTION', { action: stampedAction, senderId });
+      }
+    }
+
+    // 3. Reliable HTTP backup when Supabase is configured and LAN channel isn't active
+    if (this.serverAvailable && this.roomId && (!lanSent || stampedAction.type === 'JOIN_PLAYER')) {
       const sessionToken = stampedAction?.sessionToken || window.game?.mySessionToken || null;
       fetch('/room-action', {
         method: 'POST',
@@ -1138,7 +1712,7 @@ class NetworkManager {
       }).catch(() => {});
     }
 
-    if (this.hostConn && this.hostConn.open) {
+    if (!lanSent && this.hostConn && this.hostConn.open) {
       this.hostConn.send({ type: 'CLIENT_ACTION', payload: stampedAction });
     } else if (this.bc) {
       this.bc.postMessage({ type: 'CLIENT_ACTION', payload: stampedAction, senderId });

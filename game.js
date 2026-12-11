@@ -1953,8 +1953,13 @@ class MonopolyGame {
 
     const resetSec = Math.max(3, Number(customResetTime) || 6);
     const initBid = Math.max(0, Number(customStartPrice) || 0);
-    const hasRemotePeers = window.net.connections.size > 0 || window.net.serverAvailable;
-    const syncGraceMs = hasRemotePeers ? 350 : 80;
+    const allOnLan = Boolean(window.net.hasAllRemotePeersOnLan?.());
+    const hasRemotePeers =
+      window.net.connections.size > 0 ||
+      (window.net.lanPeers?.size || 0) > 0 ||
+      window.net.serverAvailable ||
+      window.net.localRealtimeAvailable;
+    const syncGraceMs = allOnLan ? 120 : hasRemotePeers ? 350 : 80;
     const now = Date.now();
     const startsAt = now + syncGraceMs;
     const endsAt = startsAt + resetSec * 1000;
@@ -2101,8 +2106,13 @@ class MonopolyGame {
 
       if (remainingMs <= 0) {
         // Enter anti-latency closing grace window so last-second network bids are guaranteed to register
-        const hasRemote = window.net.connections.size > 0 || window.net.serverAvailable;
-        const graceMs = hasRemote ? 1400 : 120;
+        const allOnLan = Boolean(window.net.hasAllRemotePeersOnLan?.());
+        const hasRemote =
+          window.net.connections.size > 0 ||
+          (window.net.lanPeers?.size || 0) > 0 ||
+          window.net.serverAvailable ||
+          window.net.localRealtimeAvailable;
+        const graceMs = allOnLan ? 480 : hasRemote ? 1400 : 120;
         auc.phase = 'closing';
         auc.timeLeft = 0;
         auc.closingStartedAt = tickNow;
