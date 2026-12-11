@@ -8,6 +8,7 @@ class NetworkManager {
     this.tabClientId = this.loadOrCreateClientId();
     this.hostToken = this.loadOrCreateHostToken();
     this.isHost = true;
+    this.cloudEnabled = this.loadCloudPreference();
     this.serverAvailable = false;
     this.supabaseUrl = null;
     this.supabaseAnonKey = null;
@@ -238,7 +239,53 @@ class NetworkManager {
     }
   }
 
+  loadCloudPreference() {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('cloud') === '1') return true;
+      return localStorage.getItem('monopoly_cloud_mode') === '1';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  async setCloudEnabled(enabled, initialState = null) {
+    const next = Boolean(enabled);
+    this.cloudEnabled = next;
+    try {
+      localStorage.setItem('monopoly_cloud_mode', next ? '1' : '0');
+    } catch (_) {}
+
+    if (!next) {
+      this.serverAvailable = false;
+      this.rtSubscribed = false;
+      if (this.pollTimer) { clearInterval(this.pollTimer); this.pollTimer = null; }
+      if (this.heartbeatTimer) { clearInterval(this.heartbeatTimer); this.heartbeatTimer = null; }
+      if (this.failoverTimer) { clearInterval(this.failoverTimer); this.failoverTimer = null; }
+      if (this.rtChannel && this.sbClient) {
+        try { this.sbClient.removeChannel(this.rtChannel); } catch (_) {}
+        this.rtChannel = null;
+      }
+      this.updateStatus(
+        this.isHost
+          ? `P2P Room Ready (${this.roomId}) — Fast Direct Sync`
+          : `Connected via P2P (${this.roomId}) — Fast Direct Sync`
+      );
+      return false;
+    }
+
+    const ok = await this.initCloudServer();
+    if (ok && this.isHost) {
+      await this.ensureServerRoomCreated(initialState || window.game?.state || {});
+    }
+    return ok;
+  }
+
   async initCloudServer() {
+    if (!this.cloudEnabled) {
+      this.serverAvailable = false;
+      return false;
+    }
     try {
       const res = await this.fetchWithTimeout('/health', { cache: 'no-store' }, 3500);
       if (!res.ok) return;
@@ -640,7 +687,7 @@ class NetworkManager {
   }
 
   async pushStateToServer(stateSnapshot) {
-    if (!this.serverAvailable || !this.isHost) return;
+    if (!this.cloudEnabled || !this.serverAvailable || !this.isHost) return;
     if (this.pushInFlight) {
       this.queuedStatePush = stateSnapshot;
       return;

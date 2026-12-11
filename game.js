@@ -1161,7 +1161,7 @@ class MonopolyGame {
         this.addHistory(player.color, `${this.esc(player.name)} passed Go and collected $ 200`);
       }
       this.broadcastState();
-    }, 330);
+    }, 150);
   }
 
   sendToJail(player) {
@@ -3546,7 +3546,19 @@ class MonopolyGame {
     document.getElementById('btn-close-own-auc-x').onclick = closeOwnAuc;
     document.getElementById('btn-close-own-auc-pill').onclick = closeOwnAuc;
 
-    document.getElementById('btn-lobby-open').onclick = () => document.getElementById('modal-lobby').classList.remove('hidden');
+    const netModeSel = document.getElementById('sel-net-mode');
+    if (netModeSel) {
+      netModeSel.value = window.net.cloudEnabled ? 'cloud' : 'p2p';
+      netModeSel.onchange = async (e) => {
+        const wantCloud = e.target.value === 'cloud';
+        await window.net.setCloudEnabled(wantCloud, this.state);
+        this.renderLobby();
+      };
+    }
+    document.getElementById('btn-lobby-open').onclick = () => {
+      if (netModeSel) netModeSel.value = window.net.cloudEnabled ? 'cloud' : 'p2p';
+      document.getElementById('modal-lobby').classList.remove('hidden');
+    };
     document.getElementById('btn-end-game-all')?.addEventListener('click', () => this.openConfirmEndAllModal());
     document.getElementById('btn-exit-game')?.addEventListener('click', () => this.openConfirmExitModal());
 
