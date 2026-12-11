@@ -114,10 +114,10 @@ class NetworkManager {
       this.supabaseUrl = info.supabaseUrl || null;
       this.supabaseAnonKey = info.supabaseAnonKey || null;
 
-      this.initRealtimeChannel();
       this.startServerSyncLoop();
       this.startServerTickLoop();
-      this.updateStatus(`Server Room (${this.roomId}) — Connecting...`);
+      this.updateStatus(`Server Room (${this.roomId}) — Ready (Syncing...)`);
+      this.initRealtimeChannel();
     } catch (_) {
       this.serverAvailable = false;
     }
@@ -250,8 +250,12 @@ class NetworkManager {
           forceNewGame
         })
       });
-      if (!res.ok) return null;
-      const data = await res.json();
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        const errMsg = data?.error || `HTTP ${res.status}`;
+        this.updateStatus(`Server Room (${this.roomId}) — ${errMsg}`);
+        return null;
+      }
       if (data?.room?.version) {
         this.serverVersion = Math.max(this.serverVersion, Number(data.room.version));
       }
@@ -260,7 +264,8 @@ class NetworkManager {
       }
       this.updateStatus(`Server Hosted (${this.roomId}) — ${this.rtSubscribed ? 'Realtime Live' : 'Connected'}`);
       return data;
-    } catch (_) {
+    } catch (err) {
+      this.updateStatus(`Server Room (${this.roomId}) — Network error`);
       return null;
     }
   }

@@ -1,17 +1,21 @@
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
-  const url = process.env.SUPABASE_URL || '';
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
-  const anonKey =
+  const url = (process.env.SUPABASE_URL || '').trim();
+  const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  const anonKey = (
     process.env.SUPABASE_ANON_KEY ||
     process.env.SUPABASE_PUBLISHABLE_KEY ||
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
-    '';
+    ''
+  ).trim();
   const configured = Boolean(url && (serviceKey || anonKey));
   return res.status(200).json({
     ok: true,
     service: 'monopoly-3d-server',
     supabaseConfigured: configured,
+    hasUrl: Boolean(url),
+    hasServiceKey: Boolean(serviceKey),
+    hasAnonKey: Boolean(anonKey),
     supabaseUrl: configured ? url : null,
     supabaseAnonKey: anonKey || null,
     timestamp: Date.now()

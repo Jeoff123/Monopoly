@@ -284,11 +284,16 @@ class MonopolyGame {
             });
           }
         } else {
-          await window.net.createOrJoinRoom({
+          const created = await window.net.createOrJoinRoom({
             creatorName: savedName,
             ringIndex: this.selectedRing,
             forceNewGame: Boolean(existingSrv?.room?.state?.gameOver)
           });
+          if (!created) {
+            this.initOfflineFallbackState(savedName);
+            this.renderLobby();
+            this.renderAll();
+          }
         }
       }
     });
