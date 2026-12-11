@@ -33,6 +33,8 @@ class BoardRenderer3D {
     this.buildingGroups = [];
     this.tokenMeshes = new Map();
     this.diceMeshes = [];
+    this._turnIndicatorMesh = null;
+    this._turnIndicatorCacheKey = null;
     this.diceAnim = null;
     this.followPawnId = null;
     this._savedFollowCam = null;
@@ -1402,6 +1404,84 @@ class BoardRenderer3D {
     if (typeof this.onGraphicsReloaded === 'function') {
       this.onGraphicsReloaded();
     }
+  }
+
+  setTurnIndicator(text, colorHex = '#38bdf8', visible = true) {
+    if (!visible || !text) {
+      if (this._turnIndicatorMesh) {
+        this.scene.remove(this._turnIndicatorMesh);
+        this._turnIndicatorMesh.geometry?.dispose();
+        this._turnIndicatorMesh.material?.map?.dispose();
+        this._turnIndicatorMesh.material?.dispose();
+        this._turnIndicatorMesh = null;
+      }
+      this._turnIndicatorCacheKey = null;
+      return;
+    }
+
+    const cacheKey = `${text}::${colorHex}`;
+    if (this._turnIndicatorMesh && this._turnIndicatorCacheKey === cacheKey) {
+      this._turnIndicatorMesh.visible = true;
+      return;
+    }
+
+    if (this._turnIndicatorMesh) {
+      this.scene.remove(this._turnIndicatorMesh);
+      this._turnIndicatorMesh.geometry?.dispose();
+      this._turnIndicatorMesh.material?.map?.dispose();
+      this._turnIndicatorMesh.material?.dispose();
+      this._turnIndicatorMesh = null;
+    }
+
+    const c = document.createElement('canvas');
+    c.width = 768;
+    c.height = 128;
+    const ctx = c.getContext('2d');
+
+    ctx.clearRect(0, 0, c.width, c.height);
+
+    // Pill background on board
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+    ctx.strokeStyle = colorHex || '#38bdf8';
+    ctx.lineWidth = 6;
+    const padX = 14;
+    const padY = 12;
+    const r = 46;
+    const w = c.width - padX * 2;
+    const h = c.height - padY * 2;
+    ctx.beginPath();
+    ctx.roundRect(padX, padY, w, h, r);
+    ctx.fill();
+    ctx.stroke();
+
+    // Colored status dot on left
+    ctx.fillStyle = colorHex || '#38bdf8';
+    ctx.beginPath();
+    ctx.arc(padX + 44, c.height * 0.5, 16, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Turn label text
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = '800 34px Inter, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const label = String(text).length > 34 ? String(text).slice(0, 33) + '…' : String(text);
+    ctx.fillText(label, c.width * 0.5 + 18, c.height * 0.5 + 1);
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.anisotropy = Math.min(this.renderer?.capabilities?.getMaxAnisotropy?.() || 1, 4);
+    tex.minFilter = THREE.LinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+
+    const geo = new THREE.PlaneGeometry(5.6, 0.93);
+    const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.set(0, 0.39, 5.15);
+
+    this.scene.add(mesh);
+    this._turnIndicatorMesh = mesh;
+    this._turnIndicatorCacheKey = cacheKey;
   }
 
   resetCamera(topDown = false, smooth = true) {

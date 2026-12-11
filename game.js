@@ -2348,24 +2348,22 @@ class MonopolyGame {
     const ctrl = this.getControlledPlayer();
     if (!this.state.started || this.state.gameOver || !active || !ctrl) {
       if (banner) banner.classList.add('hidden');
+      this.renderer3d?.setTurnIndicator?.('', '#38bdf8', false);
       return;
     }
 
-    if (banner) {
-      banner.style.setProperty('--turn-color', active.color || '#38bdf8');
-      const isCtrlTurn = active.id === ctrl.id && !active.isBot;
-      const statusMsg = this.state.auction
-        ? 'Auction in progress...'
-        : this.state.isMoving
-        ? `${active.name} is moving...`
-        : isCtrlTurn
-        ? this.state.hasRolled
-          ? 'Your Turn — Finish actions'
-          : 'Your Turn — Roll dice'
-        : `Waiting for ${active.name}...`;
-      document.getElementById('turn-status-text').textContent = statusMsg;
-      banner.classList.remove('hidden');
-    }
+    if (banner) banner.classList.add('hidden');
+    const isCtrlTurn = active.id === ctrl.id && !active.isBot;
+    const statusMsg = this.state.auction
+      ? 'Auction in progress...'
+      : this.state.isMoving
+      ? `${active.name} is moving...`
+      : isCtrlTurn
+      ? this.state.hasRolled
+        ? 'Your Turn — Finish actions'
+        : 'Your Turn — Roll dice'
+      : `Waiting for ${active.name}...`;
+    this.renderer3d?.setTurnIndicator?.(statusMsg, active.color || '#38bdf8', true);
 
     const isMyTurn = active.id === ctrl.id && !active.isBot && !this.state.auction && !this.state.isMoving;
     const ownsAny = window.BOARD_TILES.some((t) => this.state.properties[t.id]?.ownerId === ctrl.id);

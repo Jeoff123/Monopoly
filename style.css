@@ -1830,16 +1830,7 @@ body {
 
 /* Unified Mobile View Applied Across All Devices */
 .turn-status-banner {
-  top: calc(max(6px, env(safe-area-inset-top)) + 144px);
-  bottom: auto;
-  left: 50%;
-  transform: translateX(-50%);
-  width: max-content;
-  max-width: calc(100vw - 24px);
-  padding: 5px 12px;
-  font-size: 0.72rem;
-  border-radius: 999px;
-  pointer-events: none;
+  display: none !important;
 }
 
 
