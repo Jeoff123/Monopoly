@@ -18,6 +18,18 @@
   user-select: none;
 }
 
+input,
+textarea,
+select {
+  user-select: text;
+  -webkit-user-select: text;
+  touch-action: auto;
+}
+
+input[type="range"] {
+  touch-action: pan-x;
+}
+
 html, body {
   overscroll-behavior: none;
   touch-action: none;
@@ -30,6 +42,7 @@ body {
   font-family: 'Inter', system-ui, -apple-system, sans-serif;
   width: 100vw;
   height: 100vh;
+  height: 100dvh;
   overflow: hidden;
 }
 
@@ -1025,6 +1038,9 @@ body {
   display: flex;
   flex-direction: column;
   gap: 5px;
+  max-height: 220px;
+  overflow-y: auto;
+  touch-action: pan-y;
 }
 
 .roster-box li {
@@ -1034,6 +1050,8 @@ body {
   font-size: 0.8rem;
   display: flex;
   justify-content: space-between;
+  align-items: center;
+  gap: 8px;
 }
 
 .lobby-footer {
@@ -1409,14 +1427,27 @@ body {
   border: 1px solid rgba(255, 255, 255, 0.25);
 }
 
-/* Mobile Responsive Layout: Stack action buttons & icon-only Fullscreen/Settings */
-
 /* Unified Mobile View Applied Across All Devices */
-/* 1. TOP HANDHELD HEADER BAR: Brand + Camera/Graphics + Fullscreen/Settings Icons in one clean row */
-.hud-top-left {
+/* 1. TOP HUD FLOW STACK: Brand/Controls Header + 6-Player Strip + Status Pill (never overlaps on any viewport) */
+.hud-top-stack {
+  position: fixed;
   top: max(6px, env(safe-area-inset-top));
   left: max(8px, env(safe-area-inset-left));
   right: max(8px, env(safe-area-inset-right));
+  z-index: 11;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.hud-top-left {
+  position: relative;
+  top: auto;
+  left: auto;
+  right: auto;
+  width: 100%;
   flex-direction: row;
   flex-wrap: wrap;
   align-items: center;
@@ -1429,6 +1460,7 @@ body {
   border-radius: 10px;
   padding: 5px 8px;
   padding-right: 78px; /* Reserve space on top-right for Fullscreen & Settings icons */
+  pointer-events: auto;
 }
 
 .brand-row {
@@ -1466,10 +1498,9 @@ body {
   flex-shrink: 0;
 }
 
-/* Hide redundant +/- zoom buttons on mobile since 2-finger pinch zoom is native */
 #btn-zoom-in,
 #btn-zoom-out {
-  display: none;
+  display: inline-flex;
 }
 
 /* Icon-only Fullscreen & Settings docked neatly inside the top-right of the header bar */
@@ -1498,17 +1529,20 @@ body {
 
 /* 2. HORIZONTAL SCROLLABLE PLAYER STRIP BELOW HEADER (Keeps center 3D board 100% open!) */
 .hud-top-right {
-  top: calc(max(6px, env(safe-area-inset-top)) + 74px);
-  left: max(8px, env(safe-area-inset-left));
-  right: max(8px, env(safe-area-inset-right));
-  width: auto;
+  position: relative;
+  top: auto;
+  left: auto;
+  right: auto;
+  width: 100%;
   max-height: none;
   flex-direction: row;
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
+  touch-action: pan-x;
   gap: 6px;
   padding: 2px 0;
+  pointer-events: auto;
 }
 
 .hud-top-right::-webkit-scrollbar {
@@ -1523,7 +1557,7 @@ body {
   border-radius: 8px;
   padding: 5px 7px;
   gap: 4px;
-  min-width: 132px;
+  min-width: 148px;
   flex-shrink: 0;
 }
 
@@ -1556,7 +1590,7 @@ body {
 
 .p-username {
   font-size: 0.76rem;
-  max-width: 68px;
+  max-width: 78px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1582,8 +1616,9 @@ body {
 
 .p-money-stack {
   flex-direction: row;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   flex: 1;
   gap: 4px;
 }
@@ -1598,12 +1633,14 @@ body {
 
 .p-cash-val {
   font-size: 0.72rem;
+  margin-right: auto;
+  white-space: nowrap;
 }
 
 .monopoly-cyan-mini {
   font-size: 0.64rem;
   padding: 3px 6px;
-  min-width: 46px;
+  min-width: 44px;
   border-radius: 4px;
 }
 
@@ -1640,6 +1677,10 @@ body {
   -webkit-backdrop-filter: blur(8px);
 }
 
+.feed-list {
+  touch-action: pan-y;
+}
+
 .ping-bar {
   font-size: 0.56rem;
   top: -15px;
@@ -1657,33 +1698,42 @@ body {
   left: 50%;
   transform: translateX(-50%);
   width: min(260px, calc(100vw - 24px));
+  max-height: calc(100dvh - 300px);
+  overflow-y: auto;
   border-radius: 8px;
 }
 
 .waiting-host-pill {
-  top: calc(max(6px, env(safe-area-inset-top)) + 118px);
+  position: relative;
+  top: auto;
   bottom: auto;
-  left: 50%;
-  transform: translateX(-50%);
+  left: auto;
+  transform: none;
+  align-self: center;
   width: max-content;
-  max-width: calc(100vw - 20px);
+  max-width: 100%;
   padding: 6px 12px;
   font-size: 0.72rem;
   gap: 7px;
+  pointer-events: auto;
 }
 
-/* 5. FULL-SCREEN / BOTTOM-SHEET FRIENDLY MODALS FOR HANDHELD SCREENS */
+/* 5. FULL-SCREEN / BOTTOM-SHEET FRIENDLY MODALS */
 .monopoly-overlay {
   padding: 10px;
-  align-items: flex-end;
+  align-items: center;
   overflow-y: auto;
+  touch-action: pan-y;
 }
 
 .monopoly-auction-window {
   grid-template-columns: 1fr;
   max-height: 86vh;
+  max-height: 86dvh;
   overflow-y: auto;
+  touch-action: pan-y;
   border-radius: 12px;
+  margin: auto;
 }
 
 .auc-col-left {
@@ -1700,6 +1750,10 @@ body {
   border-left: none;
   border-top: 1px solid var(--border-subtle);
   padding: 12px 14px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(145px, 1fr));
+  gap: 8px;
+  align-content: start;
 }
 
 .trade-split,
@@ -1718,13 +1772,22 @@ body {
   border-bottom: 1px solid var(--border-subtle);
 }
 
+.trade-prop-list,
+.manage-grid,
+.summary-standings-list {
+  touch-action: pan-y;
+}
+
 .monopoly-lobby-window,
 .monopoly-trade-window,
 .monopoly-own-auc-wrap,
 .monopoly-compact-window {
   max-height: 88vh;
+  max-height: 88dvh;
   overflow-y: auto;
+  touch-action: pan-y;
   border-radius: 12px;
+  margin: auto;
 }
 
 .lobby-footer {
@@ -1738,7 +1801,6 @@ body {
   height: 215px;
   margin: auto;
 }
-
 
 .trade-pardon-row {
   display: flex;
@@ -1775,24 +1837,9 @@ body {
   cursor: not-allowed;
 }
 
-/* Active Turn Indicator Banner above Action Stack */
+/* Active Turn Indicator Banner (rendered on 3D canvas; HUD pill remains hidden) */
 .turn-status-banner {
-  position: fixed;
-  bottom: 215px;
-  left: 18px;
-  z-index: 10;
-  width: 210px;
-  background: rgba(20, 24, 34, 0.94);
-  border: 1px solid var(--turn-color, rgba(56, 189, 248, 0.45));
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
-  border-radius: 6px;
-  padding: 7px 10px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 0.76rem;
-  font-weight: 700;
-  color: #f8fafc;
+  display: none !important;
 }
 
 .turn-status-dot {
@@ -1826,13 +1873,6 @@ body {
   border-radius: 2px;
   flex-shrink: 0;
 }
-
-
-/* Unified Mobile View Applied Across All Devices */
-.turn-status-banner {
-  display: none !important;
-}
-
 
 /* Property Planning & Strategy Controls inside Manage Modal */
 .manage-plan-bar {
@@ -1911,20 +1951,23 @@ body {
 
 /* Reload Resume Banner (5-second prompt from localStorage) */
 .resume-game-banner {
-  position: fixed;
-  top: 62px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 45;
+  position: relative;
+  top: auto;
+  left: auto;
+  transform: none;
+  align-self: center;
+  z-index: 14;
   background: rgba(18, 22, 32, 0.96);
   border: 1px solid var(--monopoly-cyan);
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
   border-radius: 8px;
-  padding: 10px 14px;
+  padding: 8px 10px;
   display: flex;
   align-items: center;
-  gap: 12px;
-  max-width: calc(100vw - 24px);
+  gap: 8px;
+  font-size: 0.72rem;
+  max-width: 100%;
+  pointer-events: auto;
 }
 
 .resume-banner-copy {
@@ -1941,16 +1984,6 @@ body {
   gap: 6px;
 }
 
-
-/* Unified Mobile View Applied Across All Devices */
-.resume-game-banner {
-  top: calc(max(8px, env(safe-area-inset-top)) + 52px);
-  padding: 8px 10px;
-  gap: 8px;
-  font-size: 0.72rem;
-}
-
-
 /* Highlight incoming trades addressed to the current player */
 .trade-card-mini.incoming-for-me {
   border: 1.5px solid #22c55e;
@@ -1966,24 +1999,6 @@ body {
   padding: 2px 6px;
   border-radius: 4px;
   letter-spacing: 0.04em;
-}
-
-/* Unified Mobile View Cross-Device Polish */
-#btn-zoom-in,
-#btn-zoom-out {
-  display: inline-flex;
-}
-
-.monopoly-overlay {
-  align-items: center;
-}
-
-.monopoly-auction-window,
-.monopoly-lobby-window,
-.monopoly-trade-window,
-.monopoly-own-auc-wrap,
-.monopoly-compact-window {
-  margin: auto;
 }
 
 /* Collapsible Trades & History Box (Default: Normal Size) */
@@ -2110,6 +2125,12 @@ body {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.summary-standings-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 
 .summary-standings-list {

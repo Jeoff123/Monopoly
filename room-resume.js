@@ -63,9 +63,10 @@ export default async function handler(req, res) {
     const cleanToken = sessionToken ? String(sessionToken).slice(0, 64) : '';
     const cleanName = playerName ? String(playerName).trim().toLowerCase() : '';
 
+    const hostPid = st.hostPlayerId || 'host';
     const matchedPlayer =
       (cleanToken && players.find((p) => p.sessionToken === cleanToken && !p.isBot)) ||
-      (cleanName && players.find((p) => !p.isBot && p.id !== 'host' && String(p.name || '').trim().toLowerCase() === cleanName));
+      (cleanName && players.find((p) => !p.isBot && p.id !== hostPid && String(p.name || '').trim().toLowerCase() === cleanName));
 
     if (!matchedPlayer) {
       return res.status(200).json({

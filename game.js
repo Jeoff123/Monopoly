@@ -1717,6 +1717,13 @@ class MonopolyGame {
         return;
       }
 
+      const tile = window.BOARD_TILES[auc.tileId];
+      if (!tile) {
+        clearInterval(this.auctionInterval);
+        this.auctionInterval = null;
+        return;
+      }
+
       const tickNow = Date.now();
       // Do not count down or allow bot bids until the sync warm-up finishes so all players see the modal open first
       if (tickNow < auc.startsAt) {
@@ -2536,7 +2543,7 @@ class MonopolyGame {
             }
             ${
               window.net?.isHost && p.id !== hostId && p.id !== this.localPeerId
-                ? `<button class="monopoly-dark-btn" data-kick-hud="${this.esc(p.id)}" title="Kick player" style="padding:2px 6px;font-size:0.68rem;color:#fca5a5;">Kick</button>`
+                ? `<button class="monopoly-dark-btn" data-kick-hud="${this.esc(p.id)}" title="Kick player" style="padding:3px 6px;font-size:0.64rem;line-height:1;color:#fca5a5;">Kick</button>`
                 : ''
             }
           </div>
@@ -2591,7 +2598,7 @@ class MonopolyGame {
           setTimeout(() => {
             if (b.isConnected) {
               b.dataset.armed = '';
-              b.textContent = '✕';
+              b.textContent = 'Kick';
               b.style.background = '';
               b.style.color = '#fca5a5';
             }
