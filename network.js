@@ -196,7 +196,7 @@ class NetworkManager {
 
   async initCloudServer() {
     try {
-      const res = await fetch('/api/health', { cache: 'no-store' });
+      const res = await fetch('/health', { cache: 'no-store' });
       if (!res.ok) return;
       const info = await res.json();
       if (!info || !info.ok || !info.supabaseConfigured) return;
@@ -216,7 +216,7 @@ class NetworkManager {
   async ensureServerRoomCreated(initialState) {
     if (!this.serverAvailable || !this.isHost) return null;
     try {
-      const res = await fetch('/api/room/create', {
+      const res = await fetch('/room-create', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -240,7 +240,7 @@ class NetworkManager {
     const cleanRoom = String(roomId || this.roomId || '').trim().toUpperCase();
     if (!cleanRoom) return null;
     try {
-      const res = await fetch('/api/room/resume', {
+      const res = await fetch('/room-resume', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -296,7 +296,7 @@ class NetworkManager {
       if (this.isHost) {
         // Host polls unprocessed guest actions from Supabase queue and acknowledges ONLY after executing & saving state
         try {
-          const url = `/api/room/action?roomId=${encodeURIComponent(this.roomId)}&hostToken=${encodeURIComponent(this.hostToken)}`;
+          const url = `/room-action?roomId=${encodeURIComponent(this.roomId)}&hostToken=${encodeURIComponent(this.hostToken)}`;
           const res = await fetch(url, { cache: 'no-store' });
           if (!res.ok) return;
           const data = await res.json();
@@ -318,7 +318,7 @@ class NetworkManager {
               if (window.game?.state) {
                 await this.pushStateToServer(window.game.state);
               }
-              await fetch('/api/room/action', {
+              await fetch('/room-action', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -334,7 +334,7 @@ class NetworkManager {
       } else {
         // Guest polls latest authoritative room snapshot from Supabase
         try {
-          const url = `/api/room/state?roomId=${encodeURIComponent(this.roomId)}&sinceVersion=${this.serverVersion}`;
+          const url = `/room-state?roomId=${encodeURIComponent(this.roomId)}&sinceVersion=${this.serverVersion}`;
           const res = await fetch(url, { cache: 'no-store' });
           if (!res.ok) return;
           const data = await res.json();
@@ -357,7 +357,7 @@ class NetworkManager {
     }
     this.pushInFlight = true;
     try {
-      const res = await fetch('/api/room/state', {
+      const res = await fetch('/room-state', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -489,7 +489,7 @@ class NetworkManager {
     const senderId = this.getClientSenderId();
     if (this.serverAvailable && this.roomId) {
       const sessionToken = stampedAction?.sessionToken || window.game?.mySessionToken || null;
-      fetch('/api/room/action', {
+      fetch('/room-action', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

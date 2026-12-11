@@ -20,4 +20,4 @@ Full 3D isometric Monopoly web game with **Vercel Serverless Functions**, **Supa
 2. In **Vercel Project Settings → Environment Variables**, add:
    - `SUPABASE_URL`
    - `SUPABASE_SERVICE_ROLE_KEY`
-3. Deploy (`vercel --prod`). `/api/health` will report `"supabaseConfigured": true`.
+3. Deploy (`vercel --prod`). `/health` will report `"supabaseConfigured": true`.

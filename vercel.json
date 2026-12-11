@@ -1,20 +1,128 @@
 {
   "version": 2,
-  "rewrites": [
+  "builds": [
     {
-      "source": "/api/(.*)",
-      "destination": "/api/$1"
+      "src": "health.js",
+      "use": "@vercel/node"
+    },
+    {
+      "src": "room-create.js",
+      "use": "@vercel/node"
+    },
+    {
+      "src": "room-state.js",
+      "use": "@vercel/node"
+    },
+    {
+      "src": "room-action.js",
+      "use": "@vercel/node"
+    },
+    {
+      "src": "room-resume.js",
+      "use": "@vercel/node"
+    },
+    {
+      "src": "index.html",
+      "use": "@vercel/static"
+    },
+    {
+      "src": "style.css",
+      "use": "@vercel/static"
+    },
+    {
+      "src": "board-data.js",
+      "use": "@vercel/static"
+    },
+    {
+      "src": "sound.js",
+      "use": "@vercel/static"
+    },
+    {
+      "src": "network.js",
+      "use": "@vercel/static"
+    },
+    {
+      "src": "graphics3d.js",
+      "use": "@vercel/static"
+    },
+    {
+      "src": "game.js",
+      "use": "@vercel/static"
     }
   ],
-  "headers": [
+  "routes": [
     {
-      "source": "/api/(.*)",
-      "headers": [
-        {
-          "key": "Cache-Control",
-          "value": "no-store, max-age=0"
-        }
-      ]
+      "src": "^/health$",
+      "dest": "/health.js",
+      "headers": {
+        "Cache-Control": "no-store, max-age=0"
+      }
+    },
+    {
+      "src": "^/room-create$",
+      "dest": "/room-create.js",
+      "headers": {
+        "Cache-Control": "no-store, max-age=0"
+      }
+    },
+    {
+      "src": "^/room-state$",
+      "dest": "/room-state.js",
+      "headers": {
+        "Cache-Control": "no-store, max-age=0"
+      }
+    },
+    {
+      "src": "^/room-action$",
+      "dest": "/room-action.js",
+      "headers": {
+        "Cache-Control": "no-store, max-age=0"
+      }
+    },
+    {
+      "src": "^/room-resume$",
+      "dest": "/room-resume.js",
+      "headers": {
+        "Cache-Control": "no-store, max-age=0"
+      }
+    },
+    {
+      "src": "^/api/health$",
+      "dest": "/health.js",
+      "headers": {
+        "Cache-Control": "no-store, max-age=0"
+      }
+    },
+    {
+      "src": "^/api/room/create$",
+      "dest": "/room-create.js",
+      "headers": {
+        "Cache-Control": "no-store, max-age=0"
+      }
+    },
+    {
+      "src": "^/api/room/state$",
+      "dest": "/room-state.js",
+      "headers": {
+        "Cache-Control": "no-store, max-age=0"
+      }
+    },
+    {
+      "src": "^/api/room/action$",
+      "dest": "/room-action.js",
+      "headers": {
+        "Cache-Control": "no-store, max-age=0"
+      }
+    },
+    {
+      "src": "^/api/room/resume$",
+      "dest": "/room-resume.js",
+      "headers": {
+        "Cache-Control": "no-store, max-age=0"
+      }
+    },
+    {
+      "handle": "filesystem"
     }
   ]
 }
