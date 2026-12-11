@@ -14,6 +14,18 @@ class MonopolyGame {
     this.auctionInterval = null;
     this.clientAuctionTicker = null;
 
+    // Real-time optimistic responsiveness & low-latency auction sync state
+    this._authoritativeState = null;
+    this.pendingOptimisticActions = [];
+    this._optimisticCleanupTimer = null;
+    this._optimisticRollActionId = null;
+    this._optimisticBid = null;
+    this._auctionLocalTiming = null;
+    this._auctionStatusHint = '';
+    this._auctionStatusHintUntil = 0;
+    this._auctionLastDbPushAt = 0;
+    this._closingDrainPolls = 0;
+
     this.ownAuctionDraft = {
       selectedTileIds: [],
       resetTime: 6,
@@ -62,6 +74,8 @@ class MonopolyGame {
       doublesCount: 0,
       lastDice: [4, 5],
       rollEventId: 0,
+      rollEvent: null,
+      ackedActionIds: [],
       cardEvent: null,
       fxEvent: null,
       bailoutPool: 75,
@@ -476,11 +490,32 @@ class MonopolyGame {
       }
     };
 
+    window.net.onAuctionSync = (payload) => {
+      if (window.net.isHost) return;
+      this.handleIncomingAuctionSync(payload);
+    };
+
     window.net.onStateReceived = (newState) => {
       const wasMoving = Boolean(this.state?.isMoving);
-      this.state = newState;
-      this.clearPendingActionFeedback();
+      // Never allow a slower full STATE_SYNC to rewind a newer low-latency AUCTION_SYNC bidSeq
+      const prevAuc = this._authoritativeState?.auction || this.state?.auction;
+      if (
+        prevAuc &&
+        newState.auction &&
+        prevAuc.auctionId &&
+        prevAuc.auctionId === newState.auction.auctionId &&
+        Number(prevAuc.bidSeq || 0) > Number(newState.auction.bidSeq || 0)
+      ) {
+        newState.auction = prevAuc;
+      }
+
+      this._authoritativeState = newState;
+      this.state = this.buildGuestDisplayState(newState);
+      if (this.pendingOptimisticActions.length === 0) {
+        this.clearPendingActionFeedback();
+      }
       this.ensureUniquePlayerColors();
+
       if (!window.net.isHost) {
         const myPlayer = this.state.players.find((p) => p.sessionToken === this.mySessionToken);
         if (myPlayer) {
@@ -489,6 +524,7 @@ class MonopolyGame {
           this.localPeerId = window.net.getClientSenderId();
         }
       }
+
       if (this.state.started) {
         document.getElementById('modal-lobby').classList.add('hidden');
         const myGuestPlayer = !window.net.isHost
@@ -502,22 +538,70 @@ class MonopolyGame {
           this.saveGuestSnapshot(window.net.roomId);
         }
       }
+
+      // Reconcile optimistic auction bid & toggle low-latency auction polling
+      window.net.setAuctionFastMode(Boolean(this.state.auction));
+      if (this.state.auction) {
+        this.reconcileOptimisticBid(this.state.auction, newState.ackedActionIds);
+        this.syncAuctionLocalClock(this.state.auction, false);
+      } else {
+        this._optimisticBid = null;
+        this._auctionLocalTiming = null;
+      }
+
       if (this.state.rollEventId && this.state.rollEventId !== this._lastSeenRollEventId) {
         this._lastSeenRollEventId = this.state.rollEventId;
-        const [d1, d2] = this.state.lastDice || [1, 1];
-        window.sfx.diceRoll();
-        this.renderer3d.rollDiceVisual(d1, d2);
-        const roller = this.getActivePlayer();
-        if (roller && this.shouldFollowPawn(roller.id)) {
-          setTimeout(() => {
-            if (this.state.isMoving && this.shouldFollowPawn(roller.id)) {
-              this.renderer3d.startFollowPawn(roller.id);
-            }
-          }, 520);
+        const rev = this.state.rollEvent;
+        const [d1, d2] = rev?.dice || this.state.lastDice || [1, 1];
+        const wasMyOptimisticRoll = Boolean(
+          this._optimisticRollActionId &&
+          (rev?.actionId === this._optimisticRollActionId || rev?.playerId === this.localPeerId)
+        );
+        this._optimisticRollActionId = null;
+
+        if (wasMyOptimisticRoll) {
+          // Seamless landing from the already-tumbling 0ms optimistic dice
+          this.renderer3d.landDiceVisual(d1, d2);
+        } else {
+          window.sfx.diceRoll();
+          this.renderer3d.rollDiceVisual(d1, d2);
         }
-      } else if (wasMoving && !this.state.isMoving) {
-        this.renderer3d.stopFollowPawn(750);
+
+        const rollerId = rev?.playerId || this.getActivePlayer()?.id;
+        const moveSteps = Number(rev?.moveSteps || 0);
+        const fromPos = typeof rev?.fromPos === 'number' ? rev.fromPos : null;
+        const startDelay = wasMyOptimisticRoll ? 200 : 340;
+        const rollIdSnapshot = this.state.rollEventId;
+
+        if (rollerId && moveSteps > 0 && fromPos !== null) {
+          setTimeout(() => {
+            if (this.state.rollEventId === rollIdSnapshot && this.state.isMoving) {
+              this.renderer3d.queuePredictedPawnMove(rollerId, fromPos, moveSteps, this.state.players);
+              if (this.shouldFollowPawn(rollerId)) {
+                this.renderer3d.startFollowPawn(rollerId);
+              }
+            }
+          }, startDelay);
+        } else if (rollerId && this.shouldFollowPawn(rollerId)) {
+          setTimeout(() => {
+            if (this.state.isMoving && this.shouldFollowPawn(rollerId)) {
+              this.renderer3d.startFollowPawn(rollerId);
+            }
+          }, startDelay);
+        }
+      } else {
+        if (
+          this._optimisticRollActionId &&
+          !this.pendingOptimisticActions.some((p) => p.actionId === this._optimisticRollActionId)
+        ) {
+          this._optimisticRollActionId = null;
+          this.renderer3d.cancelOptimisticDiceRoll?.();
+        }
+        if (wasMoving && !this.state.isMoving) {
+          this.renderer3d.stopFollowPawn(750);
+        }
       }
+
       if (this.state.cardEvent && this.state.cardEvent.id !== this._lastSeenCardEventId) {
         this._lastSeenCardEventId = this.state.cardEvent.id;
         this.presentCardFlip(
@@ -857,9 +941,13 @@ class MonopolyGame {
     const actor = this.state.players.find((p) => p.id === actorId);
     if (!actor || actor.bankrupt || actor.isBot) return;
 
+    if (action.actionId) {
+      this.recordAckedAction(action.actionId);
+    }
+
     switch (action.type) {
       case 'ROLL_DICE':
-        this.executeRoll(actorId);
+        this.executeRoll(actorId, action.actionId || null);
         break;
       case 'END_TURN':
         this.endTurn(actorId);
@@ -900,7 +988,7 @@ class MonopolyGame {
         break;
       }
       case 'PLACE_BID':
-        this.placeBid(actorId, Number(action.amount));
+        this.placeBid(actorId, Number(action.amount), action);
         break;
       case 'BUILD_HOUSE':
         this.buildHouse(actorId, Number(action.tileId));
@@ -951,6 +1039,19 @@ class MonopolyGame {
         }
         this.declareBankruptcy(targetBankruptId);
         break;
+      }
+    }
+  }
+
+  recordAckedAction(actionId) {
+    if (!actionId || typeof actionId !== 'string') return;
+    if (!Array.isArray(this.state.ackedActionIds)) {
+      this.state.ackedActionIds = [];
+    }
+    if (!this.state.ackedActionIds.includes(actionId)) {
+      this.state.ackedActionIds.push(actionId);
+      if (this.state.ackedActionIds.length > 40) {
+        this.state.ackedActionIds.splice(0, this.state.ackedActionIds.length - 40);
       }
     }
   }
@@ -1112,7 +1213,7 @@ class MonopolyGame {
   }
 
   // Rule: Lock movement & turn transitions while token is moving or an auction/unowned decision is pending
-  executeRoll(playerId) {
+  executeRoll(playerId, actionId = null) {
     const player = this.getActivePlayer();
     if (
       !this.state.started ||
@@ -1132,8 +1233,28 @@ class MonopolyGame {
     const total = d1 + d2;
     const isDoubles = d1 === d2;
 
+    // Pre-compute deterministic move steps so remote clients can animate smooth continuous hops immediately
+    let plannedMoveSteps = total;
+    if (player.inJail) {
+      if (!isDoubles && (player.jailTurns + 1) < 3) {
+        plannedMoveSteps = 0;
+      }
+    } else if (isDoubles && (this.state.doublesCount + 1) >= 3) {
+      plannedMoveSteps = 0;
+    }
+
     this.state.lastDice = [d1, d2];
     this.state.rollEventId = (this.state.rollEventId || 0) + 1;
+    this.state.rollEvent = {
+      id: this.state.rollEventId,
+      actionId: actionId || null,
+      playerId: player.id,
+      dice: [d1, d2],
+      fromPos: player.pos,
+      moveSteps: plannedMoveSteps,
+      isDoubles,
+      sentAt: Date.now()
+    };
     if (!this.state.stats) {
       this.state.stats = { turnsPlayed: 0, rentCollected: {}, highestRent: null, propertiesBought: {} };
     }
@@ -1143,10 +1264,10 @@ class MonopolyGame {
     window.sfx.diceRoll();
     this.renderer3d.rollDiceVisual(d1, d2);
     this.addHistory(player.color, `${this.esc(player.name)} rolled ${d1} & ${d2}`);
-    this.broadcastState();
+    this.broadcastState({ skipDbPush: true });
 
-    // Wait for the 3D dice roll animation to complete (~520ms) before moving the pawn
-    const DICE_SETTLE_MS = 520;
+    // Snappy dice settle (~380ms) before starting pawn movement
+    const DICE_SETTLE_MS = 380;
     setTimeout(() => {
       if (player.bankrupt || this.state.gameOver) {
         this.state.isMoving = false;
@@ -1212,7 +1333,7 @@ class MonopolyGame {
 
     // Lock isMoving = true so neither Roll nor End Turn can fire mid-flight!
     this.state.isMoving = true;
-    this.broadcastState();
+    this.broadcastState({ skipDbPush: true });
 
     let remaining = steps;
     this.moveTimer = setInterval(() => {
@@ -1241,7 +1362,7 @@ class MonopolyGame {
         this.addHistory(player.color, `${this.esc(player.name)} passed Go and collected $ 200`);
       }
       this.broadcastState({ skipDbPush: true });
-    }, 330);
+    }, 260);
   }
 
   sendToJail(player) {
@@ -1659,6 +1780,146 @@ class MonopolyGame {
     this.broadcastState();
   }
 
+  setAuctionStatusHint(msg, durationMs = 1800) {
+    this._auctionStatusHint = msg || '';
+    this._auctionStatusHintUntil = msg ? Date.now() + durationMs : 0;
+  }
+
+  syncAuctionLocalClock(auc, force = false) {
+    if (!auc) {
+      this._auctionLocalTiming = null;
+      return;
+    }
+    const now = Date.now();
+    const totalMs = (auc.resetTime || 6) * 1000;
+    const aucKey = auc.auctionId || String(auc.tileId);
+    const seq = Number(auc.bidSeq || 0);
+
+    if (window.net?.isHost) {
+      this._auctionLocalTiming = {
+        auctionId: aucKey,
+        bidSeq: seq,
+        phase: auc.phase || (auc.startsAt && now < auc.startsAt ? 'warmup' : 'live'),
+        localStartsAt: auc.startsAt || now,
+        localEndsAt: auc.endsAt || now,
+        totalMs
+      };
+      return;
+    }
+
+    // Clock-skew-free duration conversion using relative remainingMs/warmupMs minus half RTT
+    const oneWayMs = Math.min(250, Math.max(0, Math.round((window.net?.rttMs || 80) * 0.5)));
+    const rawWarmup = typeof auc.warmupMs === 'number'
+      ? auc.warmupMs
+      : (auc.startsAt && auc.hostNow ? Math.max(0, auc.startsAt - auc.hostNow) : 0);
+    const rawRem = auc.phase === 'closing'
+      ? 0
+      : typeof auc.remainingMs === 'number'
+      ? auc.remainingMs
+      : (auc.endsAt && auc.hostNow ? Math.max(0, auc.endsAt - auc.hostNow) : totalMs);
+
+    const adjWarmup = Math.max(0, rawWarmup - oneWayMs);
+    const adjRem = Math.max(0, rawRem - oneWayMs);
+    const newStartsAt = now + adjWarmup;
+    const newEndsAt = auc.phase === 'closing' ? now : newStartsAt + adjRem;
+    const phase = auc.phase || (adjWarmup > 0 ? 'warmup' : 'live');
+
+    const cur = this._auctionLocalTiming;
+    const drift = cur ? Math.abs(cur.localEndsAt - newEndsAt) : Infinity;
+
+    if (
+      force ||
+      !cur ||
+      cur.auctionId !== aucKey ||
+      seq > cur.bidSeq ||
+      cur.phase !== phase ||
+      drift > 450
+    ) {
+      this._auctionLocalTiming = {
+        auctionId: aucKey,
+        bidSeq: seq,
+        phase,
+        localStartsAt: newStartsAt,
+        localEndsAt: newEndsAt,
+        totalMs
+      };
+    }
+  }
+
+  reconcileOptimisticBid(auc, ackedIds = [], rejectedActionId = null, rejectReason = null) {
+    if (!this._optimisticBid) return;
+    const opt = this._optimisticBid;
+    const acked = Array.isArray(ackedIds) && opt.actionId && ackedIds.includes(opt.actionId);
+
+    if (rejectedActionId && rejectedActionId === opt.actionId) {
+      this._optimisticBid = null;
+      this.setAuctionStatusHint(rejectReason || 'Outbid — try again', 2000);
+      this.syncAuctionLocalClock(auc, true);
+      return;
+    }
+    if (!auc || (auc.auctionId && opt.auctionId && auc.auctionId !== opt.auctionId)) {
+      this._optimisticBid = null;
+      this.setAuctionStatusHint('', 0);
+      return;
+    }
+    if (acked || (Number(auc.bidSeq || 0) > opt.baseBidSeq && auc.highBid >= opt.expectedBid)) {
+      this._optimisticBid = null;
+      if (this._auctionStatusHint === 'Confirming bid...') {
+        this.setAuctionStatusHint('', 0);
+      }
+      return;
+    }
+    if (Date.now() >= opt.expiresAt) {
+      this._optimisticBid = null;
+      this.setAuctionStatusHint('', 0);
+      this.syncAuctionLocalClock(auc, true);
+    }
+  }
+
+  handleIncomingAuctionSync(payload) {
+    if (!payload || typeof payload !== 'object' || window.net?.isHost) return;
+    const incomingAuc = payload.auction || null;
+    const prevAuc = this.state?.auction || null;
+    const prevSeq = prevAuc && incomingAuc && prevAuc.auctionId === incomingAuc.auctionId
+      ? Number(prevAuc.bidSeq || 0)
+      : -1;
+
+    if (this._authoritativeState) {
+      this._authoritativeState.auction = incomingAuc;
+      if (Array.isArray(payload.ackedActionIds)) {
+        this._authoritativeState.ackedActionIds = payload.ackedActionIds;
+      }
+    }
+    this.state.auction = incomingAuc;
+    window.net.setAuctionFastMode(Boolean(incomingAuc));
+
+    this.reconcileOptimisticBid(
+      incomingAuc,
+      payload.ackedActionIds,
+      payload.rejectedActionId || null,
+      payload.rejectReason || null
+    );
+
+    if (incomingAuc) {
+      this.syncAuctionLocalClock(incomingAuc, true);
+      if (
+        Number(incomingAuc.bidSeq || 0) > prevSeq &&
+        prevSeq >= 0 &&
+        incomingAuc.highBidderId &&
+        incomingAuc.highBidderId !== this.localPeerId
+      ) {
+        window.sfx?.step?.();
+      }
+    } else {
+      this._auctionLocalTiming = null;
+      this._optimisticBid = null;
+      this.setAuctionStatusHint('', 0);
+    }
+
+    this.ensureClientAuctionTicker();
+    this.renderAuctionModal();
+  }
+
   ensureClientAuctionTicker() {
     if (this.state.auction && !this.clientAuctionTicker) {
       this.clientAuctionTicker = setInterval(() => {
@@ -1669,16 +1930,16 @@ class MonopolyGame {
           return;
         }
         this.renderAuctionModal();
-      }, 200);
+      }, 50);
     } else if (!this.state.auction && this.clientAuctionTicker) {
       clearInterval(this.clientAuctionTicker);
       this.clientAuctionTicker = null;
     }
   }
 
-  // Synchronized Multi-Device Auction:
-  // Includes a 1.8s warm-up sync window (`startsAt`) so every remote device opens the auction modal
-  // BEFORE the countdown timer begins, plus absolute `endsAt` timestamps and instant broadcasts.
+  // Low-Latency Synchronized Multi-Device Auction:
+  // Uses relative remainingMs (immune to device clock skew), dedicated AUCTION_SYNC WS channel,
+  // fast polling mode, and a 1.4s anti-latency closing grace window so last-second bids are never lost.
   startAuction(tileId, customStartPrice = 10, customResetTime = 6, sellerId = null) {
     if (this.state.auction) return;
     const tile = window.BOARD_TILES[tileId];
@@ -1692,13 +1953,20 @@ class MonopolyGame {
 
     const resetSec = Math.max(3, Number(customResetTime) || 6);
     const initBid = Math.max(0, Number(customStartPrice) || 0);
-    const hasRemotePeers = window.net.connections.size > 0;
+    const hasRemotePeers = window.net.connections.size > 0 || window.net.serverAvailable;
     const syncGraceMs = hasRemotePeers ? 350 : 80;
     const now = Date.now();
     const startsAt = now + syncGraceMs;
     const endsAt = startsAt + resetSec * 1000;
 
+    this._closingDrainPolls = 0;
+    this._auctionLastDbPushAt = now;
+    this.setAuctionStatusHint('', 0);
+
     this.state.auction = {
+      auctionId: 'auc-' + now + '-' + Math.floor(Math.random() * 10000),
+      bidSeq: 0,
+      phase: syncGraceMs > 0 ? 'warmup' : 'live',
       tileId: Number(tileId),
       sellerId,
       startPrice: initBid,
@@ -1709,9 +1977,20 @@ class MonopolyGame {
       resetTime: resetSec,
       startsAt,
       endsAt,
+      closingStartedAt: null,
+      closingUntil: null,
+      hostNow: now,
+      remainingMs: resetSec * 1000,
+      warmupMs: syncGraceMs,
       timeLeft: resetSec
     };
 
+    window.net.setAuctionFastMode(true);
+    this.syncAuctionLocalClock(this.state.auction, true);
+    window.net.broadcastAuctionSync({
+      auction: this.state.auction,
+      ackedActionIds: this.state.ackedActionIds
+    });
     this.ensureClientAuctionTicker();
     this.renderAuctionModal();
     this.broadcastState();
@@ -1737,70 +2016,190 @@ class MonopolyGame {
       }
 
       const tickNow = Date.now();
-      // Do not count down or allow bot bids until the sync warm-up finishes so all players see the modal open first
+      // Do not count down or allow bot bids until the sync warm-up finishes
       if (tickNow < auc.startsAt) {
+        auc.phase = 'warmup';
+        this.renderAuctionModal();
         return;
       }
 
-      let botBidPlaced = false;
-      this.state.players.forEach((p) => {
-        if (
-          !botBidPlaced &&
-          p.isBot &&
-          !p.bankrupt &&
-          p.id !== auc.sellerId &&
-          auc.highBidderId !== p.id &&
-          auc.highBid < tile.price * 0.95 &&
-          p.cash >= auc.highBid + 30 &&
-          Math.random() < 0.22
-        ) {
-          auc.highBid += 10;
-          auc.highBidderId = p.id;
-          auc.highBidderName = p.name;
-          auc.highBidderColor = p.color;
-          auc.endsAt = Date.now() + auc.resetTime * 1000;
-          auc.timeLeft = auc.resetTime;
-          botBidPlaced = true;
+      // Transition from warm-up to live countdown
+      if (auc.phase === 'warmup') {
+        auc.phase = 'live';
+        this.syncAuctionLocalClock(auc, true);
+        window.net.broadcastAuctionSync({
+          auction: auc,
+          ackedActionIds: this.state.ackedActionIds
+        });
+      }
+
+      // Anti-latency Closing Grace Window: drain any in-flight HTTP/WS bids before finalizing!
+      if (auc.phase === 'closing') {
+        const elapsedClosing = tickNow - (auc.closingStartedAt || tickNow);
+        if (this._closingDrainPolls < 2 && elapsedClosing >= 600) {
+          this._closingDrainPolls = 2;
+          window.net.pollHostActionsOnce?.();
         }
-      });
+        const graceExpired = tickNow >= (auc.closingUntil || tickNow);
+        const pollDoneOrTimedOut = !window.net.actionPollInFlight || tickNow >= (auc.closingUntil || tickNow) + 450;
+        if (graceExpired && pollDoneOrTimedOut) {
+          clearInterval(this.auctionInterval);
+          this.auctionInterval = null;
+          this.finalizeAuction();
+        } else {
+          this.renderAuctionModal();
+        }
+        return;
+      }
+
+      const preBotRemMs = auc.endsAt - tickNow;
+      let botBidPlaced = false;
+      // Bots never snipe in the final 900ms so human bids feel fair
+      if (preBotRemMs > 900) {
+        this.state.players.forEach((p) => {
+          if (
+            !botBidPlaced &&
+            p.isBot &&
+            !p.bankrupt &&
+            p.id !== auc.sellerId &&
+            auc.highBidderId !== p.id &&
+            auc.highBid < tile.price * 0.95 &&
+            p.cash >= auc.highBid + 30 &&
+            Math.random() < 0.15
+          ) {
+            const bidNow = Date.now();
+            auc.highBid += 10;
+            auc.highBidderId = p.id;
+            auc.highBidderName = p.name;
+            auc.highBidderColor = p.color;
+            auc.bidSeq = (auc.bidSeq || 0) + 1;
+            auc.phase = 'live';
+            auc.closingStartedAt = null;
+            auc.closingUntil = null;
+            auc.endsAt = bidNow + auc.resetTime * 1000;
+            auc.timeLeft = auc.resetTime;
+            botBidPlaced = true;
+          }
+        });
+      }
+
+      if (botBidPlaced) {
+        const bidNow = Date.now();
+        this.syncAuctionLocalClock(auc, true);
+        window.net.broadcastAuctionSync({
+          auction: auc,
+          ackedActionIds: this.state.ackedActionIds
+        });
+        const skipDb = bidNow - this._auctionLastDbPushAt < 1000;
+        if (!skipDb) this._auctionLastDbPushAt = bidNow;
+        this.broadcastState({ skipDbPush: skipDb });
+        return;
+      }
 
       const remainingMs = auc.endsAt - Date.now();
       auc.timeLeft = Math.max(0, Math.ceil(remainingMs / 1000));
 
       if (remainingMs <= 0) {
-        clearInterval(this.auctionInterval);
-        this.auctionInterval = null;
-        this.finalizeAuction();
-      } else if (botBidPlaced) {
-        this.broadcastState();
+        // Enter anti-latency closing grace window so last-second network bids are guaranteed to register
+        const hasRemote = window.net.connections.size > 0 || window.net.serverAvailable;
+        const graceMs = hasRemote ? 1400 : 120;
+        auc.phase = 'closing';
+        auc.timeLeft = 0;
+        auc.closingStartedAt = tickNow;
+        auc.closingUntil = tickNow + graceMs;
+        this._closingDrainPolls = 1;
+        this.syncAuctionLocalClock(auc, true);
+        window.net.broadcastAuctionSync({
+          auction: auc,
+          ackedActionIds: this.state.ackedActionIds
+        });
+        window.net.pollHostActionsOnce?.();
+        this.renderAuctionModal();
       } else {
         this.renderAuctionModal();
       }
-    }, 150);
+    }, 100);
   }
 
-  placeBid(playerId, increment) {
+  placeBid(playerId, increment, actionMeta = null) {
     const auc = this.state.auction;
-    if (!auc) return;
+    const actionId = actionMeta?.actionId || null;
+    if (actionId) this.recordAckedAction(actionId);
+
+    const rejectBid = (reason) => {
+      if (actionId && window.net?.isHost) {
+        window.net.broadcastAuctionSync({
+          auction: this.state.auction,
+          ackedActionIds: this.state.ackedActionIds,
+          rejectedActionId: actionId,
+          rejectReason: reason
+        });
+      }
+    };
+
+    if (!auc) {
+      rejectBid('Auction already ended');
+      return;
+    }
+    if (actionMeta?.auctionId && auc.auctionId && actionMeta.auctionId !== auc.auctionId) {
+      rejectBid('Auction already changed');
+      return;
+    }
     const validIncrements = [2, 10, 20, 50, 100, 200];
-    if (!validIncrements.includes(increment)) return;
-    if (playerId === auc.sellerId) return;
+    if (!validIncrements.includes(increment)) {
+      rejectBid('Invalid bid increment');
+      return;
+    }
+    if (playerId === auc.sellerId) {
+      rejectBid('Seller cannot bid');
+      return;
+    }
+
+    // Prevent stale duplicate self-bid if guest tapped twice before host ack arrived
+    if (
+      auc.highBidderId === playerId &&
+      actionMeta?.expectedBid &&
+      Number(actionMeta.expectedBid) <= auc.highBid
+    ) {
+      rejectBid('Already highest bidder');
+      return;
+    }
 
     const player = this.state.players.find((p) => p.id === playerId);
     const nextBid = auc.highBid + increment;
-    if (!player || player.bankrupt || player.cash < nextBid) return;
+    if (!player || player.bankrupt || player.cash < nextBid) {
+      rejectBid(player && player.cash < nextBid ? 'Outbid — insufficient cash' : 'Cannot bid');
+      return;
+    }
 
+    // Bid accepted (including during 'warmup' AND 'closing' grace window!)
+    const now = Date.now();
     auc.highBid = nextBid;
     auc.highBidderId = player.id;
     auc.highBidderName = player.name;
     auc.highBidderColor = player.color;
-    // If someone bids during the sync warm-up, transition immediately into active countdown
-    const now = Date.now();
+    auc.bidSeq = (auc.bidSeq || 0) + 1;
+    auc.phase = 'live';
+    auc.closingStartedAt = null;
+    auc.closingUntil = null;
+    this._closingDrainPolls = 0;
     if (now < auc.startsAt) auc.startsAt = now;
     auc.endsAt = now + (auc.resetTime || 6) * 1000;
     auc.timeLeft = auc.resetTime || 6;
+
+    this.syncAuctionLocalClock(auc, true);
     window.sfx.step();
-    this.broadcastState();
+
+    // 1. Instant zero-DB-wait auction sync over WebSocket / PeerJS / BroadcastChannel
+    window.net.broadcastAuctionSync({
+      auction: auc,
+      ackedActionIds: this.state.ackedActionIds
+    });
+
+    // 2. Throttle Postgres persistence during rapid bidding so DB round-trips never lag the auction
+    const skipDb = now - this._auctionLastDbPushAt < 1000;
+    if (!skipDb) this._auctionLastDbPushAt = now;
+    this.broadcastState({ skipDbPush: skipDb });
   }
 
   finalizeAuction() {
@@ -1831,12 +2230,19 @@ class MonopolyGame {
       }
     }
     this.state.auction = null;
+    this._closingDrainPolls = 0;
+    this._auctionLocalTiming = null;
     this.ensureClientAuctionTicker();
     if (Array.isArray(this.state.auctionQueue) && this.state.auctionQueue.length > 0) {
       const nextItem = this.state.auctionQueue.shift();
       this.startAuction(nextItem.tileId, nextItem.startPrice, nextItem.resetTime, nextItem.sellerId);
       return;
     }
+    window.net.setAuctionFastMode(false);
+    window.net.broadcastAuctionSync({
+      auction: null,
+      ackedActionIds: this.state.ackedActionIds
+    });
     document.getElementById('modal-auction').classList.add('hidden');
     this.broadcastState();
   }
@@ -2128,6 +2534,8 @@ class MonopolyGame {
         this.auctionInterval = null;
       }
       this.state.auction = null;
+      window.net.setAuctionFastMode(false);
+      window.net.broadcastAuctionSync({ auction: null, ackedActionIds: this.state.ackedActionIds });
       document.getElementById('modal-auction')?.classList.add('hidden');
     }
 
@@ -2214,6 +2622,8 @@ class MonopolyGame {
         this.auctionInterval = null;
       }
       this.state.auction = null;
+      window.net.setAuctionFastMode(false);
+      window.net.broadcastAuctionSync({ auction: null, ackedActionIds: this.state.ackedActionIds });
       document.getElementById('modal-auction').classList.add('hidden');
     }
 
@@ -2539,25 +2949,302 @@ class MonopolyGame {
     this._pendingActionType = null;
   }
 
+  cloneStateForOptimistic(src) {
+    if (!src) return src;
+    const propsCopy = {};
+    if (src.properties) {
+      Object.keys(src.properties).forEach((k) => {
+        const p = src.properties[k];
+        if (p) propsCopy[k] = { ...p };
+      });
+    }
+    return {
+      ...src,
+      players: Array.isArray(src.players) ? src.players.map((p) => ({ ...p })) : [],
+      properties: propsCopy
+    };
+  }
+
+  buildGuestDisplayState(authState) {
+    if (!authState || window.net?.isHost) return authState;
+    const now = Date.now();
+    const acked = new Set(Array.isArray(authState.ackedActionIds) ? authState.ackedActionIds : []);
+
+    // Drop confirmed or expired optimistic entries
+    this.pendingOptimisticActions = this.pendingOptimisticActions.filter((entry) => {
+      if (!entry || entry.expiresAt <= now) return false;
+      if (entry.actionId && acked.has(entry.actionId)) return false;
+      return true;
+    });
+
+    if (this.pendingOptimisticActions.length === 0) {
+      return authState;
+    }
+
+    const display = this.cloneStateForOptimistic(authState);
+
+    for (const entry of this.pendingOptimisticActions) {
+      const act = entry.action;
+      if (!act) continue;
+      const active = display.players[display.turnIndex] || display.players[0];
+      const player = display.players.find((p) => p.id === act.playerId);
+
+      switch (act.type) {
+        case 'ROLL_DICE': {
+          if (
+            active &&
+            active.id === act.playerId &&
+            !display.hasRolled &&
+            !display.isMoving &&
+            !display.auction &&
+            display.pendingBuyTile === null
+          ) {
+            display.isMoving = true;
+          }
+          break;
+        }
+        case 'BUY_PROPERTY': {
+          const tid = Number(act.tileId);
+          const tile = window.BOARD_TILES[tid];
+          if (
+            player &&
+            tile &&
+            active &&
+            active.id === player.id &&
+            display.pendingBuyTile === tid &&
+            !display.properties[tid] &&
+            player.cash >= tile.price
+          ) {
+            player.cash -= tile.price;
+            display.properties[tid] = { ownerId: player.id, houses: 0, mortgaged: false };
+            display.pendingBuyTile = null;
+          }
+          break;
+        }
+        case 'BUILD_HOUSE': {
+          const tid = Number(act.tileId);
+          const tile = window.BOARD_TILES[tid];
+          const prop = display.properties[tid];
+          if (
+            player &&
+            tile?.houseCost &&
+            prop &&
+            prop.ownerId === player.id &&
+            prop.houses < 5 &&
+            player.cash >= tile.houseCost
+          ) {
+            player.cash -= tile.houseCost;
+            prop.houses += 1;
+          }
+          break;
+        }
+        case 'SELL_HOUSE': {
+          const tid = Number(act.tileId);
+          const tile = window.BOARD_TILES[tid];
+          const prop = display.properties[tid];
+          if (player && tile?.houseCost && prop && prop.ownerId === player.id && prop.houses > 0) {
+            prop.houses -= 1;
+            player.cash += Math.floor(tile.houseCost * 0.5);
+            if (player.cash >= 0) player.owedTo = null;
+          }
+          break;
+        }
+        case 'TOGGLE_MORTGAGE': {
+          const tid = Number(act.tileId);
+          const tile = window.BOARD_TILES[tid];
+          const prop = display.properties[tid];
+          if (player && tile?.price && prop && prop.ownerId === player.id) {
+            const half = Math.floor(tile.price * 0.5);
+            if (!prop.mortgaged) {
+              prop.mortgaged = true;
+              player.cash += half;
+              if (player.cash >= 0) player.owedTo = null;
+            } else {
+              const cost = Math.floor(half * 1.1);
+              if (player.cash >= cost) {
+                prop.mortgaged = false;
+                player.cash -= cost;
+              }
+            }
+          }
+          break;
+        }
+        case 'SELL_PROPERTY_TO_BANK': {
+          const tid = Number(act.tileId);
+          const tile = window.BOARD_TILES[tid];
+          const prop = display.properties[tid];
+          if (player && tile && prop && prop.ownerId === player.id && (prop.houses || 0) === 0) {
+            const payout = this.getBankSellValue(tile, prop);
+            delete display.properties[tid];
+            player.cash += payout;
+            if (player.cash >= 0) player.owedTo = null;
+          }
+          break;
+        }
+        case 'BAILOUT_JAIL': {
+          if (player && player.inJail) {
+            if (act.usePardon && player.pardonCards > 0) {
+              player.pardonCards -= 1;
+              player.inJail = false;
+              player.jailTurns = 0;
+              display.hasRolled = true;
+              display.doublesCount = 0;
+            } else if (!act.usePardon && player.cash >= 50) {
+              player.cash -= 50;
+              display.bailoutPool = (display.bailoutPool || 0) + 50;
+              player.inJail = false;
+              player.jailTurns = 0;
+              display.hasRolled = true;
+              display.doublesCount = 0;
+            }
+          }
+          break;
+        }
+        case 'END_TURN': {
+          if (active && active.id === act.playerId && !display.isMoving && !display.auction && active.cash >= 0) {
+            display.pendingBuyTile = null;
+            display.hasRolled = false;
+            display.doublesCount = 0;
+            const total = display.players.length;
+            for (let i = 1; i <= total; i++) {
+              const nextIdx = (display.turnIndex + i) % total;
+              if (!display.players[nextIdx].bankrupt) {
+                display.turnIndex = nextIdx;
+                break;
+              }
+            }
+          }
+          break;
+        }
+      }
+    }
+
+    return display;
+  }
+
+  scheduleOptimisticReconcile() {
+    if (this._optimisticCleanupTimer) clearTimeout(this._optimisticCleanupTimer);
+    this._optimisticCleanupTimer = setTimeout(() => {
+      this._optimisticCleanupTimer = null;
+      if (window.net?.isHost || !this._authoritativeState) return;
+      const hadOptRoll = Boolean(this._optimisticRollActionId);
+      this.state = this.buildGuestDisplayState(this._authoritativeState);
+      if (
+        hadOptRoll &&
+        !this.pendingOptimisticActions.some((p) => p.actionId === this._optimisticRollActionId)
+      ) {
+        this._optimisticRollActionId = null;
+        this.renderer3d.cancelOptimisticDiceRoll?.();
+      }
+      if (this.pendingOptimisticActions.length === 0) {
+        this.clearPendingActionFeedback();
+      } else {
+        this.scheduleOptimisticReconcile();
+      }
+      const box = document.getElementById('action-bar-container');
+      if (box) box.dataset.lastActKey = '';
+      this.renderAll();
+    }, 2850);
+  }
+
   sendGuestActionOptimistic(actionObj, btnEl = null, pendingLabel = null) {
     if (!actionObj) return;
-    if (!window.net?.isHost) {
-      this.clearPendingActionFeedback();
-      this._pendingActionType = actionObj.type;
-      window.sfx?.step?.();
-      if (btnEl) {
-        btnEl.disabled = true;
-        if (pendingLabel) btnEl.textContent = pendingLabel;
-      }
-      this._pendingActionTimer = setTimeout(() => {
-        this._pendingActionType = null;
-        this._pendingActionTimer = null;
-        const box = document.getElementById('action-bar-container');
-        if (box) box.dataset.lastActKey = '';
-        this.renderActionButtons();
-      }, 2200);
+    if (window.net?.isHost) {
+      window.net.sendAction(actionObj);
+      return;
     }
-    window.net.sendAction(actionObj);
+
+    // Prevent duplicate double-clicks on turn-transition actions while already in-flight
+    const singleFlightTypes = ['ROLL_DICE', 'BUY_PROPERTY', 'END_TURN', 'BAILOUT_JAIL'];
+    if (
+      singleFlightTypes.includes(actionObj.type) &&
+      this.pendingOptimisticActions.some((p) => p.action?.type === actionObj.type && p.expiresAt > Date.now())
+    ) {
+      return;
+    }
+
+    if (!this._authoritativeState) {
+      this._authoritativeState = this.state;
+    }
+
+    // Send over Realtime WS / PeerJS / HTTP immediately and capture unique actionId
+    const actionId = window.net.sendAction(actionObj);
+    const stamped = { ...actionObj, actionId };
+
+    this.pendingOptimisticActions.push({
+      actionId,
+      action: stamped,
+      expiresAt: Date.now() + 2800
+    });
+    this._pendingActionType = actionObj.type;
+
+    // Instant 0ms sensory & 3D board feedback for the acting player
+    const ctrl = this.getControlledPlayer();
+    const tileId = Number(actionObj.tileId);
+    const tile = Number.isInteger(tileId) ? window.BOARD_TILES[tileId] : null;
+    const existingProp = Number.isInteger(tileId) ? this.state.properties?.[tileId] : null;
+
+    switch (actionObj.type) {
+      case 'ROLL_DICE':
+        this._optimisticRollActionId = actionId;
+        window.sfx?.diceRoll?.();
+        this.renderer3d?.startOptimisticDiceRoll?.();
+        break;
+      case 'BUY_PROPERTY':
+        window.sfx?.cash?.();
+        document.getElementById('modal-buy')?.classList.add('hidden');
+        if (tile) {
+          this.renderer3d?.highlightLandingTile?.(tile.id, tile.color || ctrl?.color || '#38bdf8');
+          this.renderer3d?.spawnFloatingCash?.(tile.id, -tile.price);
+        }
+        break;
+      case 'BUILD_HOUSE':
+        window.sfx?.build?.();
+        if (tile) {
+          this.renderer3d?.highlightLandingTile?.(tile.id, tile.color || '#38bdf8');
+          this.renderer3d?.spawnFloatingCash?.(tile.id, -(tile.houseCost || 0));
+        }
+        break;
+      case 'SELL_HOUSE':
+        window.sfx?.cash?.();
+        if (tile?.houseCost) {
+          this.renderer3d?.spawnFloatingCash?.(tile.id, Math.floor(tile.houseCost * 0.5));
+        }
+        break;
+      case 'TOGGLE_MORTGAGE':
+        window.sfx?.cash?.();
+        if (tile && existingProp) {
+          const half = Math.floor((tile.price || 0) * 0.5);
+          const delta = existingProp.mortgaged ? -Math.floor(half * 1.1) : half;
+          this.renderer3d?.spawnFloatingCash?.(tile.id, delta);
+        }
+        break;
+      case 'SELL_PROPERTY_TO_BANK':
+        window.sfx?.cash?.();
+        if (tile && existingProp) {
+          this.renderer3d?.spawnFloatingCash?.(tile.id, this.getBankSellValue(tile, existingProp));
+        }
+        break;
+      case 'BAILOUT_JAIL':
+        window.sfx?.cash?.();
+        if (!actionObj.usePardon) {
+          this.renderer3d?.spawnFloatingCash?.(10, -50);
+        }
+        break;
+      default:
+        window.sfx?.step?.();
+        break;
+    }
+
+    if (btnEl) {
+      btnEl.disabled = true;
+      if (pendingLabel) btnEl.textContent = pendingLabel;
+    }
+
+    // Apply optimistic state immediately so HUD, 3D properties, houses, and buttons update at 0ms
+    this.state = this.buildGuestDisplayState(this._authoritativeState);
+    this.renderAll();
+    this.scheduleOptimisticReconcile();
   }
 
   renderPlayersHUD() {
@@ -2835,6 +3522,27 @@ class MonopolyGame {
     const tile = window.BOARD_TILES[auc.tileId];
     if (!tile) return;
     const ctrl = this.getControlledPlayer();
+    const now = Date.now();
+
+    // Expire stale optimistic bid if unconfirmed
+    if (
+      this._optimisticBid &&
+      (now >= this._optimisticBid.expiresAt ||
+        (auc.auctionId && this._optimisticBid.auctionId && auc.auctionId !== this._optimisticBid.auctionId))
+    ) {
+      this._optimisticBid = null;
+      this.syncAuctionLocalClock(auc, true);
+    }
+
+    const optBid = this._optimisticBid && this._optimisticBid.expectedBid > auc.highBid
+      ? this._optimisticBid
+      : null;
+
+    const displayHighBid = optBid ? optBid.expectedBid : auc.highBid;
+    const displayBidderId = optBid ? optBid.bidderId : auc.highBidderId;
+    const displayBidderName = optBid ? optBid.bidderName : auc.highBidderName;
+    const displayBidderColor = optBid ? optBid.bidderColor : auc.highBidderColor;
+
     const propColor = tile.color || '#475569';
     const bannerEl = modal.querySelector('#auc-prop-color-bar');
     const swatchEl = modal.querySelector('#auc-prop-swatch');
@@ -2856,31 +3564,67 @@ class MonopolyGame {
       if (rentEl) rentEl.innerHTML = this.buildRentTableHTML(tile);
     }
 
-    const barEl = modal.querySelector('#auc-timer-fill');
-    const now = Date.now();
-    const totalMs = (auc.resetTime || 6) * 1000;
-    const isWarmingUp = auc.startsAt && now < auc.startsAt;
-    const remMs = isWarmingUp ? totalMs : Math.max(0, (auc.endsAt || now) - now);
-    const pct = Math.max(0, Math.min(100, (remMs / totalMs) * 100));
-    const secDisplay = Math.max(1, Math.ceil(remMs / 1000));
+    if (!this._auctionLocalTiming || this._auctionLocalTiming.auctionId !== (auc.auctionId || String(auc.tileId))) {
+      this.syncAuctionLocalClock(auc, true);
+    }
+    const timing = this._auctionLocalTiming;
+    const totalMs = timing?.totalMs || (auc.resetTime || 6) * 1000;
+    const isWarmingUp = !optBid && timing && now < timing.localStartsAt;
+    const remMs = isWarmingUp
+      ? totalMs
+      : Math.max(0, (timing ? timing.localEndsAt : (auc.endsAt || now)) - now);
+    const isClosing = !optBid && !isWarmingUp && (auc.phase === 'closing' || remMs <= 0);
+    const pct = isClosing ? 4 : Math.max(0, Math.min(100, (remMs / totalMs) * 100));
 
+    const barEl = modal.querySelector('#auc-timer-fill');
     if (barEl) {
       barEl.style.width = `${pct}%`;
-      barEl.classList.toggle('has-bidder', Boolean(auc.highBidderId));
-      barEl.style.setProperty('--bidder-bar-color', auc.highBidderColor || '#facc15');
+      barEl.classList.toggle('has-bidder', Boolean(displayBidderId));
+      barEl.classList.toggle('closing', isClosing);
+      barEl.style.setProperty('--bidder-bar-color', displayBidderColor || '#facc15');
     }
-    const secEl = modal.querySelector('#auc-sec-left');
-    if (secEl) secEl.textContent = isWarmingUp ? `${auc.resetTime} (syncing...)` : secDisplay;
+
+    const soldLineEl = modal.querySelector('.auc-sold-in');
+    if (soldLineEl) {
+      if (isWarmingUp) {
+        soldLineEl.innerHTML = `Starting in <span id="auc-sec-left">${auc.resetTime}</span>s...`;
+      } else if (isClosing) {
+        soldLineEl.innerHTML = `<span class="auc-closing-label">Finalizing bids...</span>`;
+      } else {
+        const secDisplay = remMs < 1500 ? `${(remMs / 1000).toFixed(1)}s` : `${Math.ceil(remMs / 1000)}`;
+        soldLineEl.innerHTML = `Sold in <span id="auc-sec-left">${secDisplay}</span>...`;
+      }
+    }
+
+    const statusNoteEl = modal.querySelector('#auc-status-note');
+    if (statusNoteEl) {
+      const hasTimedHint = this._auctionStatusHint && now < this._auctionStatusHintUntil;
+      if (hasTimedHint) {
+        statusNoteEl.textContent = this._auctionStatusHint;
+        statusNoteEl.classList.toggle('is-warn', /outbid|insufficient|ended|cannot/i.test(this._auctionStatusHint));
+        statusNoteEl.classList.toggle('is-confirming', Boolean(optBid));
+      } else if (isClosing) {
+        statusNoteEl.textContent = 'Finalizing — last-moment bids still accepted';
+        statusNoteEl.classList.remove('is-warn', 'is-confirming');
+      } else {
+        statusNoteEl.textContent = '';
+        statusNoteEl.classList.remove('is-warn', 'is-confirming');
+      }
+    }
+
     const avatarEl = modal.querySelector('#auc-bidder-avatar');
-    if (avatarEl) avatarEl.style.setProperty('--ring', auc.highBidderColor);
+    if (avatarEl) avatarEl.style.setProperty('--ring', displayBidderColor);
     const bidderNameEl = modal.querySelector('#auc-bidder-name');
-    if (bidderNameEl) bidderNameEl.textContent = auc.highBidderName;
+    if (bidderNameEl) bidderNameEl.textContent = displayBidderName;
     const curBidEl = modal.querySelector('#auc-current-bid');
-    if (curBidEl) curBidEl.textContent = this.fmtCash(auc.highBid);
+    if (curBidEl) {
+      curBidEl.textContent = this.fmtCash(displayHighBid);
+      curBidEl.classList.toggle('optimistic-bid', Boolean(optBid));
+    }
 
     const isSeller = ctrl && auc.sellerId === ctrl.id;
     [2, 10, 20, 50, 100, 200].forEach((inc) => {
-      const nextVal = auc.highBid + inc;
+      const nextVal = displayHighBid + inc;
       const valEl = modal.querySelector(`#bid-val-${inc}`);
       if (valEl) valEl.textContent = this.fmtCash(nextVal);
       const btn = modal.querySelector(`.auc-bid-btn[data-inc="${inc}"]`);
@@ -3072,6 +3816,8 @@ class MonopolyGame {
     this.state.auction = null;
     this.state.auctionQueue = [];
     this.state.trades = [];
+    window.net.setAuctionFastMode(false);
+    window.net.broadcastAuctionSync({ auction: null, ackedActionIds: this.state.ackedActionIds });
 
     document.getElementById('modal-buy')?.classList.add('hidden');
     document.getElementById('modal-auction')?.classList.add('hidden');
@@ -3595,7 +4341,7 @@ class MonopolyGame {
       buildEvenBtn.onclick = () => {
         if (buildableNow.length === 0) return;
         const target = buildableNow[0];
-        window.net.sendAction({ type: 'BUILD_HOUSE', playerId: ctrl.id, tileId: Number(target.id) });
+        this.sendGuestActionOptimistic({ type: 'BUILD_HOUSE', playerId: ctrl.id, tileId: Number(target.id) });
       };
     }
 
@@ -3674,10 +4420,10 @@ class MonopolyGame {
       list.appendChild(item);
     });
 
-    list.querySelectorAll('[data-b]').forEach((b) => (b.onclick = () => window.net.sendAction({ type: 'BUILD_HOUSE', playerId: ctrl.id, tileId: Number(b.dataset.b) })));
-    list.querySelectorAll('[data-s]').forEach((b) => (b.onclick = () => window.net.sendAction({ type: 'SELL_HOUSE', playerId: ctrl.id, tileId: Number(b.dataset.s) })));
-    list.querySelectorAll('[data-m]').forEach((b) => (b.onclick = () => window.net.sendAction({ type: 'TOGGLE_MORTGAGE', playerId: ctrl.id, tileId: Number(b.dataset.m) })));
-    list.querySelectorAll('[data-sell-bank]').forEach((b) => (b.onclick = () => window.net.sendAction({ type: 'SELL_PROPERTY_TO_BANK', playerId: ctrl.id, tileId: Number(b.dataset.sellBank) })));
+    list.querySelectorAll('[data-b]').forEach((b) => (b.onclick = () => this.sendGuestActionOptimistic({ type: 'BUILD_HOUSE', playerId: ctrl.id, tileId: Number(b.dataset.b) })));
+    list.querySelectorAll('[data-s]').forEach((b) => (b.onclick = () => this.sendGuestActionOptimistic({ type: 'SELL_HOUSE', playerId: ctrl.id, tileId: Number(b.dataset.s) })));
+    list.querySelectorAll('[data-m]').forEach((b) => (b.onclick = () => this.sendGuestActionOptimistic({ type: 'TOGGLE_MORTGAGE', playerId: ctrl.id, tileId: Number(b.dataset.m) })));
+    list.querySelectorAll('[data-sell-bank]').forEach((b) => (b.onclick = () => this.sendGuestActionOptimistic({ type: 'SELL_PROPERTY_TO_BANK', playerId: ctrl.id, tileId: Number(b.dataset.sellBank) })));
   }
 
   renderTradesAndHistory() {
@@ -3885,10 +4631,14 @@ class MonopolyGame {
       this.renderAll();
     };
 
-    document.getElementById('btn-confirm-buy').onclick = () => {
+    document.getElementById('btn-confirm-buy').onclick = (e) => {
       const ctrl = this.getControlledPlayer();
       if (ctrl && this.state.pendingBuyTile !== null) {
-        window.net.sendAction({ type: 'BUY_PROPERTY', playerId: ctrl.id, tileId: this.state.pendingBuyTile });
+        this.sendGuestActionOptimistic(
+          { type: 'BUY_PROPERTY', playerId: ctrl.id, tileId: this.state.pendingBuyTile },
+          e.currentTarget,
+          '⏳ Buying...'
+        );
       }
     };
 
@@ -3902,9 +4652,62 @@ class MonopolyGame {
     document.querySelectorAll('.auc-bid-btn').forEach((btn) => {
       btn.onclick = () => {
         const ctrl = this.getControlledPlayer();
-        if (!ctrl || btn.disabled) return;
-        if (!window.net?.isHost) window.sfx?.step?.();
-        window.net.sendAction({ type: 'PLACE_BID', playerId: ctrl.id, amount: Number(btn.dataset.inc) });
+        const auc = this.state.auction;
+        if (!ctrl || !auc || btn.disabled) return;
+        const inc = Number(btn.dataset.inc);
+        const now = Date.now();
+        const curEffectiveBid =
+          this._optimisticBid &&
+          this._optimisticBid.auctionId === auc.auctionId &&
+          now < this._optimisticBid.expiresAt
+            ? Math.max(auc.highBid, this._optimisticBid.expectedBid)
+            : auc.highBid;
+        const expectedBid = curEffectiveBid + inc;
+        if (ctrl.cash < expectedBid) return;
+
+        if (window.net?.isHost) {
+          window.net.sendAuctionBid({
+            type: 'PLACE_BID',
+            playerId: ctrl.id,
+            amount: inc,
+            auctionId: auc.auctionId,
+            expectedBid
+          });
+          return;
+        }
+
+        // Instant 0ms local bid confirmation preview & high-priority delivery
+        window.sfx?.step?.();
+        const actionId = window.net.sendAuctionBid({
+          type: 'PLACE_BID',
+          playerId: ctrl.id,
+          amount: inc,
+          auctionId: auc.auctionId,
+          expectedBid
+        });
+        const resetSec = auc.resetTime || 6;
+        this._optimisticBid = {
+          actionId,
+          auctionId: auc.auctionId || String(auc.tileId),
+          baseBidSeq: Number(auc.bidSeq || 0),
+          expectedBid,
+          bidderId: ctrl.id,
+          bidderName: ctrl.name,
+          bidderColor: ctrl.color,
+          resetTime: resetSec,
+          createdAt: now,
+          expiresAt: now + 2600
+        };
+        this._auctionLocalTiming = {
+          auctionId: auc.auctionId || String(auc.tileId),
+          bidSeq: Number(auc.bidSeq || 0),
+          phase: 'live',
+          localStartsAt: now,
+          localEndsAt: now + resetSec * 1000,
+          totalMs: resetSec * 1000
+        };
+        this.setAuctionStatusHint('Confirming bid...', 2600);
+        this.renderAuctionModal();
       };
     });
 

@@ -33,12 +33,21 @@ class NetworkManager {
     this.hostConn = null;
     this.pendingJoinRoom = null;
     this.bc = null;
+    this.rttMs = 80;
+    this.auctionFastMode = false;
+    this.auctionPollTimer = null;
+    this.pingTimer = null;
+    this._pendingPings = new Map();
+    this._lastAuctionId = null;
+    this._lastAuctionBidSeq = -1;
     this.onStateReceived = null;
+    this.onAuctionSync = null;
     this.onActionReceived = null;
     this.onHostMigrated = null;
     this.onPeerConnected = null;
     this.onPeerOpen = null;
     this.onStatusChange = null;
+    this.onPingUpdate = null;
   }
 
   loadSavedHostRoomCode() {
@@ -223,7 +232,9 @@ class NetworkManager {
 
   async initCloudServer() {
     try {
+      const t0 = performance.now();
       const res = await fetch('/health', { cache: 'no-store' });
+      this.recordRtt(Math.round(performance.now() - t0));
       if (!res.ok) return;
       const info = await res.json();
       if (!info || !info.ok || !info.supabaseConfigured) return;
@@ -236,6 +247,7 @@ class NetworkManager {
       this.initRealtimeChannel();
       this.startServerSyncLoop();
       this.startHostFailoverMonitor();
+      this.startPingLoop();
       this.updateStatus(
         this.isHost
           ? `Cloud Room (${this.roomId}) — ${this.rtSubscribed ? 'Realtime WS' : 'Supabase'} Live`
@@ -246,6 +258,83 @@ class NetworkManager {
     }
   }
 
+  recordRtt(sampleMs) {
+    const val = Math.max(12, Math.min(2500, Math.round(Number(sampleMs) || 80)));
+    this.rttMs = Math.round(this.rttMs * 0.65 + val * 0.35);
+    const el = typeof document !== 'undefined' ? document.getElementById('ping-ms') : null;
+    if (el) el.textContent = String(this.rttMs);
+    if (this.onPingUpdate) this.onPingUpdate(this.rttMs);
+  }
+
+  startPingLoop() {
+    if (this.pingTimer) clearInterval(this.pingTimer);
+    this.pingTimer = setInterval(() => {
+      if (this.isHost || !this.roomId) return;
+      const pingId = `p-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const sentAt = performance.now();
+      this._pendingPings.set(pingId, sentAt);
+      if (this._pendingPings.size > 16) {
+        const firstKey = this._pendingPings.keys().next().value;
+        if (firstKey) this._pendingPings.delete(firstKey);
+      }
+      const payload = { id: pingId, senderId: this.getClientSenderId(), clientNow: Date.now() };
+      if (this.rtChannel && this.rtSubscribed) {
+        this.rtChannel.send({ type: 'broadcast', event: 'PING', payload }).catch(() => {});
+      } else if (this.hostConn && this.hostConn.open) {
+        this.hostConn.send({ type: 'PING', payload });
+      }
+    }, 3500);
+  }
+
+  setAuctionFastMode(enabled) {
+    const next = Boolean(enabled);
+    if (this.auctionFastMode === next) return;
+    this.auctionFastMode = next;
+    if (this.auctionPollTimer) {
+      clearInterval(this.auctionPollTimer);
+      this.auctionPollTimer = null;
+    }
+    if (!next || !this.serverAvailable) return;
+
+    const intervalMs = this.isHost ? 180 : this.rtSubscribed ? 450 : 220;
+    this.auctionPollTimer = setInterval(async () => {
+      if (!this.serverAvailable || !this.roomId || !this.auctionFastMode) return;
+      if (this.isHost) {
+        await this.pollHostActionsOnce();
+      } else {
+        try {
+          const t0 = performance.now();
+          const url = `/room-state?roomId=${encodeURIComponent(this.roomId)}&sinceVersion=${this.serverVersion}`;
+          const res = await fetch(url, { cache: 'no-store' });
+          this.recordRtt(performance.now() - t0);
+          if (!res.ok) return;
+          const data = await res.json();
+          if (data?.ok && !data.unchanged && data.room?.state) {
+            this.applyIncomingState(data.room.state, data.room.version);
+          }
+        } catch (_) {}
+      }
+    }, intervalMs);
+  }
+
+  applyIncomingAuctionSync(payload) {
+    if (!payload || typeof payload !== 'object' || this.isHost) return;
+    this.lastHostHeardAt = Date.now();
+    const auc = payload.auction;
+    if (auc && auc.auctionId) {
+      const sameAuc = this._lastAuctionId === auc.auctionId;
+      const incomingSeq = Number(auc.bidSeq || 0);
+      if (sameAuc && incomingSeq < this._lastAuctionBidSeq && auc.phase !== 'closing') {
+        return;
+      }
+      this._lastAuctionId = auc.auctionId;
+      this._lastAuctionBidSeq = incomingSeq;
+    }
+    if (this.onAuctionSync) {
+      this.onAuctionSync(payload);
+    }
+  }
+
   initRealtimeChannel() {
     if (!this.serverAvailable || !this.roomId || !this.supabaseUrl || !this.supabaseAnonKey) return;
     if (typeof window.supabase?.createClient !== 'function') return;
@@ -253,7 +342,7 @@ class NetworkManager {
     try {
       if (!this.sbClient) {
         this.sbClient = window.supabase.createClient(this.supabaseUrl, this.supabaseAnonKey, {
-          realtime: { params: { eventsPerSecond: 20 } }
+          realtime: { params: { eventsPerSecond: 40 } }
         });
       }
       if (this.rtChannel) {
@@ -267,10 +356,16 @@ class NetworkManager {
         config: { broadcast: { self: false } }
       });
 
-      // Low-latency WebSocket broadcast for instant state & action delivery
+      // Low-latency WebSocket broadcast for instant state, auction & action delivery
       ch.on('broadcast', { event: 'STATE_SYNC' }, ({ payload }) => {
         if (!this.isHost && payload?.state) {
           this.applyIncomingState(payload.state, payload.version);
+        }
+      });
+
+      ch.on('broadcast', { event: 'AUCTION_SYNC' }, ({ payload }) => {
+        if (!this.isHost && payload) {
+          this.applyIncomingAuctionSync(payload);
         }
       });
 
@@ -283,6 +378,30 @@ class NetworkManager {
       ch.on('broadcast', { event: 'CLIENT_ACTION' }, ({ payload }) => {
         if (this.isHost && payload?.action && payload?.senderId) {
           this.dispatchIncomingAction(payload.action, payload.senderId);
+        }
+      });
+
+      ch.on('broadcast', { event: 'AUCTION_BID' }, ({ payload }) => {
+        if (this.isHost && payload?.action && payload?.senderId) {
+          this.dispatchIncomingAction(payload.action, payload.senderId);
+        }
+      });
+
+      ch.on('broadcast', { event: 'PING' }, ({ payload }) => {
+        if (this.isHost && payload?.id) {
+          ch.send({
+            type: 'broadcast',
+            event: 'PONG',
+            payload: { id: payload.id, senderId: payload.senderId, hostNow: Date.now() }
+          }).catch(() => {});
+        }
+      });
+
+      ch.on('broadcast', { event: 'PONG' }, ({ payload }) => {
+        if (!this.isHost && payload?.id && this._pendingPings.has(payload.id)) {
+          const sentAt = this._pendingPings.get(payload.id);
+          this._pendingPings.delete(payload.id);
+          this.recordRtt(performance.now() - sentAt);
         }
       });
 
@@ -320,6 +439,10 @@ class NetworkManager {
           );
           // Restart sync loop with relaxed fallback interval since WebSockets are live
           this.startServerSyncLoop();
+          if (this.auctionFastMode) {
+            this.auctionFastMode = false;
+            this.setAuctionFastMode(true);
+          }
         }
       });
 
@@ -464,29 +587,28 @@ class NetworkManager {
   }
 
   async pollHostActionsOnce() {
-    if (!this.serverAvailable || !this.isHost || !this.roomId || this.actionPollInFlight) return;
+    if (!this.serverAvailable || !this.isHost || !this.roomId || this.actionPollInFlight) return false;
     this.actionPollInFlight = true;
+    let dispatchedAny = false;
     try {
       const url = `/room-action?roomId=${encodeURIComponent(this.roomId)}&hostToken=${encodeURIComponent(this.hostToken)}`;
       const res = await fetch(url, { cache: 'no-store' });
-      if (!res.ok) return;
+      if (!res.ok) return false;
       const data = await res.json();
       if (data?.ok && Array.isArray(data.actions) && data.actions.length > 0) {
         const confirmedRowIds = [];
         for (const row of data.actions) {
           if (!row || !row.id || this.inflightDbRowIds.has(row.id)) continue;
           this.inflightDbRowIds.add(row.id);
-          try {
-            if (row.action && row.sender_id) {
-              this.dispatchIncomingAction(row.action, row.sender_id);
-            }
-            confirmedRowIds.push(row.id);
-          } finally {
-            this.inflightDbRowIds.delete(row.id);
+          if (row.action && row.sender_id) {
+            this.dispatchIncomingAction(row.action, row.sender_id);
+            dispatchedAny = true;
           }
+          confirmedRowIds.push(row.id);
         }
         if (confirmedRowIds.length > 0) {
-          await fetch('/room-action', {
+          // Non-blocking ack so next poll never stalls waiting for Postgres UPDATE round-trip
+          fetch('/room-action', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -495,10 +617,16 @@ class NetworkManager {
               hostToken: this.hostToken,
               actionIds: confirmedRowIds
             })
-          }).catch(() => {});
+          })
+            .catch(() => {})
+            .finally(() => {
+              confirmedRowIds.forEach((id) => this.inflightDbRowIds.delete(id));
+            });
         }
       }
+      return dispatchedAny;
     } catch (_) {
+      return false;
     } finally {
       this.actionPollInFlight = false;
     }
@@ -834,8 +962,21 @@ class NetworkManager {
       }
     } else if (msg.type === 'STATE_SYNC' && !this.isHost) {
       this.applyIncomingState(msg.payload, this.serverVersion);
+    } else if (msg.type === 'AUCTION_SYNC' && !this.isHost) {
+      this.applyIncomingAuctionSync(msg.payload);
     } else if (msg.type === 'HEARTBEAT' && !this.isHost) {
       this.lastHostHeardAt = Date.now();
+    } else if (msg.type === 'PING' && this.isHost && msg.payload?.id) {
+      const conn = senderId ? this.connections.get(senderId) : null;
+      if (conn && conn.open) {
+        conn.send({ type: 'PONG', payload: { id: msg.payload.id, hostNow: Date.now() } });
+      }
+    } else if (msg.type === 'PONG' && !this.isHost && msg.payload?.id) {
+      if (this._pendingPings.has(msg.payload.id)) {
+        const sentAt = this._pendingPings.get(msg.payload.id);
+        this._pendingPings.delete(msg.payload.id);
+        this.recordRtt(performance.now() - sentAt);
+      }
     } else if (msg.type === 'CLIENT_ACTION' && this.isHost) {
       if (!senderId) return;
       this.dispatchIncomingAction(msg.payload, senderId);
@@ -847,35 +988,131 @@ class NetworkManager {
       if (peerId !== excludePeer && conn.open) conn.send(data);
     });
     if (this.bc) this.bc.postMessage(data);
-    if (this.rtChannel && this.rtSubscribed && data?.type === 'STATE_SYNC') {
-      this.rtChannel.send({
-        type: 'broadcast',
-        event: 'STATE_SYNC',
-        payload: { version: this.serverVersion + 1, state: data.payload }
-      }).catch(() => {});
+    if (this.rtChannel && this.rtSubscribed) {
+      if (data?.type === 'STATE_SYNC') {
+        this.rtChannel.send({
+          type: 'broadcast',
+          event: 'STATE_SYNC',
+          payload: { version: this.serverVersion + 1, state: data.payload }
+        }).catch(() => {});
+      } else if (data?.type === 'AUCTION_SYNC') {
+        this.rtChannel.send({
+          type: 'broadcast',
+          event: 'AUCTION_SYNC',
+          payload: data.payload
+        }).catch(() => {});
+      }
     }
+  }
+
+  broadcastAuctionSync(auctionPayload) {
+    if (!this.isHost || !auctionPayload) return;
+    const now = Date.now();
+    const auc = auctionPayload.auction;
+    const stampedAuction = auc
+      ? {
+          ...auc,
+          hostNow: now,
+          remainingMs:
+            auc.phase === 'closing'
+              ? 0
+              : auc.startsAt && now < auc.startsAt
+              ? (auc.resetTime || 6) * 1000
+              : Math.max(0, Number(auc.endsAt || now) - now),
+          warmupMs: auc.startsAt && now < auc.startsAt ? Math.max(0, auc.startsAt - now) : 0
+        }
+      : null;
+    this.broadcast({
+      type: 'AUCTION_SYNC',
+      payload: {
+        ...auctionPayload,
+        auction: stampedAuction,
+        hostNow: now
+      }
+    });
   }
 
   syncState(stateSnapshot, options = {}) {
     if (!this.isHost || !stateSnapshot) return;
+    const now = Date.now();
     this.localStateSeq = Math.max(this.localStateSeq, Number(stateSnapshot.syncSeq || 0)) + 1;
     stateSnapshot.syncSeq = this.localStateSeq;
+    stateSnapshot.hostNow = now;
+    if (stateSnapshot.auction) {
+      const auc = stateSnapshot.auction;
+      auc.hostNow = now;
+      auc.remainingMs =
+        auc.phase === 'closing'
+          ? 0
+          : auc.startsAt && now < auc.startsAt
+          ? (auc.resetTime || 6) * 1000
+          : Math.max(0, Number(auc.endsAt || now) - now);
+      auc.warmupMs = auc.startsAt && now < auc.startsAt ? Math.max(0, auc.startsAt - now) : 0;
+    }
     this.broadcast({ type: 'STATE_SYNC', payload: stateSnapshot });
     if (this.serverAvailable && (!options.skipDbPush || !this.rtSubscribed)) {
       this.pushStateToServer(stateSnapshot);
     }
   }
 
-  sendAction(actionObj) {
-    if (!actionObj || typeof actionObj !== 'object') return;
+  sendAuctionBid(actionObj) {
+    if (!actionObj || typeof actionObj !== 'object') return null;
+    const stampedAction = actionObj.actionId
+      ? { ...actionObj, clientSentAt: actionObj.clientSentAt || Date.now() }
+      : { ...actionObj, actionId: this.generateActionId(), clientSentAt: Date.now() };
+
     if (this.isHost) {
-      if (this.onActionReceived) this.onActionReceived(actionObj, window.LOCAL_HOST_SENDER);
-      return;
+      if (this.onActionReceived) this.onActionReceived(stampedAction, window.LOCAL_HOST_SENDER);
+      return stampedAction.actionId;
     }
 
+    const senderId = this.getClientSenderId();
+    // 1. Fastest path: dedicated low-latency Realtime WebSocket broadcast
+    if (this.rtChannel && this.rtSubscribed) {
+      this.rtChannel.send({
+        type: 'broadcast',
+        event: 'AUCTION_BID',
+        payload: { action: stampedAction, senderId }
+      }).catch(() => {});
+    }
+
+    // 2. PeerJS / BroadcastChannel direct delivery if available
+    if (this.hostConn && this.hostConn.open) {
+      this.hostConn.send({ type: 'CLIENT_ACTION', payload: stampedAction });
+    } else if (this.bc) {
+      this.bc.postMessage({ type: 'CLIENT_ACTION', payload: stampedAction, senderId });
+    }
+
+    // 3. Reliable HTTP backup (deduplicated by actionId on host)
+    if (this.serverAvailable && this.roomId) {
+      const sessionToken = stampedAction?.sessionToken || window.game?.mySessionToken || null;
+      fetch('/room-action', {
+        method: 'POST',
+        keepalive: true,
+        priority: 'high',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          roomId: this.roomId,
+          senderId,
+          sessionToken,
+          action: stampedAction
+        })
+      }).catch(() => {});
+    }
+
+    return stampedAction.actionId;
+  }
+
+  sendAction(actionObj) {
+    if (!actionObj || typeof actionObj !== 'object') return null;
     const stampedAction = actionObj.actionId
       ? actionObj
       : { ...actionObj, actionId: this.generateActionId() };
+
+    if (this.isHost) {
+      if (this.onActionReceived) this.onActionReceived(stampedAction, window.LOCAL_HOST_SENDER);
+      return stampedAction.actionId;
+    }
 
     const senderId = this.getClientSenderId();
     if (this.rtChannel && this.rtSubscribed) {
@@ -906,6 +1143,8 @@ class NetworkManager {
     } else if (this.bc) {
       this.bc.postMessage({ type: 'CLIENT_ACTION', payload: stampedAction, senderId });
     }
+
+    return stampedAction.actionId;
   }
 
   updateStatus(txt) {

@@ -1061,6 +1061,23 @@ class BoardRenderer3D {
 
       const prevPos = token.userData.boardPos ?? p.pos;
       const jailChanged = Boolean(p.inJail) !== Boolean(token.userData.wasInJail);
+      const pred = token.userData.predictedPath;
+      const predFresh = pred && Date.now() - pred.startedAt < 5500;
+
+      // If we already pre-queued the full smooth forward walk from rollEvent, ignore intermediate step updates
+      // that lie along the exact predicted path so the pawn never double-hops or stutters on jittery networks.
+      if (predFresh && !p.inJail && !jailChanged) {
+        const offsetFromStart = (p.pos - pred.fromPos + 40) % 40;
+        if (offsetFromStart <= pred.steps) {
+          if (offsetFromStart === pred.steps) {
+            token.userData.predictedPath = null;
+          }
+          return;
+        }
+        // Position diverged (e.g. Chance teleport or Go To Jail) — clear prediction and sync normally
+        token.userData.predictedPath = null;
+      }
+
       if (p.pos !== prevPos || jailChanged) {
         if (!Array.isArray(token.userData.stepQueue)) token.userData.stepQueue = [];
         const queueTailPos = token.userData.stepQueue.length > 0
@@ -1084,6 +1101,37 @@ class BoardRenderer3D {
         token.userData.targetPos = new THREE.Vector3(dest.x, 0.37, dest.z);
       }
     });
+  }
+
+  queuePredictedPawnMove(playerId, fromPos, steps, players) {
+    if (!playerId || !steps || steps <= 0 || !Array.isArray(players)) return;
+    const idx = players.findIndex((p) => p.id === playerId);
+    if (idx === -1) return;
+    const token = this.tokenMeshes.get(playerId);
+    if (!token) return;
+
+    const toPos = (fromPos + steps) % 40;
+    const curPos = token.userData.stepQueue?.length > 0
+      ? token.userData.stepQueue[token.userData.stepQueue.length - 1].pos
+      : (token.userData.boardPos ?? fromPos);
+    const remainingFwd = (toPos - curPos + 40) % 40;
+
+    if (remainingFwd >= 1 && remainingFwd <= 12) {
+      if (!Array.isArray(token.userData.stepQueue)) token.userData.stepQueue = [];
+      for (let s = 1; s <= remainingFwd; s++) {
+        const tilePos = (curPos + s) % 40;
+        const slot = this.getTokenSlotCoords(tilePos, false, idx, players.length);
+        token.userData.stepQueue.push({ pos: tilePos, x: slot.x, z: slot.z });
+      }
+      token.userData.boardPos = toPos;
+      token.userData.wasInJail = false;
+      token.userData.predictedPath = {
+        fromPos,
+        toPos,
+        steps,
+        startedAt: Date.now()
+      };
+    }
   }
 
   createDieFaceTexture(num) {
@@ -1297,7 +1345,7 @@ class BoardRenderer3D {
     };
   }
 
-  rollDiceVisual(d1, d2) {
+  getDieFaceRotation(num) {
     const faceRotations = {
       1: { x: 0, z: 0 },
       6: { x: Math.PI, z: 0 },
@@ -1306,7 +1354,51 @@ class BoardRenderer3D {
       3: { x: 0, z: Math.PI / 2 },
       4: { x: 0, z: -Math.PI / 2 }
     };
-    this.diceAnim = { progress: 0, targets: [faceRotations[d1], faceRotations[d2]] };
+    return faceRotations[num] || faceRotations[1];
+  }
+
+  startOptimisticDiceRoll() {
+    // Immediate 0ms dice toss while waiting for host's authoritative roll result
+    this.diceAnim = {
+      mode: 'optimistic',
+      elapsed: 0,
+      maxDuration: 3.2,
+      progress: 0,
+      targets: [this.getDieFaceRotation(1), this.getDieFaceRotation(1)]
+    };
+  }
+
+  cancelOptimisticDiceRoll() {
+    if (this.diceAnim && this.diceAnim.mode === 'optimistic') {
+      this.diceMeshes.forEach((die) => {
+        die.position.y = 0.85;
+      });
+      this.diceAnim = null;
+    }
+  }
+
+  landDiceVisual(d1, d2) {
+    const targets = [this.getDieFaceRotation(d1), this.getDieFaceRotation(d2)];
+    if (this.diceAnim && this.diceAnim.mode === 'optimistic') {
+      // Seamlessly finish the already-tumbling dice onto the authoritative faces in ~210ms
+      this.diceAnim = {
+        mode: 'settle',
+        progress: 0.45,
+        speed: 2.75,
+        targets
+      };
+      return;
+    }
+    this.rollDiceVisual(d1, d2);
+  }
+
+  rollDiceVisual(d1, d2) {
+    this.diceAnim = {
+      mode: 'full',
+      progress: 0,
+      speed: 2.7,
+      targets: [this.getDieFaceRotation(d1), this.getDieFaceRotation(d2)]
+    };
   }
 
   updateCamera() {
@@ -1906,7 +1998,7 @@ class BoardRenderer3D {
       if (token.userData.activeHop) {
         const hopObj = token.userData.activeHop;
         const queuedAhead = token.userData.stepQueue ? token.userData.stepQueue.length : 0;
-        const hopsPerSec = queuedAhead >= 3 ? 6.8 : queuedAhead >= 1 ? 5.2 : 3.8;
+        const hopsPerSec = queuedAhead >= 4 ? 6.8 : queuedAhead >= 1 ? 5.4 : 4.4;
         hopObj.t = Math.min(1, hopObj.t + dt * hopsPerSec);
         const s = hopObj.t * hopObj.t * (3 - 2 * hopObj.t);
         token.position.lerpVectors(hopObj.startPos, hopObj.endPos, s);
@@ -1949,21 +2041,36 @@ class BoardRenderer3D {
     });
 
     if (this.diceAnim) {
-      this.diceAnim.progress += dt * 2.35;
-      const t = Math.min(1, this.diceAnim.progress);
-      this.diceMeshes.forEach((die, i) => {
-        const tgt = this.diceAnim.targets[i];
-        if (t < 1) {
-          die.rotation.x += 0.35 * dt60;
-          die.rotation.y += 0.28 * dt60;
-          die.rotation.z += 0.22 * dt60;
-          die.position.y = 0.85 + Math.abs(Math.sin(t * Math.PI * 3)) * 2.1 * (1 - t);
-        } else {
-          die.rotation.set(tgt.x, 0, tgt.z);
-          die.position.y = 0.85;
+      if (this.diceAnim.mode === 'optimistic') {
+        this.diceAnim.elapsed += dt;
+        const bounce = Math.abs(Math.sin(this.diceAnim.elapsed * Math.PI * 3.8)) * 1.65;
+        this.diceMeshes.forEach((die, i) => {
+          const dir = i === 0 ? 1 : -1;
+          die.rotation.x += 0.38 * dt60 * dir;
+          die.rotation.y += 0.31 * dt60;
+          die.rotation.z += 0.24 * dt60 * dir;
+          die.position.y = 0.95 + bounce;
+        });
+        if (this.diceAnim.elapsed >= this.diceAnim.maxDuration) {
+          this.cancelOptimisticDiceRoll();
         }
-      });
-      if (t >= 1) this.diceAnim = null;
+      } else {
+        this.diceAnim.progress += dt * (this.diceAnim.speed || 2.7);
+        const t = Math.min(1, this.diceAnim.progress);
+        this.diceMeshes.forEach((die, i) => {
+          const tgt = this.diceAnim.targets[i];
+          if (t < 1) {
+            die.rotation.x += 0.35 * dt60;
+            die.rotation.y += 0.28 * dt60;
+            die.rotation.z += 0.22 * dt60;
+            die.position.y = 0.85 + Math.abs(Math.sin(t * Math.PI * 3)) * 2.1 * (1 - t);
+          } else {
+            die.rotation.set(tgt.x, 0, tgt.z);
+            die.position.y = 0.85;
+          }
+        });
+        if (t >= 1) this.diceAnim = null;
+      }
     }
 
     // 3D Chance / Community Chest Card Draw & Flip Animation

@@ -637,7 +637,17 @@ body {
   width: 85%;
   background: var(--monopoly-cyan);
   clip-path: polygon(0 0, 100% 0, 96% 100%, 0% 100%);
-  transition: width 0.25s linear;
+  transition: width 0.06s linear;
+}
+
+.auc-progress-bar.closing {
+  background: #f59e0b;
+  animation: aucClosingPulse 0.55s ease-in-out infinite alternate;
+}
+
+@keyframes aucClosingPulse {
+  from { opacity: 0.55; }
+  to { opacity: 1; }
 }
 
 .auc-sold-in {
@@ -645,6 +655,28 @@ body {
   font-size: 0.72rem;
   color: var(--text-muted);
   margin-top: -6px;
+}
+
+.auc-closing-label {
+  color: #fbbf24;
+  font-weight: 700;
+}
+
+.auc-status-note {
+  min-height: 16px;
+  text-align: right;
+  font-size: 0.7rem;
+  color: #38bdf8;
+  margin-top: -6px;
+  font-weight: 600;
+}
+
+.auc-status-note.is-confirming {
+  color: #7dd3fc;
+}
+
+.auc-status-note.is-warn {
+  color: #f87171;
 }
 
 .auc-current-label, .auc-bidding-label {
@@ -666,6 +698,11 @@ body {
 .auc-bid-amount {
   font-size: 1.35rem;
   font-weight: 700;
+  transition: transform 0.12s ease, color 0.12s ease;
+}
+
+.auc-bid-amount.optimistic-bid {
+  color: #7dd3fc;
 }
 
 .auc-btn-grid {
@@ -685,6 +722,12 @@ body {
   align-items: center;
   gap: 2px;
   cursor: pointer;
+  transition: transform 0.06s ease, filter 0.08s ease;
+}
+
+.auc-bid-btn:active:not(:disabled) {
+  transform: scale(0.95);
+  filter: brightness(1.15);
 }
 
 .auc-bid-btn:disabled {
@@ -1095,6 +1138,10 @@ body {
 /* Dynamic Bidder Color on Auction Countdown Bar */
 .auc-progress-bar.has-bidder {
   background: var(--bidder-bar-color, #facc15);
+}
+
+.auc-progress-bar.has-bidder.closing {
+  background: #f59e0b;
 }
 
 /* Exact Monopoly "Create own auction" Split-Pane Modal */
