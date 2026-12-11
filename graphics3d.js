@@ -1833,7 +1833,7 @@ class BoardRenderer3D {
       if (token.userData.targetPos) {
         const dist = token.position.distanceTo(token.userData.targetPos);
         if (dist > 0.015) {
-          token.position.lerp(token.userData.targetPos, 0.24);
+          token.position.lerp(token.userData.targetPos, 0.14);
           const hop = Math.sin(Math.min(dist, 1.5) * Math.PI) * 0.42;
           token.position.y = 0.37 + hop;
           if (token.userData.contactShadow) {
@@ -1860,15 +1860,15 @@ class BoardRenderer3D {
     });
 
     if (this.diceAnim) {
-      this.diceAnim.progress += 0.04;
+      this.diceAnim.progress += 0.025;
       const t = Math.min(1, this.diceAnim.progress);
       this.diceMeshes.forEach((die, i) => {
         const tgt = this.diceAnim.targets[i];
         if (t < 1) {
-          die.rotation.x += 0.35;
-          die.rotation.y += 0.28;
-          die.rotation.z += 0.22;
-          die.position.y = 0.85 + Math.abs(Math.sin(t * Math.PI * 3)) * 2.1 * (1 - t);
+          die.rotation.x += 0.22;
+          die.rotation.y += 0.18;
+          die.rotation.z += 0.14;
+          die.position.y = 0.85 + Math.abs(Math.sin(t * Math.PI * 2.5)) * 1.85 * (1 - t);
         } else {
           die.rotation.set(tgt.x, 0, tgt.z);
           die.position.y = 0.85;

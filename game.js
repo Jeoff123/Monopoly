@@ -678,6 +678,9 @@ class MonopolyGame {
   isAuthorizedSender(senderId, claimedPlayerId) {
     if (!claimedPlayerId) return false;
     if (senderId === window.LOCAL_HOST_SENDER) {
+      if (window.net?.everyPlayerIsHost) {
+        return !String(claimedPlayerId).startsWith('bot-');
+      }
       return claimedPlayerId === 'host' || String(claimedPlayerId).startsWith('local-');
     }
     if (typeof senderId !== 'string') return false;
@@ -883,7 +886,7 @@ class MonopolyGame {
     this.ensureUniquePlayerColors();
     this.renderLobby();
     this.renderAll();
-    if (window.net.isHost) {
+    if (window.net.isHost || window.net.everyPlayerIsHost) {
       if (this.state.gameOver) {
         this.clearHostSnapshot();
         window.net.syncState(this.state);
@@ -1065,8 +1068,8 @@ class MonopolyGame {
     this.addHistory(player.color, `${this.esc(player.name)} rolled ${d1} & ${d2}`);
     this.broadcastState();
 
-    // Wait for the 3D dice roll animation to complete (~520ms) before moving the pawn
-    const DICE_SETTLE_MS = 520;
+    // Wait for the 3D dice roll animation to complete (~760ms) before moving the pawn
+    const DICE_SETTLE_MS = 760;
     setTimeout(() => {
       if (player.bankrupt || this.state.gameOver) {
         this.state.isMoving = false;
@@ -1161,7 +1164,7 @@ class MonopolyGame {
         this.addHistory(player.color, `${this.esc(player.name)} passed Go and collected $ 200`);
       }
       this.broadcastState();
-    }, 150);
+    }, 330);
   }
 
   sendToJail(player) {

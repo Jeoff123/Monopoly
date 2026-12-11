@@ -7,7 +7,9 @@ class NetworkManager {
     this.roomId = this.loadSavedHostRoomCode() || this.generateCode();
     this.tabClientId = this.loadOrCreateClientId();
     this.hostToken = this.loadOrCreateHostToken();
+    this.everyPlayerIsHost = true;
     this.isHost = true;
+    this.localStateSeq = 0;
     this.cloudEnabled = this.loadCloudPreference();
     this.serverAvailable = false;
     this.supabaseUrl = null;
@@ -131,7 +133,7 @@ class NetworkManager {
     const joinRoom = params.get('u') || params.get('room');
 
     if (joinRoom) {
-      this.isHost = false;
+      this.isHost = this.everyPlayerIsHost ? true : false;
       this.roomId = joinRoom.trim().toUpperCase();
       this.pendingJoinRoom = this.roomId;
     } else {
@@ -799,10 +801,18 @@ class NetworkManager {
 
   handleMessage(msg, senderId) {
     if (!msg || typeof msg !== 'object' || !msg.type) return;
-    if (msg.type === 'STATE_SYNC' && !this.isHost) {
+    if (msg.type === 'STATE_SYNC') {
+      const incomingSeq = Number(msg.stateSeq || msg.payload?._stateSeq || 0);
+      if (incomingSeq && incomingSeq < this.localStateSeq) return;
+      if (incomingSeq && incomingSeq === this.localStateSeq && msg.originId === this.getClientSenderId()) return;
+      if (incomingSeq) {
+        this.localStateSeq = incomingSeq;
+      } else {
+        this.localStateSeq += 1;
+      }
       this.lastHostHeardAt = Date.now();
       if (this.onStateReceived) this.onStateReceived(msg.payload);
-    } else if (msg.type === 'CLIENT_ACTION' && this.isHost) {
+    } else if (msg.type === 'CLIENT_ACTION') {
       if (!senderId) return;
       this.dispatchIncomingAction(msg.payload, senderId);
     }
@@ -823,17 +833,45 @@ class NetworkManager {
   }
 
   syncState(stateSnapshot) {
-    if (!this.isHost) return;
-    this.broadcast({ type: 'STATE_SYNC', payload: stateSnapshot });
-    if (this.serverAvailable) {
-      this.pushStateToServer(stateSnapshot);
+    if (!this.isHost && !this.everyPlayerIsHost) return;
+    this.localStateSeq = (Number(this.localStateSeq) || 0) + 1;
+    const seq = this.localStateSeq;
+    const originId = this.getClientSenderId();
+    const stamped = stateSnapshot && typeof stateSnapshot === 'object'
+      ? { ...stateSnapshot, _stateSeq: seq }
+      : stateSnapshot;
+    this.broadcast({ type: 'STATE_SYNC', stateSeq: seq, originId, payload: stamped });
+    if (this.cloudEnabled && this.serverAvailable) {
+      this.pushStateToServer(stamped);
     }
   }
 
   sendAction(actionObj) {
     if (!actionObj || typeof actionObj !== 'object') return;
+    const stampedAction = actionObj.actionId
+      ? actionObj
+      : { ...actionObj, actionId: this.generateActionId() };
+
+    if (this.everyPlayerIsHost) {
+      this.markAndCheckDuplicateAction(stampedAction.actionId);
+      if (this.onActionReceived) {
+        this.onActionReceived(stampedAction, window.LOCAL_HOST_SENDER);
+      }
+      const senderId = this.getClientSenderId();
+      if (this.hostConn && this.hostConn.open) {
+        this.hostConn.send({ type: 'CLIENT_ACTION', payload: stampedAction, senderId });
+      }
+      this.connections.forEach((conn) => {
+        if (conn && conn.open) conn.send({ type: 'CLIENT_ACTION', payload: stampedAction, senderId });
+      });
+      if (this.bc) {
+        this.bc.postMessage({ type: 'CLIENT_ACTION', payload: stampedAction, senderId });
+      }
+      return;
+    }
+
     if (this.isHost) {
-      if (this.onActionReceived) this.onActionReceived(actionObj, window.LOCAL_HOST_SENDER);
+      if (this.onActionReceived) this.onActionReceived(stampedAction, window.LOCAL_HOST_SENDER);
       return;
     }
 
