@@ -44,6 +44,11 @@ class BoardRenderer3D {
     this.rotVelocity.theta = 0;
     this.rotVelocity.phi = 0;
     this.cardAnim = null;
+    this._sharedHouseMats = null;
+    this._sharedHotelMats = null;
+    this._hoverDirty = false;
+    this._lastHoverTile = undefined;
+    this._lastAnimTs = typeof performance !== 'undefined' ? performance.now() : Date.now();
 
     this.raycaster = new THREE.Raycaster();
     this.mouseNDC = new THREE.Vector2(-99, -99);
@@ -820,14 +825,32 @@ class BoardRenderer3D {
     return brightMap[hex.toLowerCase()] || '#fde047';
   }
 
+  getSharedBuildingMaterials() {
+    if (!this._sharedHouseMats) {
+      this._sharedHouseMats = {
+        wall: new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.32 }),
+        roof: new THREE.MeshStandardMaterial({ color: 0x14532d, roughness: 0.38 }),
+        trim: new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0x854d0e, emissiveIntensity: 0.25 }),
+        mort: new THREE.MeshStandardMaterial({ color: 0x7f1d1d, roughness: 0.45, metalness: 0.1 })
+      };
+    }
+    if (!this._sharedHotelMats) {
+      this._sharedHotelMats = {
+        wall: new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.28 }),
+        roof: new THREE.MeshStandardMaterial({ color: 0x7f1d1d, roughness: 0.35 }),
+        gold: new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0xca8a04, emissiveIntensity: 0.35 })
+      };
+    }
+    return { house: this._sharedHouseMats, hotel: this._sharedHotelMats };
+  }
+
   updatePropertyVisuals(propertiesState, players, getRentFn) {
+    const sharedMats = this.getSharedBuildingMaterials();
     window.BOARD_TILES.forEach((tile, idx) => {
       const state = propertiesState[idx];
       const mesh = this.tileMeshes[idx];
       const layout = this.tileCoords[idx];
       const bGroup = this.buildingGroups[idx];
-
-      while (bGroup.children.length > 0) bGroup.remove(bGroup.children[0]);
 
       let ownerColor = null;
       let displayAmt = null;
@@ -852,13 +875,18 @@ class BoardRenderer3D {
         }
       }
 
+      const buildKey = state && state.ownerId
+        ? `${state.ownerId}:${state.houses || 0}:${isMortgaged ? 1 : 0}`
+        : 'empty';
+      if (bGroup.userData.lastBuildKey === buildKey) {
+        return;
+      }
+      bGroup.userData.lastBuildKey = buildKey;
+
+      while (bGroup.children.length > 0) bGroup.remove(bGroup.children[0]);
+
       if (!state || !state.ownerId) return;
 
-      // Detailed Classic 3D Green Houses & Red Hotels positioned strictly INSIDE each tile's color band:
-      // Side 0 (Bottom): color band is at top edge (-Z);
-      // Side 1 (Left): color band is at right inner edge (+X);
-      // Side 2 (Top): color band is at top edge (-Z), so buildings sit on the top edge inside the color box;
-      // Side 3 (Right): color band is at left inner edge (-X).
       const bandOffsets = [
         { bx: 0, bz: -layout.d * 0.385, alongX: true,  rotY: 0 },
         { bx: layout.w * 0.405, bz: 0,  alongX: false, rotY: Math.PI * 0.5 },
@@ -872,7 +900,7 @@ class BoardRenderer3D {
         const mD = layout.side === 1 || layout.side === 3 ? layout.d * 0.76 : layout.d * 0.44;
         const cardMesh = new THREE.Mesh(
           new THREE.BoxGeometry(mW, 0.04, mD),
-          new THREE.MeshStandardMaterial({ color: 0x7f1d1d, roughness: 0.45, metalness: 0.1 })
+          sharedMats.house.mort
         );
         cardMesh.position.set(0, 0.025, 0);
         cardMesh.rotation.y = 0.08;
@@ -880,9 +908,7 @@ class BoardRenderer3D {
       }
 
       if (state.houses > 0 && state.houses < 5) {
-        const wallMat = new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.32 });
-        const roofMat = new THREE.MeshStandardMaterial({ color: 0x14532d, roughness: 0.38 });
-        const trimMat = new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0x854d0e, emissiveIntensity: 0.25 });
+        const { wall: wallMat, roof: roofMat, trim: trimMat } = sharedMats.house;
 
         for (let h = 0; h < state.houses; h++) {
           const shift = (h - (state.houses - 1) / 2) * 0.29;
@@ -913,11 +939,8 @@ class BoardRenderer3D {
           bGroup.add(house);
         }
       } else if (state.houses === 5) {
-        // Classic Red Monopoly Hotel fitted cleanly inside the property color band
         const hotel = new THREE.Group();
-        const wallMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.28 });
-        const roofMat = new THREE.MeshStandardMaterial({ color: 0x7f1d1d, roughness: 0.35 });
-        const goldMat = new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0xca8a04, emissiveIntensity: 0.35 });
+        const { wall: wallMat, roof: roofMat, gold: goldMat } = sharedMats.hotel;
 
         const mainBody = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.34, 0.30), wallMat);
         mainBody.position.y = 0.17;
@@ -940,6 +963,36 @@ class BoardRenderer3D {
         bGroup.add(hotel);
       }
     });
+  }
+
+  getTokenSlotCoords(pos, inJail, idx, totalPlayers) {
+    const coord = this.tileCoords[pos] || { x: 0, z: 0 };
+    if (pos === 10) {
+      if (inJail) {
+        const angle = (idx / Math.max(totalPlayers, 1)) * Math.PI * 2;
+        const jailSpread = 0.22;
+        return {
+          x: coord.x + 0.30 + Math.cos(angle) * jailSpread,
+          z: coord.z - 0.30 + Math.sin(angle) * jailSpread
+        };
+      }
+      const visitingSlots = [
+        { dx: -0.82, dz: -0.55 },
+        { dx: -0.82, dz: 0.05 },
+        { dx: -0.82, dz: 0.68 },
+        { dx: -0.25, dz: 0.82 },
+        { dx: 0.35, dz: 0.82 },
+        { dx: 0.80, dz: 0.82 }
+      ];
+      const slot = visitingSlots[idx % visitingSlots.length];
+      return { x: coord.x + slot.dx, z: coord.z + slot.dz };
+    }
+    const angle = (idx / Math.max(totalPlayers, 1)) * Math.PI * 2;
+    const spread = 0.32;
+    return {
+      x: coord.x + Math.cos(angle) * spread,
+      z: coord.z + Math.sin(angle) * spread
+    };
   }
 
   syncTokens(players) {
@@ -984,6 +1037,8 @@ class BoardRenderer3D {
         token.userData.mat = mat;
         token.userData.contactShadow = contactShadow;
         token.userData.color = p.color;
+        token.userData.stepQueue = [];
+        token.userData.activeHop = null;
         this.scene.add(token);
         this.tokenMeshes.set(p.id, token);
       } else if (token.userData.mat && token.userData.color !== p.color) {
@@ -992,43 +1047,41 @@ class BoardRenderer3D {
       }
 
       token.visible = !p.bankrupt;
-      const coord = this.tileCoords[p.pos] || { x: 0, z: 0 };
-      let targetX;
-      let targetZ;
-
-      if (p.pos === 10) {
-        if (p.inJail) {
-          // Inside the orange IN JAIL quadrant (top-right area of corner tile 10)
-          const angle = (idx / Math.max(players.length, 1)) * Math.PI * 2;
-          const jailSpread = 0.22;
-          targetX = coord.x + 0.30 + Math.cos(angle) * jailSpread;
-          targetZ = coord.z - 0.30 + Math.sin(angle) * jailSpread;
-        } else {
-          // Along the outer L-shaped JUST VISITING lane (left edge & bottom edge of tile 10)
-          const visitingSlots = [
-            { dx: -0.82, dz: -0.55 },
-            { dx: -0.82, dz: 0.05 },
-            { dx: -0.82, dz: 0.68 },
-            { dx: -0.25, dz: 0.82 },
-            { dx: 0.35, dz: 0.82 },
-            { dx: 0.80, dz: 0.82 }
-          ];
-          const slot = visitingSlots[idx % visitingSlots.length];
-          targetX = coord.x + slot.dx;
-          targetZ = coord.z + slot.dz;
-        }
-      } else {
-        const angle = (idx / Math.max(players.length, 1)) * Math.PI * 2;
-        const spread = 0.32;
-        targetX = coord.x + Math.cos(angle) * spread;
-        targetZ = coord.z + Math.sin(angle) * spread;
-      }
+      const dest = this.getTokenSlotCoords(p.pos, p.inJail, idx, players.length);
 
       if (!token.userData.initialized) {
-        token.position.set(targetX, 0.37, targetZ);
+        token.position.set(dest.x, 0.37, dest.z);
         token.userData.initialized = true;
-      } else {
-        token.userData.targetPos = new THREE.Vector3(targetX, 0.37, targetZ);
+        token.userData.boardPos = p.pos;
+        token.userData.wasInJail = Boolean(p.inJail);
+        token.userData.stepQueue = [];
+        token.userData.activeHop = null;
+        return;
+      }
+
+      const prevPos = token.userData.boardPos ?? p.pos;
+      const jailChanged = Boolean(p.inJail) !== Boolean(token.userData.wasInJail);
+      if (p.pos !== prevPos || jailChanged) {
+        if (!Array.isArray(token.userData.stepQueue)) token.userData.stepQueue = [];
+        const queueTailPos = token.userData.stepQueue.length > 0
+          ? token.userData.stepQueue[token.userData.stepQueue.length - 1].pos
+          : prevPos;
+        const fwd = (p.pos - queueTailPos + 40) % 40;
+
+        if (!p.inJail && !jailChanged && fwd >= 1 && fwd <= 12) {
+          for (let step = 1; step <= fwd; step++) {
+            const tilePos = (queueTailPos + step) % 40;
+            const slot = this.getTokenSlotCoords(tilePos, false, idx, players.length);
+            token.userData.stepQueue.push({ pos: tilePos, x: slot.x, z: slot.z });
+          }
+        } else {
+          token.userData.stepQueue = [{ pos: p.pos, x: dest.x, z: dest.z }];
+          token.userData.activeHop = null;
+        }
+        token.userData.boardPos = p.pos;
+        token.userData.wasInJail = Boolean(p.inJail);
+      } else if (!token.userData.activeHop && (!token.userData.stepQueue || token.userData.stepQueue.length === 0)) {
+        token.userData.targetPos = new THREE.Vector3(dest.x, 0.37, dest.z);
       }
     });
   }
@@ -1421,6 +1474,8 @@ class BoardRenderer3D {
     this.buildingGroups = [];
     this.tokenMeshes.clear();
     this.diceMeshes = [];
+    this._sharedHouseMats = null;
+    this._sharedHotelMats = null;
 
     const ctxLost = Boolean(this.renderer?.getContext?.()?.isContextLost?.());
     if (recreateContext || ctxLost) {
@@ -1629,6 +1684,7 @@ class BoardRenderer3D {
       window.addEventListener('mousemove', (e) => {
         this.mouseNDC.x = (e.clientX / window.innerWidth) * 2 - 1;
         this.mouseNDC.y = -(e.clientY / window.innerHeight) * 2 + 1;
+        this._hoverDirty = true;
 
         const dx = e.clientX - this.prevMouse.x;
         const dy = e.clientY - this.prevMouse.y;
@@ -1782,18 +1838,25 @@ class BoardRenderer3D {
   animate() {
     requestAnimationFrame(() => this.animate());
 
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const dt = Math.min(0.05, Math.max(0.001, (nowMs - (this._lastAnimTs || nowMs)) / 1000));
+    this._lastAnimTs = nowMs;
+    const dt60 = dt * 60;
+    const camAlpha = 1 - Math.exp(-8.5 * dt);
+
     if (!this.touchState?.prevSingle && !this.isDragging && !this.isPanning) {
+      const velDecay = Math.pow(0.86, dt60);
       if (this.panVelocity.lengthSq() > 0.02) {
-        this.panByScreenDelta(this.panVelocity.x, this.panVelocity.y);
-        this.panVelocity.multiplyScalar(0.86);
+        this.panByScreenDelta(this.panVelocity.x * dt60, this.panVelocity.y * dt60);
+        this.panVelocity.multiplyScalar(velDecay);
       } else {
         this.panVelocity.set(0, 0);
       }
       if (Math.abs(this.rotVelocity.theta) > 0.0002 || Math.abs(this.rotVelocity.phi) > 0.0002) {
-        this.camSpherical.theta += this.rotVelocity.theta;
-        this.camSpherical.phi = Math.max(0.05, Math.min(1.38, this.camSpherical.phi + this.rotVelocity.phi));
-        this.rotVelocity.theta *= 0.86;
-        this.rotVelocity.phi *= 0.86;
+        this.camSpherical.theta += this.rotVelocity.theta * dt60;
+        this.camSpherical.phi = Math.max(0.05, Math.min(1.38, this.camSpherical.phi + this.rotVelocity.phi * dt60));
+        this.rotVelocity.theta *= velDecay;
+        this.rotVelocity.phi *= velDecay;
         this.updateCamera();
       }
     }
@@ -1805,16 +1868,16 @@ class BoardRenderer3D {
         const basePhi = this._savedFollowCam ? this._savedFollowCam.spherical.phi : this.camSpherical.phi;
         const desiredRadius = 14.5;
         const desiredPhi = Math.min(basePhi, 0.56);
-        this.camTarget.lerp(desiredTarget, 0.14);
-        this.camSpherical.radius += (desiredRadius - this.camSpherical.radius) * 0.12;
-        this.camSpherical.phi += (desiredPhi - this.camSpherical.phi) * 0.12;
+        this.camTarget.lerp(desiredTarget, camAlpha);
+        this.camSpherical.radius += (desiredRadius - this.camSpherical.radius) * camAlpha;
+        this.camSpherical.phi += (desiredPhi - this.camSpherical.phi) * camAlpha;
         this.updateCamera();
       }
     } else if (this.goalSpherical && this.goalTarget) {
-      this.camSpherical.radius += (this.goalSpherical.radius - this.camSpherical.radius) * 0.14;
-      this.camSpherical.theta += (this.goalSpherical.theta - this.camSpherical.theta) * 0.14;
-      this.camSpherical.phi += (this.goalSpherical.phi - this.camSpherical.phi) * 0.14;
-      this.camTarget.lerp(this.goalTarget, 0.14);
+      this.camSpherical.radius += (this.goalSpherical.radius - this.camSpherical.radius) * camAlpha;
+      this.camSpherical.theta += (this.goalSpherical.theta - this.camSpherical.theta) * camAlpha;
+      this.camSpherical.phi += (this.goalSpherical.phi - this.camSpherical.phi) * camAlpha;
+      this.camTarget.lerp(this.goalTarget, camAlpha);
       this.updateCamera();
 
       if (
@@ -1830,25 +1893,51 @@ class BoardRenderer3D {
     }
 
     this.tokenMeshes.forEach((token) => {
-      if (token.userData.targetPos) {
-        const dist = token.position.distanceTo(token.userData.targetPos);
-        if (dist > 0.015) {
-          token.position.lerp(token.userData.targetPos, 0.14);
-          const hop = Math.sin(Math.min(dist, 1.5) * Math.PI) * 0.42;
-          token.position.y = 0.37 + hop;
-          if (token.userData.contactShadow) {
-            token.userData.contactShadow.position.y = 0.002 - hop;
-            const s = Math.max(0.65, 1 - hop * 0.55);
-            token.userData.contactShadow.scale.set(s, s, 1);
-          }
-        } else {
-          token.position.copy(token.userData.targetPos);
+      if (!token.userData.activeHop && Array.isArray(token.userData.stepQueue) && token.userData.stepQueue.length > 0) {
+        const nextWp = token.userData.stepQueue.shift();
+        token.userData.activeHop = {
+          startPos: token.position.clone(),
+          endPos: new THREE.Vector3(nextWp.x, 0.37, nextWp.z),
+          t: 0
+        };
+        token.userData.targetPos = null;
+      }
+
+      if (token.userData.activeHop) {
+        const hopObj = token.userData.activeHop;
+        const queuedAhead = token.userData.stepQueue ? token.userData.stepQueue.length : 0;
+        const hopsPerSec = queuedAhead >= 3 ? 6.8 : queuedAhead >= 1 ? 5.2 : 3.8;
+        hopObj.t = Math.min(1, hopObj.t + dt * hopsPerSec);
+        const s = hopObj.t * hopObj.t * (3 - 2 * hopObj.t);
+        token.position.lerpVectors(hopObj.startPos, hopObj.endPos, s);
+        const hopHeight = Math.sin(hopObj.t * Math.PI) * 0.44;
+        token.position.y = 0.37 + hopHeight;
+        if (token.userData.contactShadow) {
+          token.userData.contactShadow.position.y = 0.002 - hopHeight;
+          const sc = Math.max(0.65, 1 - hopHeight * 0.55);
+          token.userData.contactShadow.scale.set(sc, sc, 1);
+        }
+        if (hopObj.t >= 1) {
+          token.position.copy(hopObj.endPos);
           token.position.y = 0.37;
-          token.userData.targetPos = null;
+          token.userData.activeHop = null;
           if (token.userData.contactShadow) {
             token.userData.contactShadow.position.y = 0.002;
             token.userData.contactShadow.scale.set(1, 1, 1);
           }
+          if (typeof window !== 'undefined' && window.net && !window.net.isHost && window.sfx?.step) {
+            window.sfx.step();
+          }
+        }
+      } else if (token.userData.targetPos) {
+        const dist = token.position.distanceTo(token.userData.targetPos);
+        if (dist > 0.015) {
+          token.position.lerp(token.userData.targetPos, Math.min(1, 1 - Math.exp(-10 * dt)));
+          token.position.y = 0.37;
+        } else {
+          token.position.copy(token.userData.targetPos);
+          token.position.y = 0.37;
+          token.userData.targetPos = null;
         }
       } else {
         token.position.y = 0.37;
@@ -1860,14 +1949,14 @@ class BoardRenderer3D {
     });
 
     if (this.diceAnim) {
-      this.diceAnim.progress += 0.04;
+      this.diceAnim.progress += dt * 2.35;
       const t = Math.min(1, this.diceAnim.progress);
       this.diceMeshes.forEach((die, i) => {
         const tgt = this.diceAnim.targets[i];
         if (t < 1) {
-          die.rotation.x += 0.35;
-          die.rotation.y += 0.28;
-          die.rotation.z += 0.22;
+          die.rotation.x += 0.35 * dt60;
+          die.rotation.y += 0.28 * dt60;
+          die.rotation.z += 0.22 * dt60;
           die.position.y = 0.85 + Math.abs(Math.sin(t * Math.PI * 3)) * 2.1 * (1 - t);
         } else {
           die.rotation.set(tgt.x, 0, tgt.z);
@@ -1881,15 +1970,14 @@ class BoardRenderer3D {
     if (this.cardAnim) {
       const ca = this.cardAnim;
       if (ca.progress < 1) {
-        ca.progress = Math.min(1, ca.progress + 0.032);
+        ca.progress = Math.min(1, ca.progress + dt * 1.9);
         const ease = 1 - Math.pow(1 - ca.progress, 3);
         ca.mesh.position.lerpVectors(ca.startPos, ca.endPos, ease);
         ca.mesh.position.y += Math.sin(ease * Math.PI) * 2.2;
-        // Flip from face-down (PI) to face-up tilted toward viewer (0.38 rad)
         ca.mesh.rotation.x = Math.PI * (1 - ease) + 0.38 * ease;
         ca.mesh.rotation.y = (-Math.PI / 4) * (1 - ease);
       } else {
-        ca.holdTimer += 1;
+        ca.holdTimer += dt60;
         ca.mesh.position.y = ca.endPos.y + Math.sin(ca.holdTimer * 0.06) * 0.08;
         if (ca.holdTimer > 165) {
           this.scene.remove(ca.mesh);
@@ -1898,17 +1986,22 @@ class BoardRenderer3D {
       }
     }
 
-    if (this.onTileHover && !this.isDragging) {
+    if (this._hoverDirty && this.onTileHover && !this.isDragging) {
+      this._hoverDirty = false;
       this.raycaster.setFromCamera(this.mouseNDC, this.camera);
       const hits = this.raycaster.intersectObjects(this.tileMeshes);
-      this.onTileHover(hits.length > 0 ? hits[0].object.userData.tileIndex : null);
+      const hitTile = hits.length > 0 ? hits[0].object.userData.tileIndex : null;
+      if (hitTile !== this._lastHoverTile) {
+        this._lastHoverTile = hitTile;
+        this.onTileHover(hitTile);
+      }
     }
 
     if (this._landingGlow) {
-      this._landingGlow.age += 1;
+      this._landingGlow.age += dt60;
       const pulse = 0.25 + Math.abs(Math.sin(this._landingGlow.age * 0.09)) * 0.45;
       this._landingGlow.mat.opacity = this._landingGlow.age > 120
-        ? Math.max(0, this._landingGlow.mat.opacity - 0.03)
+        ? Math.max(0, this._landingGlow.mat.opacity - 0.03 * dt60)
         : pulse;
       if (this._landingGlow.age > 150) {
         this.scene.remove(this._landingGlow.mesh);
@@ -1921,8 +2014,8 @@ class BoardRenderer3D {
     if (Array.isArray(this.floatingPopups) && this.floatingPopups.length > 0) {
       for (let i = this.floatingPopups.length - 1; i >= 0; i--) {
         const fp = this.floatingPopups[i];
-        fp.age += 1;
-        fp.sprite.position.y += 0.022;
+        fp.age += dt60;
+        fp.sprite.position.y += 0.022 * dt60;
         if (fp.age > 55) {
           fp.mat.opacity = Math.max(0, 1 - (fp.age - 55) / 35);
         }

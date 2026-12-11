@@ -15,11 +15,15 @@ class NetworkManager {
     this.rtChannel = null;
     this.rtSubscribed = false;
     this.serverVersion = 0;
+    this.localStateSeq = 0;
+    this.lastAppliedSyncSeq = 0;
+    this._lastSeenHostId = null;
     this.pollTimer = null;
     this.heartbeatTimer = null;
     this.failoverTimer = null;
     this.lastHostHeardAt = Date.now();
     this.failoverInFlight = false;
+    this.actionPollInFlight = false;
     this.pushInFlight = false;
     this.queuedStatePush = null;
     this.seenActionIds = new Set();
@@ -174,10 +178,10 @@ class NetworkManager {
     }
     this.initBroadcastChannel();
 
-    // Probe Vercel + Supabase cloud backend & Realtime WebSockets
+    // Probe cloud backend & Realtime WebSockets first; only fall back to PeerJS P2P if cloud server is unavailable
     await this.initCloudServer();
 
-    if (typeof Peer === 'undefined') {
+    if (this.serverAvailable || typeof Peer === 'undefined') {
       if (!this.serverAvailable) {
         this.updateStatus('Offline / Local & Multi-Tab mode ready');
       }
@@ -266,18 +270,13 @@ class NetworkManager {
       // Low-latency WebSocket broadcast for instant state & action delivery
       ch.on('broadcast', { event: 'STATE_SYNC' }, ({ payload }) => {
         if (!this.isHost && payload?.state) {
+          this.applyIncomingState(payload.state, payload.version);
+        }
+      });
+
+      ch.on('broadcast', { event: 'HEARTBEAT' }, () => {
+        if (!this.isHost) {
           this.lastHostHeardAt = Date.now();
-          const ver = Number(payload.version || 0);
-          if (!ver || ver >= this.serverVersion) {
-            if (ver) this.serverVersion = ver;
-            if (this.onStateReceived) this.onStateReceived(payload.state);
-          }
-          if (
-            payload.state.pendingHostSessionToken &&
-            payload.state.pendingHostSessionToken === window.game?.mySessionToken
-          ) {
-            this.attemptHostFailover(window.game.mySessionToken);
-          }
         }
       });
 
@@ -296,17 +295,7 @@ class NetworkManager {
           if (!row) return;
           this.lastHostHeardAt = Date.now();
           if (!this.isHost && row.state) {
-            const ver = Number(row.version || 0);
-            if (ver > this.serverVersion) {
-              this.serverVersion = ver;
-              if (this.onStateReceived) this.onStateReceived(row.state);
-            }
-            if (
-              row.state.pendingHostSessionToken &&
-              row.state.pendingHostSessionToken === window.game?.mySessionToken
-            ) {
-              this.attemptHostFailover(window.game.mySessionToken);
-            }
+            this.applyIncomingState(row.state, row.version);
           }
         }
       );
@@ -395,10 +384,56 @@ class NetworkManager {
       if (data?.room?.version) {
         this.serverVersion = Number(data.room.version) || this.serverVersion;
       }
+      if (data?.room?.state) {
+        const seq = Number(data.room.state.syncSeq || 0);
+        if (seq > this.lastAppliedSyncSeq) this.lastAppliedSyncSeq = seq;
+        this._lastSeenHostId = data.room.state.hostPlayerId || 'host';
+      }
       this.lastHostHeardAt = Date.now();
       return data;
     } catch (_) {
       return null;
+    }
+  }
+
+  applyIncomingState(state, version = 0) {
+    if (!state || typeof state !== 'object') return;
+    this.lastHostHeardAt = Date.now();
+    const ver = Number(version || 0);
+    if (ver > this.serverVersion) {
+      this.serverVersion = ver;
+    }
+
+    const hostId = state.hostPlayerId || 'host';
+    const seq = Number(state.syncSeq || 0);
+    const hostChanged = Boolean(this._lastSeenHostId && this._lastSeenHostId !== hostId);
+    if (hostChanged) {
+      this.lastAppliedSyncSeq = 0;
+    }
+    this._lastSeenHostId = hostId;
+
+    // Never allow a delayed DB CDC / poll snapshot to rewind a newer Realtime WS state
+    if (seq > 0 && seq <= this.lastAppliedSyncSeq && !hostChanged) {
+      if (
+        state.pendingHostSessionToken &&
+        state.pendingHostSessionToken === window.game?.mySessionToken
+      ) {
+        this.attemptHostFailover(window.game.mySessionToken);
+      }
+      return;
+    }
+    if (seq > this.lastAppliedSyncSeq) {
+      this.lastAppliedSyncSeq = seq;
+    }
+
+    if (this.onStateReceived) {
+      this.onStateReceived(state);
+    }
+    if (
+      state.pendingHostSessionToken &&
+      state.pendingHostSessionToken === window.game?.mySessionToken
+    ) {
+      this.attemptHostFailover(window.game.mySessionToken);
     }
   }
 
@@ -429,7 +464,8 @@ class NetworkManager {
   }
 
   async pollHostActionsOnce() {
-    if (!this.serverAvailable || !this.isHost || !this.roomId) return;
+    if (!this.serverAvailable || !this.isHost || !this.roomId || this.actionPollInFlight) return;
+    this.actionPollInFlight = true;
     try {
       const url = `/room-action?roomId=${encodeURIComponent(this.roomId)}&hostToken=${encodeURIComponent(this.hostToken)}`;
       const res = await fetch(url, { cache: 'no-store' });
@@ -450,9 +486,6 @@ class NetworkManager {
           }
         }
         if (confirmedRowIds.length > 0) {
-          if (window.game?.state) {
-            await this.pushStateToServer(window.game.state);
-          }
           await fetch('/room-action', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -465,15 +498,18 @@ class NetworkManager {
           }).catch(() => {});
         }
       }
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      this.actionPollInFlight = false;
+    }
   }
 
   startServerSyncLoop() {
     if (this.pollTimer) clearInterval(this.pollTimer);
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
 
-    // When Realtime WebSocket is subscribed, poll only every 2200ms as a safety net; otherwise 650ms
-    const intervalMs = this.rtSubscribed ? 2200 : 650;
+    // Responsive fallback polling: 900ms (host) / 1200ms (guest) when Realtime WS is live; 350ms without WS
+    const intervalMs = this.rtSubscribed ? (this.isHost ? 900 : 1200) : 350;
     this.pollTimer = setInterval(async () => {
       if (!this.serverAvailable || !this.roomId) return;
 
@@ -485,30 +521,14 @@ class NetworkManager {
           const res = await fetch(url, { cache: 'no-store' });
           if (!res.ok) return;
           const data = await res.json();
-          if (data?.ok) {
-            if (data.unchanged) {
-              // If server hasn't changed, check whether host is still alive via Realtime or state updates
-              return;
-            }
-            if (data.room?.state) {
-              this.lastHostHeardAt = Date.now();
-              this.serverVersion = Number(data.room.version) || this.serverVersion;
-              if (this.onStateReceived) {
-                this.onStateReceived(data.room.state);
-              }
-              if (
-                data.room.state.pendingHostSessionToken &&
-                data.room.state.pendingHostSessionToken === window.game?.mySessionToken
-              ) {
-                this.attemptHostFailover(window.game.mySessionToken);
-              }
-            }
+          if (data?.ok && !data.unchanged && data.room?.state) {
+            this.applyIncomingState(data.room.state, data.room.version);
           }
         } catch (_) {}
       }
     }, intervalMs);
 
-    // Host liveness heartbeat every 4.5s so guests know host is still online even during slow turns
+    // Host liveness heartbeat every 4s without forcing full DOM/3D re-renders on guests
     this.heartbeatTimer = setInterval(() => {
       if (!this.serverAvailable || !this.isHost || !this.roomId) return;
       const st = window.game?.state;
@@ -521,12 +541,14 @@ class NetworkManager {
       if (this.rtChannel && this.rtSubscribed) {
         this.rtChannel.send({
           type: 'broadcast',
-          event: 'STATE_SYNC',
-          payload: { version: this.serverVersion, state: st }
+          event: 'HEARTBEAT',
+          payload: { ts: Date.now(), version: this.serverVersion }
         }).catch(() => {});
       }
-      this.pushStateToServer(st);
-    }, 4500);
+      if (!st.isMoving && !this.pushInFlight) {
+        this.pushStateToServer(st);
+      }
+    }, 4000);
   }
 
   startHostFailoverMonitor() {
@@ -601,6 +623,8 @@ class NetworkManager {
       this.isHost = true;
       this.hostConn = null;
       this.lastHostHeardAt = Date.now();
+      this.localStateSeq = Math.max(this.localStateSeq, this.lastAppliedSyncSeq, Number(serverState?.syncSeq || 0)) + 1;
+      this.lastAppliedSyncSeq = 0;
       try {
         localStorage.setItem('monopoly_active_host_room', this.roomId);
         localStorage.setItem('monopoly_host_secret_token', this.hostToken);
@@ -804,19 +828,14 @@ class NetworkManager {
     if (!msg || typeof msg !== 'object' || !msg.type) return;
     if (msg.type === 'HOST_HANDOFF' && !this.isHost) {
       this.lastHostHeardAt = Date.now();
-      if (msg.payload && this.onStateReceived) this.onStateReceived(msg.payload);
+      if (msg.payload) this.applyIncomingState(msg.payload, this.serverVersion);
       if (msg.targetSessionToken && msg.targetSessionToken === window.game?.mySessionToken) {
         this.attemptHostFailover(window.game.mySessionToken);
       }
     } else if (msg.type === 'STATE_SYNC' && !this.isHost) {
+      this.applyIncomingState(msg.payload, this.serverVersion);
+    } else if (msg.type === 'HEARTBEAT' && !this.isHost) {
       this.lastHostHeardAt = Date.now();
-      if (this.onStateReceived) this.onStateReceived(msg.payload);
-      if (
-        msg.payload?.pendingHostSessionToken &&
-        msg.payload.pendingHostSessionToken === window.game?.mySessionToken
-      ) {
-        this.attemptHostFailover(window.game.mySessionToken);
-      }
     } else if (msg.type === 'CLIENT_ACTION' && this.isHost) {
       if (!senderId) return;
       this.dispatchIncomingAction(msg.payload, senderId);
@@ -837,10 +856,12 @@ class NetworkManager {
     }
   }
 
-  syncState(stateSnapshot) {
-    if (!this.isHost) return;
+  syncState(stateSnapshot, options = {}) {
+    if (!this.isHost || !stateSnapshot) return;
+    this.localStateSeq = Math.max(this.localStateSeq, Number(stateSnapshot.syncSeq || 0)) + 1;
+    stateSnapshot.syncSeq = this.localStateSeq;
     this.broadcast({ type: 'STATE_SYNC', payload: stateSnapshot });
-    if (this.serverAvailable) {
+    if (this.serverAvailable && (!options.skipDbPush || !this.rtSubscribed)) {
       this.pushStateToServer(stateSnapshot);
     }
   }
@@ -869,6 +890,7 @@ class NetworkManager {
       const sessionToken = stampedAction?.sessionToken || window.game?.mySessionToken || null;
       fetch('/room-action', {
         method: 'POST',
+        keepalive: true,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           roomId: this.roomId,
