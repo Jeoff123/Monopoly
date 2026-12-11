@@ -9,7 +9,7 @@ function getSupabase() {
 
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
   if (req.method === 'OPTIONS') return res.status(204).end();
 
@@ -49,6 +49,56 @@ export default async function handler(req, res) {
       });
     }
 
+    if (req.method === 'POST' && req.body?.mode === 'purge_stale') {
+      const cutoffIso = new Date(Date.now() - 10 * 60 * 60 * 1000).toISOString();
+      const { data: staleRooms } = await supabase
+        .from('monopoly_rooms')
+        .select('room_id')
+        .lt('updated_at', cutoffIso);
+
+      let purgedCount = 0;
+      if (Array.isArray(staleRooms) && staleRooms.length > 0) {
+        const staleIds = staleRooms.map((r) => r.room_id).filter(Boolean);
+        if (staleIds.length > 0) {
+          await supabase.from('monopoly_room_actions').delete().in('room_id', staleIds);
+          await supabase.from('monopoly_rooms').delete().in('room_id', staleIds);
+          purgedCount = staleIds.length;
+        }
+      }
+      await supabase.from('monopoly_room_actions').delete().lt('created_at', cutoffIso);
+      return res.status(200).json({ ok: true, purgedRooms: purgedCount });
+    }
+
+    if (req.method === 'DELETE' || (req.method === 'POST' && req.body?.mode === 'cleanup')) {
+      const src = req.method === 'DELETE' ? req.query : req.body;
+      const cleanRoom = String(src?.roomId || '').trim().toUpperCase();
+      const cleanHostToken = String(src?.hostToken || '').slice(0, 64);
+      if (!cleanRoom || !cleanHostToken) {
+        return res.status(400).json({ error: 'Missing roomId or hostToken' });
+      }
+
+      const { data: existing, error: fetchErr } = await supabase
+        .from('monopoly_rooms')
+        .select('host_token')
+        .eq('room_id', cleanRoom)
+        .maybeSingle();
+
+      if (fetchErr) return res.status(500).json({ error: fetchErr.message });
+      if (!existing) {
+        // Already deleted — treat cleanup as idempotent success
+        return res.status(200).json({ ok: true, deleted: true });
+      }
+      if (existing.host_token !== cleanHostToken) {
+        return res.status(403).json({ error: 'UNAUTHORIZED_HOST' });
+      }
+
+      await supabase.from('monopoly_room_actions').delete().eq('room_id', cleanRoom);
+      const { error: delErr } = await supabase.from('monopoly_rooms').delete().eq('room_id', cleanRoom);
+      if (delErr) return res.status(500).json({ error: delErr.message });
+
+      return res.status(200).json({ ok: true, deleted: true });
+    }
+
     if (req.method === 'POST') {
       const { roomId, hostToken, state } = req.body || {};
       const cleanRoom = String(roomId || '').trim().toUpperCase();
@@ -85,6 +135,11 @@ export default async function handler(req, res) {
         .single();
 
       if (updErr) return res.status(500).json({ error: updErr.message });
+
+      if (state.gameOver) {
+        // Immediately purge all queued/processed action rows for this finished room
+        await supabase.from('monopoly_room_actions').delete().eq('room_id', cleanRoom);
+      }
 
       return res.status(200).json({
         ok: true,

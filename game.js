@@ -122,6 +122,10 @@ class MonopolyGame {
       if (!raw) return false;
       const parsed = JSON.parse(raw);
       const saved = parsed && parsed.state && Array.isArray(parsed.state.players) ? parsed.state : parsed;
+      if (parsed?.savedAt && Date.now() - Number(parsed.savedAt) >= 10 * 60 * 60 * 1000) {
+        this.clearHostSnapshot();
+        return false;
+      }
       if (!saved || !saved.started || saved.gameOver || !Array.isArray(saved.players) || saved.players.length === 0) {
         return false;
       }
@@ -177,6 +181,10 @@ class MonopolyGame {
       if (!raw) return false;
       const parsed = JSON.parse(raw);
       const saved = parsed?.state;
+      if (parsed?.savedAt && Date.now() - Number(parsed.savedAt) >= 10 * 60 * 60 * 1000) {
+        this.clearGuestSnapshot(cleanRoom);
+        return false;
+      }
       if (!saved || !saved.started || saved.gameOver || !Array.isArray(saved.players)) return false;
       if (parsed.sessionToken) {
         this.mySessionToken = parsed.sessionToken;
@@ -817,9 +825,14 @@ class MonopolyGame {
     this.renderLobby();
     this.renderAll();
     if (window.net.isHost) {
-      if (this.state.gameOver) this.clearHostSnapshot();
-      else this.saveHostSnapshot();
-      window.net.syncState(this.state);
+      if (this.state.gameOver) {
+        this.clearHostSnapshot();
+        window.net.syncState(this.state);
+        window.net.scheduleServerRoomCleanup?.(window.net.roomId);
+      } else {
+        this.saveHostSnapshot();
+        window.net.syncState(this.state);
+      }
     }
   }
 
@@ -879,6 +892,7 @@ class MonopolyGame {
     }
 
     document.getElementById('modal-lobby').classList.add('hidden');
+    window.net.purgeStaleServerRooms?.();
     this.broadcastState();
     this.checkBotTurn();
   }

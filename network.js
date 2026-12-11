@@ -213,7 +213,18 @@ class NetworkManager {
     }
   }
 
-  async ensureServerRoomCreated(initialState) {
+  async purgeStaleServerRooms() {
+    if (!this.serverAvailable || !this.isHost) return;
+    try {
+      await fetch('/room-state', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: 'purge_stale' })
+      });
+    } catch (_) {}
+  }
+
+  async ensureServerRoomCreated(initialState, { forceNewGame = false } = {}) {
     if (!this.serverAvailable || !this.isHost) return null;
     try {
       const res = await fetch('/room-create', {
@@ -222,7 +233,8 @@ class NetworkManager {
         body: JSON.stringify({
           roomId: this.roomId,
           hostToken: this.hostToken,
-          initialState
+          initialState,
+          forceNewGame
         })
       });
       if (!res.ok) return null;
@@ -349,6 +361,40 @@ class NetworkManager {
     }, 650);
   }
 
+  scheduleServerRoomCleanup(roomCode) {
+    const targetRoom = String(roomCode || this.roomId || '').trim().toUpperCase();
+    if (!this.serverAvailable || !this.isHost || !targetRoom) return;
+    if (this._cleanupScheduledFor === targetRoom) return;
+    this._cleanupScheduledFor = targetRoom;
+
+    const flushCleanup = () => {
+      this.clearServerRoomData(targetRoom);
+    };
+    window.addEventListener('pagehide', flushCleanup, { once: true });
+
+    setTimeout(() => {
+      window.removeEventListener('pagehide', flushCleanup);
+      this.clearServerRoomData(targetRoom);
+    }, 2500);
+  }
+
+  async clearServerRoomData(roomCode) {
+    const targetRoom = String(roomCode || this.roomId || '').trim().toUpperCase();
+    if (!this.serverAvailable || !this.isHost || !targetRoom) return;
+    try {
+      await fetch('/room-state', {
+        method: 'POST',
+        keepalive: true,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'cleanup',
+          roomId: targetRoom,
+          hostToken: this.hostToken
+        })
+      });
+    } catch (_) {}
+  }
+
   async pushStateToServer(stateSnapshot) {
     if (!this.serverAvailable || !this.isHost) return;
     if (this.pushInFlight) {
@@ -371,8 +417,11 @@ class NetworkManager {
         if (data?.version) {
           this.serverVersion = Number(data.version);
         }
-      } else if (res.status === 404) {
+      } else if (res.status === 404 && !stateSnapshot?.gameOver) {
         await this.ensureServerRoomCreated(stateSnapshot);
+      }
+      if (stateSnapshot?.gameOver) {
+        this.scheduleServerRoomCleanup(this.roomId);
       }
     } catch (_) {
     } finally {
