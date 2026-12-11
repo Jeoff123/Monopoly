@@ -69,6 +69,71 @@ export default async function handler(req, res) {
       return res.status(200).json({ ok: true, purgedRooms: purgedCount });
     }
 
+    if (req.method === 'POST' && req.body?.mode === 'claim_host') {
+      const cleanRoom = String(req.body?.roomId || '').trim().toUpperCase();
+      const newHostToken = String(req.body?.newHostToken || '').slice(0, 64);
+      const claimantSessionToken = String(req.body?.claimantSessionToken || '').slice(0, 64);
+      if (!cleanRoom || !newHostToken || !claimantSessionToken) {
+        return res.status(400).json({ error: 'Missing roomId, newHostToken, or claimantSessionToken' });
+      }
+
+      const { data: room, error: fetchErr } = await supabase
+        .from('monopoly_rooms')
+        .select('room_id, host_token, status, version, state, updated_at')
+        .eq('room_id', cleanRoom)
+        .maybeSingle();
+
+      if (fetchErr) return res.status(500).json({ error: fetchErr.message });
+      if (!room) return res.status(404).json({ error: 'ROOM_NOT_FOUND' });
+      if (room.status === 'finished') return res.status(409).json({ error: 'GAME_FINISHED' });
+
+      if (room.host_token === newHostToken) {
+        return res.status(200).json({ ok: true, claimed: true, room });
+      }
+
+      const lastBeatMs = room.updated_at ? Date.parse(room.updated_at) : 0;
+      const silentMs = Date.now() - lastBeatMs;
+      if (lastBeatMs > 0 && silentMs < 8500) {
+        return res.status(409).json({
+          error: 'HOST_STILL_ACTIVE',
+          silentMs
+        });
+      }
+
+      const players = Array.isArray(room.state?.players) ? room.state.players : [];
+      const claimant = players.find(
+        (p) => !p.isBot && !p.bankrupt && p.sessionToken && p.sessionToken === claimantSessionToken
+      );
+      if (!claimant) {
+        return res.status(403).json({ error: 'CLAIMANT_NOT_ACTIVE_PLAYER' });
+      }
+
+      const nextVersion = Number(room.version || 0) + 1;
+      const { data: updated, error: updErr } = await supabase
+        .from('monopoly_rooms')
+        .update({
+          host_token: newHostToken,
+          version: nextVersion,
+          updated_at: new Date().toISOString()
+        })
+        .eq('room_id', cleanRoom)
+        .eq('host_token', room.host_token)
+        .select('room_id, host_token, status, version, state, updated_at')
+        .maybeSingle();
+
+      if (updErr) return res.status(500).json({ error: updErr.message });
+      if (!updated) {
+        return res.status(409).json({ error: 'CLAIM_RACE_LOST' });
+      }
+
+      return res.status(200).json({
+        ok: true,
+        claimed: true,
+        promotedPlayerId: claimant.id,
+        room: updated
+      });
+    }
+
     if (req.method === 'DELETE' || (req.method === 'POST' && req.body?.mode === 'cleanup')) {
       const src = req.method === 'DELETE' ? req.query : req.body;
       const cleanRoom = String(src?.roomId || '').trim().toUpperCase();

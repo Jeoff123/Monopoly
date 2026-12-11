@@ -9,8 +9,17 @@ class NetworkManager {
     this.hostToken = this.loadOrCreateHostToken();
     this.isHost = true;
     this.serverAvailable = false;
+    this.supabaseUrl = null;
+    this.supabaseAnonKey = null;
+    this.sbClient = null;
+    this.rtChannel = null;
+    this.rtSubscribed = false;
     this.serverVersion = 0;
     this.pollTimer = null;
+    this.heartbeatTimer = null;
+    this.failoverTimer = null;
+    this.lastHostHeardAt = Date.now();
+    this.failoverInFlight = false;
     this.pushInFlight = false;
     this.queuedStatePush = null;
     this.seenActionIds = new Set();
@@ -22,6 +31,7 @@ class NetworkManager {
     this.bc = null;
     this.onStateReceived = null;
     this.onActionReceived = null;
+    this.onHostMigrated = null;
     this.onPeerConnected = null;
     this.onPeerOpen = null;
     this.onStatusChange = null;
@@ -151,7 +161,7 @@ class NetworkManager {
     }
     this.initBroadcastChannel();
 
-    // Probe Vercel + Supabase cloud backend
+    // Probe Vercel + Supabase cloud backend & Realtime WebSockets
     await this.initCloudServer();
 
     if (typeof Peer === 'undefined') {
@@ -167,14 +177,14 @@ class NetworkManager {
     this.peer.on('open', (id) => {
       if (this.onPeerOpen) this.onPeerOpen(id);
       if (!this.pendingJoinRoom) {
-        if (!this.serverAvailable) {
+        if (!this.serverAvailable && id) {
           this.roomId = id;
           this.initBroadcastChannel();
         }
         this.isHost = true;
         this.updateStatus(
           this.serverAvailable
-            ? `Cloud Server Room (${this.roomId}) — Vercel + Supabase Live`
+            ? `Cloud Room (${this.roomId}) — ${this.rtSubscribed ? 'Realtime WS' : 'Supabase'} Live`
             : `P2P Room Ready (${this.roomId}) — Share link to play online`
         );
       } else {
@@ -187,7 +197,7 @@ class NetworkManager {
     this.peer.on('connection', (conn) => this.setupConnection(conn));
     this.peer.on('error', (err) => {
       if (this.serverAvailable) {
-        this.updateStatus(`Cloud Server Room (${this.roomId}) — Connected via Vercel + Supabase`);
+        this.updateStatus(`Cloud Room (${this.roomId}) — ${this.rtSubscribed ? 'Realtime WS' : 'Supabase'} Connected`);
       } else {
         this.updateStatus(`P2P Notice: ${err.type} (Local & Multi-Tab ready)`);
       }
@@ -202,14 +212,106 @@ class NetworkManager {
       if (!info || !info.ok || !info.supabaseConfigured) return;
 
       this.serverAvailable = true;
+      this.supabaseUrl = info.supabaseUrl || null;
+      this.supabaseAnonKey = info.supabaseAnonKey || null;
+      this.lastHostHeardAt = Date.now();
+
+      this.initRealtimeChannel();
       this.startServerSyncLoop();
+      this.startHostFailoverMonitor();
       this.updateStatus(
         this.isHost
-          ? `Cloud Server Room (${this.roomId}) — Vercel + Supabase Live`
+          ? `Cloud Room (${this.roomId}) — ${this.rtSubscribed ? 'Realtime WS' : 'Supabase'} Live`
           : `Connected to Cloud Room (${this.roomId})`
       );
     } catch (_) {
       this.serverAvailable = false;
+    }
+  }
+
+  initRealtimeChannel() {
+    if (!this.serverAvailable || !this.roomId || !this.supabaseUrl || !this.supabaseAnonKey) return;
+    if (typeof window.supabase?.createClient !== 'function') return;
+
+    try {
+      if (!this.sbClient) {
+        this.sbClient = window.supabase.createClient(this.supabaseUrl, this.supabaseAnonKey, {
+          realtime: { params: { eventsPerSecond: 20 } }
+        });
+      }
+      if (this.rtChannel) {
+        this.sbClient.removeChannel(this.rtChannel);
+        this.rtChannel = null;
+        this.rtSubscribed = false;
+      }
+
+      const cleanRoom = this.roomId.trim().toUpperCase();
+      const ch = this.sbClient.channel(`monopoly-room-${cleanRoom}`, {
+        config: { broadcast: { self: false } }
+      });
+
+      // Low-latency WebSocket broadcast for instant state & action delivery
+      ch.on('broadcast', { event: 'STATE_SYNC' }, ({ payload }) => {
+        if (!this.isHost && payload?.state) {
+          this.lastHostHeardAt = Date.now();
+          const ver = Number(payload.version || 0);
+          if (!ver || ver >= this.serverVersion) {
+            if (ver) this.serverVersion = ver;
+            if (this.onStateReceived) this.onStateReceived(payload.state);
+          }
+        }
+      });
+
+      ch.on('broadcast', { event: 'CLIENT_ACTION' }, ({ payload }) => {
+        if (this.isHost && payload?.action && payload?.senderId) {
+          this.dispatchIncomingAction(payload.action, payload.senderId);
+        }
+      });
+
+      // Postgres CDC backup notifications on `monopoly_rooms` and `monopoly_room_actions`
+      ch.on(
+        'postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'monopoly_rooms', filter: `room_id=eq.${cleanRoom}` },
+        (change) => {
+          const row = change?.new;
+          if (!row) return;
+          this.lastHostHeardAt = Date.now();
+          if (!this.isHost && row.state) {
+            const ver = Number(row.version || 0);
+            if (ver > this.serverVersion) {
+              this.serverVersion = ver;
+              if (this.onStateReceived) this.onStateReceived(row.state);
+            }
+          }
+        }
+      );
+
+      ch.on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'monopoly_room_actions', filter: `room_id=eq.${cleanRoom}` },
+        () => {
+          if (this.isHost) {
+            this.pollHostActionsOnce();
+          }
+        }
+      );
+
+      ch.subscribe((status) => {
+        this.rtSubscribed = status === 'SUBSCRIBED';
+        if (this.rtSubscribed) {
+          this.updateStatus(
+            this.isHost
+              ? `Cloud Room (${this.roomId}) — Realtime WebSocket Live`
+              : `Connected (${this.roomId}) — Realtime WebSocket Live`
+          );
+          // Restart sync loop with relaxed fallback interval since WebSockets are live
+          this.startServerSyncLoop();
+        }
+      });
+
+      this.rtChannel = ch;
+    } catch (_) {
+      this.rtSubscribed = false;
     }
   }
 
@@ -268,6 +370,7 @@ class NetworkManager {
       if (data?.room?.version) {
         this.serverVersion = Number(data.room.version) || this.serverVersion;
       }
+      this.lastHostHeardAt = Date.now();
       return data;
     } catch (_) {
       return null;
@@ -300,65 +403,163 @@ class NetworkManager {
     }
   }
 
+  async pollHostActionsOnce() {
+    if (!this.serverAvailable || !this.isHost || !this.roomId) return;
+    try {
+      const url = `/room-action?roomId=${encodeURIComponent(this.roomId)}&hostToken=${encodeURIComponent(this.hostToken)}`;
+      const res = await fetch(url, { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data?.ok && Array.isArray(data.actions) && data.actions.length > 0) {
+        const confirmedRowIds = [];
+        for (const row of data.actions) {
+          if (!row || !row.id || this.inflightDbRowIds.has(row.id)) continue;
+          this.inflightDbRowIds.add(row.id);
+          try {
+            if (row.action && row.sender_id) {
+              this.dispatchIncomingAction(row.action, row.sender_id);
+            }
+            confirmedRowIds.push(row.id);
+          } finally {
+            this.inflightDbRowIds.delete(row.id);
+          }
+        }
+        if (confirmedRowIds.length > 0) {
+          if (window.game?.state) {
+            await this.pushStateToServer(window.game.state);
+          }
+          await fetch('/room-action', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              mode: 'ack',
+              roomId: this.roomId,
+              hostToken: this.hostToken,
+              actionIds: confirmedRowIds
+            })
+          }).catch(() => {});
+        }
+      }
+    } catch (_) {}
+  }
+
   startServerSyncLoop() {
     if (this.pollTimer) clearInterval(this.pollTimer);
+    if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
+
+    // When Realtime WebSocket is subscribed, poll only every 2200ms as a safety net; otherwise 650ms
+    const intervalMs = this.rtSubscribed ? 2200 : 650;
     this.pollTimer = setInterval(async () => {
       if (!this.serverAvailable || !this.roomId) return;
 
       if (this.isHost) {
-        // Host polls unprocessed guest actions from Supabase queue and acknowledges ONLY after executing & saving state
-        try {
-          const url = `/room-action?roomId=${encodeURIComponent(this.roomId)}&hostToken=${encodeURIComponent(this.hostToken)}`;
-          const res = await fetch(url, { cache: 'no-store' });
-          if (!res.ok) return;
-          const data = await res.json();
-          if (data?.ok && Array.isArray(data.actions) && data.actions.length > 0) {
-            const confirmedRowIds = [];
-            for (const row of data.actions) {
-              if (!row || !row.id || this.inflightDbRowIds.has(row.id)) continue;
-              this.inflightDbRowIds.add(row.id);
-              try {
-                if (row.action && row.sender_id) {
-                  this.dispatchIncomingAction(row.action, row.sender_id);
-                }
-                confirmedRowIds.push(row.id);
-              } finally {
-                this.inflightDbRowIds.delete(row.id);
-              }
-            }
-            if (confirmedRowIds.length > 0) {
-              if (window.game?.state) {
-                await this.pushStateToServer(window.game.state);
-              }
-              await fetch('/room-action', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  mode: 'ack',
-                  roomId: this.roomId,
-                  hostToken: this.hostToken,
-                  actionIds: confirmedRowIds
-                })
-              }).catch(() => {});
-            }
-          }
-        } catch (_) {}
+        await this.pollHostActionsOnce();
       } else {
-        // Guest polls latest authoritative room snapshot from Supabase
         try {
           const url = `/room-state?roomId=${encodeURIComponent(this.roomId)}&sinceVersion=${this.serverVersion}`;
           const res = await fetch(url, { cache: 'no-store' });
           if (!res.ok) return;
           const data = await res.json();
-          if (data?.ok && !data.unchanged && data.room?.state) {
-            this.serverVersion = Number(data.room.version) || this.serverVersion;
-            if (this.onStateReceived) {
-              this.onStateReceived(data.room.state);
+          if (data?.ok) {
+            if (data.unchanged) {
+              // If server hasn't changed, check whether host is still alive via Realtime or state updates
+              return;
+            }
+            if (data.room?.state) {
+              this.lastHostHeardAt = Date.now();
+              this.serverVersion = Number(data.room.version) || this.serverVersion;
+              if (this.onStateReceived) {
+                this.onStateReceived(data.room.state);
+              }
             }
           }
         } catch (_) {}
       }
-    }, 650);
+    }, intervalMs);
+
+    // Host liveness heartbeat every 4.5s so guests know host is still online even during slow turns
+    this.heartbeatTimer = setInterval(() => {
+      if (!this.serverAvailable || !this.isHost || !this.roomId) return;
+      if (!window.game?.state?.started || window.game?.state?.gameOver) return;
+      if (this.rtChannel && this.rtSubscribed) {
+        this.rtChannel.send({
+          type: 'broadcast',
+          event: 'STATE_SYNC',
+          payload: { version: this.serverVersion, state: window.game.state }
+        }).catch(() => {});
+      }
+      this.pushStateToServer(window.game.state);
+    }, 4500);
+  }
+
+  startHostFailoverMonitor() {
+    if (this.failoverTimer) clearInterval(this.failoverTimer);
+    this.failoverTimer = setInterval(() => {
+      if (this.isHost || !this.serverAvailable || !this.roomId || this.failoverInFlight) return;
+      const st = window.game?.state;
+      if (!st || !st.started || st.gameOver) return;
+
+      const silentMs = Date.now() - this.lastHostHeardAt;
+      if (silentMs < 9500) return;
+
+      const myToken = window.game?.mySessionToken;
+      if (!myToken) return;
+
+      const eligible = (st.players || []).filter(
+        (p) => !p.isBot && !p.bankrupt && p.id !== 'host' && p.sessionToken
+      );
+      const myRank = eligible.findIndex((p) => p.sessionToken === myToken);
+      if (myRank === -1) return;
+
+      // Deterministic staggered failover backoff by seat rank (0 -> 9.5s, 1 -> 11.3s, 2 -> 13.1s)
+      const requiredSilence = 9500 + myRank * 1800;
+      if (silentMs < requiredSilence) return;
+
+      this.attemptHostFailover(myToken);
+    }, 1500);
+  }
+
+  async attemptHostFailover(mySessionToken) {
+    if (this.isHost || this.failoverInFlight || !this.serverAvailable || !this.roomId) return;
+    this.failoverInFlight = true;
+    try {
+      const res = await fetch('/room-state', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'claim_host',
+          roomId: this.roomId,
+          newHostToken: this.hostToken,
+          claimantSessionToken: mySessionToken
+        })
+      });
+      if (!res.ok) {
+        // Another peer claimed host or host woke back up
+        this.lastHostHeardAt = Date.now();
+        return;
+      }
+      const data = await res.json();
+      if (data?.ok && data?.claimed) {
+        this.isHost = true;
+        this.lastHostHeardAt = Date.now();
+        if (data.room?.version) {
+          this.serverVersion = Number(data.room.version) || this.serverVersion;
+        }
+        try {
+          localStorage.setItem('monopoly_active_host_room', this.roomId);
+        } catch (_) {}
+
+        this.updateStatus(`Host Migrated to You (${this.roomId}) — Live`);
+        this.startServerSyncLoop();
+
+        if (typeof this.onHostMigrated === 'function') {
+          this.onHostMigrated(data.promotedPlayerId || null, data.room?.state || null);
+        }
+      }
+    } catch (_) {
+    } finally {
+      this.failoverInFlight = false;
+    }
   }
 
   scheduleServerRoomCleanup(roomCode) {
@@ -438,10 +639,13 @@ class NetworkManager {
     this.isHost = false;
     this.roomId = targetRoomId.trim().toUpperCase();
     this.serverVersion = 0;
+    this.lastHostHeardAt = Date.now();
     this.initBroadcastChannel();
 
     if (this.serverAvailable) {
+      this.initRealtimeChannel();
       this.startServerSyncLoop();
+      this.startHostFailoverMonitor();
       this.updateStatus(`Connected to Cloud Room (${this.roomId})`);
     }
 
@@ -502,6 +706,7 @@ class NetworkManager {
   handleMessage(msg, senderId) {
     if (!msg || typeof msg !== 'object' || !msg.type) return;
     if (msg.type === 'STATE_SYNC' && !this.isHost) {
+      this.lastHostHeardAt = Date.now();
       if (this.onStateReceived) this.onStateReceived(msg.payload);
     } else if (msg.type === 'CLIENT_ACTION' && this.isHost) {
       if (!senderId) return;
@@ -514,6 +719,13 @@ class NetworkManager {
       if (peerId !== excludePeer && conn.open) conn.send(data);
     });
     if (this.bc) this.bc.postMessage(data);
+    if (this.rtChannel && this.rtSubscribed && data?.type === 'STATE_SYNC') {
+      this.rtChannel.send({
+        type: 'broadcast',
+        event: 'STATE_SYNC',
+        payload: { version: this.serverVersion + 1, state: data.payload }
+      }).catch(() => {});
+    }
   }
 
   syncState(stateSnapshot) {
@@ -536,6 +748,14 @@ class NetworkManager {
       : { ...actionObj, actionId: this.generateActionId() };
 
     const senderId = this.getClientSenderId();
+    if (this.rtChannel && this.rtSubscribed) {
+      this.rtChannel.send({
+        type: 'broadcast',
+        event: 'CLIENT_ACTION',
+        payload: { action: stampedAction, senderId }
+      }).catch(() => {});
+    }
+
     if (this.serverAvailable && this.roomId) {
       const sessionToken = stampedAction?.sessionToken || window.game?.mySessionToken || null;
       fetch('/room-action', {

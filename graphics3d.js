@@ -469,7 +469,7 @@ class BoardRenderer3D {
 
   // Draws classic street / railroad / utility / chance / chest / tax tiles
   // with top color band, crisp black border, and single-direction upright text
-  createTileTexture(tile, layout, ownerColor = null, currentRentOrPrice = null) {
+  createTileTexture(tile, layout, ownerColor = null, currentRentOrPrice = null, isMortgaged = false) {
     const isSideCol = !layout.isCorner && (layout.side === 1 || layout.side === 3);
     // Match canvas dimensions 1:1 with the 3D tile geometry (W x H) so left & right column tiles
     // have crisp, un-squished proportions!
@@ -487,8 +487,8 @@ class BoardRenderer3D {
       return tex;
     }
 
-    // Classic Monopoly mint-cream tile background (#cde6d0)
-    ctx.fillStyle = '#cde6d0';
+    // Classic Monopoly mint-cream tile background (#cde6d0), dimmed slate when mortgaged
+    ctx.fillStyle = isMortgaged ? '#94a3b8' : '#cde6d0';
     ctx.fillRect(0, 0, W, H);
 
     // Crisp black border
@@ -731,6 +731,27 @@ class BoardRenderer3D {
       }
     }
 
+    if (isMortgaged) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.36)';
+      ctx.fillRect(8, 8, W - 16, H - 16);
+      ctx.translate(W * 0.5, H * 0.5);
+      ctx.rotate(-0.34);
+      const badgeW = Math.min(W * 0.92, 330);
+      const badgeH = 58;
+      ctx.fillStyle = '#991b1b';
+      ctx.strokeStyle = '#fef08a';
+      ctx.lineWidth = 5;
+      ctx.fillRect(-badgeW * 0.5, -badgeH * 0.5, badgeW, badgeH);
+      ctx.strokeRect(-badgeW * 0.5, -badgeH * 0.5, badgeW, badgeH);
+      ctx.fillStyle = '#fef08a';
+      ctx.font = '900 30px Inter, Arial, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('MORTGAGED', 0, 1);
+      ctx.restore();
+    }
+
     const tex = new THREE.CanvasTexture(canvas);
     tex.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
     tex.minFilter = THREE.LinearMipmapLinearFilter;
@@ -810,20 +831,23 @@ class BoardRenderer3D {
 
       let ownerColor = null;
       let displayAmt = null;
+      const isMortgaged = Boolean(state && state.mortgaged);
       if (state && state.ownerId) {
         const owner = players.find((p) => p.id === state.ownerId);
         if (owner) {
-          // Keep bright owner background even when mortgaged, with rent set to $0
-          ownerColor = this.toBrightOwnerBg(owner.color);
-          displayAmt = state.mortgaged ? 0 : (getRentFn ? getRentFn(tile, state) : tile.price);
+          ownerColor = isMortgaged ? '#64748b' : this.toBrightOwnerBg(owner.color);
+          displayAmt = isMortgaged ? 0 : (getRentFn ? getRentFn(tile, state) : tile.price);
         }
       }
 
       if (mesh && mesh.userData.topMat && !layout.isCorner) {
-        const key = `${ownerColor || 'none'}-${displayAmt || 'base'}`;
+        const key = `${ownerColor || 'none'}-${displayAmt ?? 'base'}-${isMortgaged ? 'M' : 'A'}`;
         if (mesh.userData.lastTexKey !== key) {
           mesh.userData.lastTexKey = key;
-          mesh.userData.topMat.map = this.createTileTexture(tile, layout, ownerColor, displayAmt);
+          if (mesh.userData.topMat.map) {
+            try { mesh.userData.topMat.map.dispose(); } catch (_) {}
+          }
+          mesh.userData.topMat.map = this.createTileTexture(tile, layout, ownerColor, displayAmt, isMortgaged);
           mesh.userData.topMat.needsUpdate = true;
         }
       }
@@ -842,6 +866,18 @@ class BoardRenderer3D {
         { bx: -layout.w * 0.405, bz: 0, alongX: false, rotY: -Math.PI * 0.5 }
       ];
       const bPos = bandOffsets[layout.side] || bandOffsets[0];
+
+      if (isMortgaged) {
+        const mW = layout.side === 1 || layout.side === 3 ? layout.w * 0.56 : layout.w * 0.76;
+        const mD = layout.side === 1 || layout.side === 3 ? layout.d * 0.76 : layout.d * 0.44;
+        const cardMesh = new THREE.Mesh(
+          new THREE.BoxGeometry(mW, 0.04, mD),
+          new THREE.MeshStandardMaterial({ color: 0x7f1d1d, roughness: 0.45, metalness: 0.1 })
+        );
+        cardMesh.position.set(0, 0.025, 0);
+        cardMesh.rotation.y = 0.08;
+        bGroup.add(cardMesh);
+      }
 
       if (state.houses > 0 && state.houses < 5) {
         const wallMat = new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.32 });

@@ -510,6 +510,79 @@ class MonopolyGame {
       this.handleRemoteAction(action, senderId);
     };
 
+    window.net.onHostMigrated = (promotedPlayerId, cloudState) => {
+      if (cloudState && Array.isArray(cloudState.players)) {
+        this.state = cloudState;
+      }
+      this.state.isMoving = false;
+
+      const oldHost = this.state.players.find((p) => p.id === 'host');
+      const me =
+        (this.mySessionToken && this.state.players.find((p) => p.sessionToken === this.mySessionToken)) ||
+        (promotedPlayerId && this.state.players.find((p) => p.id === promotedPlayerId));
+
+      if (me && me.id !== 'host') {
+        const prevId = me.id;
+        // Retire departed old host if still present so their turn doesn't deadlock the match
+        if (oldHost) {
+          oldHost.id = 'departed-host-' + Date.now();
+          oldHost.bankrupt = true;
+          oldHost.cash = 0;
+          Object.keys(this.state.properties).forEach((tid) => {
+            if (this.state.properties[tid].ownerId === oldHost.id) {
+              delete this.state.properties[tid];
+            }
+          });
+        }
+
+        me.id = 'host';
+        this.localPeerId = 'host';
+        Object.values(this.state.properties).forEach((prop) => {
+          if (prop && prop.ownerId === prevId) prop.ownerId = 'host';
+        });
+        this.state.players.forEach((pl) => {
+          if (pl.owedTo === prevId) pl.owedTo = 'host';
+        });
+        this.state.trades.forEach((tr) => {
+          if (tr.fromId === prevId) tr.fromId = 'host';
+          if (tr.toId === prevId) tr.toId = 'host';
+        });
+        if (this.state.auction) {
+          if (this.state.auction.sellerId === prevId) this.state.auction.sellerId = 'host';
+          if (this.state.auction.highBidderId === prevId) this.state.auction.highBidderId = 'host';
+        }
+
+        this.addHistory(me.color, `⚡ Host disconnected — ${this.esc(me.name)} is now the Host`);
+      }
+
+      // If current turn belonged to a bankrupt/departed player, advance turn cleanly
+      const activeNow = this.getActivePlayer();
+      if (activeNow && activeNow.bankrupt && this.state.started && !this.state.gameOver) {
+        const alive = this.state.players.filter((p) => !p.bankrupt);
+        if (alive.length === 1) {
+          this.state.gameOver = true;
+          this.state.winnerName = alive[0].name;
+          this.addHistory(alive[0].color, `🏆 ${this.esc(alive[0].name)} won the game!`);
+        } else if (alive.length > 1) {
+          this.state.hasRolled = false;
+          this.state.doublesCount = 0;
+          const total = this.state.players.length;
+          for (let i = 1; i <= total; i++) {
+            const nextIdx = (this.state.turnIndex + i) % total;
+            if (!this.state.players[nextIdx].bankrupt) {
+              this.state.turnIndex = nextIdx;
+              break;
+            }
+          }
+        }
+      }
+
+      this.broadcastState();
+      if (this.state.started && !this.state.gameOver) {
+        this.checkBotTurn();
+      }
+    };
+
     try {
       const savedName = localStorage.getItem('monopoly_player_name');
       const nameInput = document.getElementById('input-player-name');
@@ -854,8 +927,33 @@ class MonopolyGame {
     }
   }
 
+  isCameraFollowEnabled() {
+    if (typeof this.cameraFollowEnabled === 'boolean') return this.cameraFollowEnabled;
+    try {
+      const saved = localStorage.getItem('monopoly_cam_follow');
+      this.cameraFollowEnabled = saved === null ? true : saved === '1';
+    } catch (_) {
+      this.cameraFollowEnabled = true;
+    }
+    return this.cameraFollowEnabled;
+  }
+
+  setCameraFollowEnabled(enabled) {
+    this.cameraFollowEnabled = Boolean(enabled);
+    try {
+      localStorage.setItem('monopoly_cam_follow', this.cameraFollowEnabled ? '1' : '0');
+    } catch (_) {}
+    const btn = document.getElementById('btn-cam-follow');
+    const lbl = document.getElementById('lbl-cam-follow');
+    if (lbl) lbl.textContent = this.cameraFollowEnabled ? 'Follow: ON' : 'Follow: OFF';
+    if (btn) btn.classList.toggle('mode-active', this.cameraFollowEnabled);
+    if (!this.cameraFollowEnabled) {
+      this.renderer3d?.stopFollowPawn?.(0);
+    }
+  }
+
   shouldFollowPawn(playerId) {
-    if (!playerId) return false;
+    if (!playerId || !this.isCameraFollowEnabled()) return false;
     const ctrl = this.getControlledPlayer();
     return Boolean(ctrl && ctrl.id === playerId);
   }
@@ -2276,10 +2374,21 @@ class MonopolyGame {
     // Do not pop up the blocking buy modal; keep buy action right next to Roll / End Turn
     document.getElementById('modal-buy').classList.add('hidden');
 
+    const endAllBtn = document.getElementById('btn-end-game-all');
+    if (endAllBtn) {
+      const showEndAll = Boolean(window.net?.isHost && this.state.started && !this.state.gameOver);
+      endAllBtn.classList.toggle('hidden', !showEndAll);
+    }
+
     const waitPill = document.getElementById('waiting-host-pill');
     const lobbyHidden = document.getElementById('modal-lobby').classList.contains('hidden');
     if (this.state.gameOver) {
-      document.getElementById('waiting-host-text').textContent = `🏆 Game Over — ${this.state.winnerName} wins!`;
+      document.getElementById('modal-auction')?.classList.add('hidden');
+      document.getElementById('modal-own-auction')?.classList.add('hidden');
+      document.getElementById('modal-trade')?.classList.add('hidden');
+      document.getElementById('waiting-host-text').textContent = this.state.endedByHost
+        ? `🛑 Host ended match — 🏆 ${this.state.winnerName} wins!`
+        : `🏆 Game Over — ${this.state.winnerName} wins!`;
       waitPill.classList.remove('hidden');
     } else if (!this.state.started && lobbyHidden) {
       const hostPlayer = this.state.players.find((p) => p.id === 'host');
@@ -2581,6 +2690,88 @@ class MonopolyGame {
     }
 
     modal.classList.remove('hidden');
+  }
+
+  calculatePlayerNetWorth(player) {
+    if (!player || player.bankrupt) return -1;
+    let total = Number(player.cash) || 0;
+    window.BOARD_TILES.forEach((tile) => {
+      const prop = this.state.properties[tile.id];
+      if (prop && prop.ownerId === player.id) {
+        total += prop.mortgaged ? Math.floor((tile.price || 0) * 0.5) : (tile.price || 0);
+        if ((prop.houses || 0) > 0 && tile.houseCost) {
+          total += prop.houses * Math.floor(tile.houseCost * 0.5);
+        }
+      }
+    });
+    return total;
+  }
+
+  openConfirmEndAllModal() {
+    if (!window.net?.isHost || !this.state.started || this.state.gameOver) return;
+    const modal = document.getElementById('modal-confirm-end-all');
+    const confirmBtn = document.getElementById('btn-confirm-end-all');
+    const cancelBtn = document.getElementById('btn-cancel-end-all');
+    const closeX = document.getElementById('btn-cancel-end-all-x');
+    if (!modal || !confirmBtn) return;
+
+    const closeModal = () => modal.classList.add('hidden');
+    if (cancelBtn) cancelBtn.onclick = closeModal;
+    if (closeX) closeX.onclick = closeModal;
+
+    confirmBtn.onclick = () => {
+      closeModal();
+      this.endGameForAll();
+    };
+
+    modal.classList.remove('hidden');
+  }
+
+  endGameForAll() {
+    if (!window.net?.isHost || !this.state.started || this.state.gameOver) return;
+
+    if (this.moveTimer) {
+      clearInterval(this.moveTimer);
+      this.moveTimer = null;
+    }
+    if (this.auctionInterval) {
+      clearInterval(this.auctionInterval);
+      this.auctionInterval = null;
+    }
+
+    this.state.isMoving = false;
+    this.state.pendingBuyTile = null;
+    this.state.auction = null;
+    this.state.auctionQueue = [];
+    this.state.trades = [];
+
+    document.getElementById('modal-buy')?.classList.add('hidden');
+    document.getElementById('modal-auction')?.classList.add('hidden');
+    document.getElementById('modal-own-auction')?.classList.add('hidden');
+    document.getElementById('modal-trade')?.classList.add('hidden');
+    document.getElementById('modal-manage')?.classList.add('hidden');
+
+    const alive = this.state.players.filter((p) => !p.bankrupt);
+    let leader = alive[0] || this.state.players[0];
+    let bestWorth = -Infinity;
+    alive.forEach((p) => {
+      const worth = this.calculatePlayerNetWorth(p);
+      if (worth > bestWorth) {
+        bestWorth = worth;
+        leader = p;
+      }
+    });
+
+    this.state.gameOver = true;
+    this.state.endedByHost = true;
+    this.state.winnerName = leader ? leader.name : 'Host';
+
+    window.sfx.cash();
+    this.addHistory(
+      leader?.color || '#f59e0b',
+      `🛑 Host ended the game for all players — 🏆 ${this.esc(this.state.winnerName)} leads ($${Math.max(0, bestWorth)})!`
+    );
+    this.broadcastState();
   }
 
   openConfirmExitModal() {
@@ -3185,6 +3376,10 @@ class MonopolyGame {
       document.getElementById('lbl-touch-mode').textContent = next === 'pan' ? '1-Finger: Pan' : '1-Finger: Rotate';
       e.currentTarget.classList.toggle('mode-active', next === 'rotate');
     };
+    this.setCameraFollowEnabled(this.isCameraFollowEnabled());
+    document.getElementById('btn-cam-follow')?.addEventListener('click', () => {
+      this.setCameraFollowEnabled(!this.isCameraFollowEnabled());
+    });
     document.getElementById('btn-zoom-in').onclick = () => {
       this.renderer3d.zoomAtScreenPoint(window.innerWidth * 0.5, window.innerHeight * 0.5, 0.78);
     };
@@ -3234,6 +3429,7 @@ class MonopolyGame {
     document.getElementById('btn-close-own-auc-pill').onclick = closeOwnAuc;
 
     document.getElementById('btn-lobby-open').onclick = () => document.getElementById('modal-lobby').classList.remove('hidden');
+    document.getElementById('btn-end-game-all')?.addEventListener('click', () => this.openConfirmEndAllModal());
     document.getElementById('btn-exit-game')?.addEventListener('click', () => this.openConfirmExitModal());
 
     document.getElementById('input-player-name').oninput = () => this.updateLocalProfile();

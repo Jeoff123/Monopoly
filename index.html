@@ -9,6 +9,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@700&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="style.css" />
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 </head>
 <body>
@@ -41,11 +42,17 @@
       <button id="btn-touch-mode" class="monopoly-dark-btn" title="Switch 1-Finger Drag between Pan & Rotate">
         <span>✋</span> <span id="lbl-touch-mode">1-Finger: Pan</span>
       </button>
+      <button id="btn-cam-follow" class="monopoly-dark-btn mode-active" title="Toggle Automatic Camera Focus on Dice Roll & Pawn Movement">
+        <span>🎥</span> <span id="lbl-cam-follow">Follow: ON</span>
+      </button>
       <button id="btn-zoom-in" class="monopoly-dark-btn icon-only" title="Zoom In">＋</button>
       <button id="btn-zoom-out" class="monopoly-dark-btn icon-only" title="Zoom Out">－</button>
 
       <button id="btn-lobby-open" class="monopoly-dark-btn room-pill" title="Multiplayer Room & Bots">
         <span>🌐</span> <span id="hud-room-code">ZRHSTN</span>
+      </button>
+      <button id="btn-end-game-all" class="monopoly-dark-btn end-all-btn hidden" title="End the game for all players">
+        <span>🛑</span> <span>End Game</span>
       </button>
       <button id="btn-exit-game" class="monopoly-dark-btn exit-game-btn" title="Exit Game (works even if bankrupted)">
         <span>🚪</span> <span>Exit</span>
@@ -492,6 +499,25 @@
         <div style="display:flex;gap:8px;justify-content:flex-end;">
           <button type="button" id="btn-cancel-exit" class="monopoly-dark-btn" style="flex:1;justify-content:center;">Stay</button>
           <button type="button" id="btn-confirm-exit" class="monopoly-cyan-btn" style="flex:1;justify-content:center;background:#dc2626;border-color:#ef4444;">Yes, Exit</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 10: Host End Game For All Confirmation Dialog -->
+  <div id="modal-confirm-end-all" class="monopoly-overlay hidden">
+    <div class="monopoly-compact-window" style="max-width:350px;">
+      <div class="modal-bar">
+        <strong style="color:#fbbf24;">🛑 End Game for All Players</strong>
+        <button type="button" class="trade-close-x static" id="btn-cancel-end-all-x">✕</button>
+      </div>
+      <div class="buy-body" style="gap:12px;">
+        <p id="end-all-confirm-text" style="margin:0;font-size:0.84rem;line-height:1.45;color:#e2e8f0;">
+          End this match for everyone right now? All players will immediately see the final result and the room will close.
+        </p>
+        <div style="display:flex;gap:8px;justify-content:flex-end;">
+          <button type="button" id="btn-cancel-end-all" class="monopoly-dark-btn" style="flex:1;justify-content:center;">Cancel</button>
+          <button type="button" id="btn-confirm-end-all" class="monopoly-cyan-btn" style="flex:1;justify-content:center;background:#d97706;border-color:#f59e0b;color:#ffffff;">End for All</button>
         </div>
       </div>
     </div>
