@@ -1069,7 +1069,7 @@ class MonopolyGame {
         this.addHistory(player.color, `${this.esc(player.name)} passed Go and collected $ 200`);
       }
       this.broadcastState();
-    }, 550);
+    }, 330);
   }
 
   sendToJail(player) {
