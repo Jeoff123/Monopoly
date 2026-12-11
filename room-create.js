@@ -3,14 +3,53 @@ import { createInitialRoomState } from './server-engine.js';
 
 const STALE_GAME_TTL_MS = 10 * 60 * 60 * 1000; // 10 hours
 
-function getSupabase() {
-  const url = process.env.SUPABASE_URL;
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY;
-  if (!url || !key) return null;
-  return createClient(url, key, { auth: { persistSession: false } });
+function normalizeSupabaseKey(raw) {
+  let k = String(raw || '').trim().replace(/^['"]+|['"]+$/g, '');
+  if (k.startsWith('EyJ')) {
+    k = 'e' + k.slice(1);
+  }
+  return k;
 }
 
-async function purgeStaleRooms(supabase, currentRoomId = '') {
+function getSupabaseClients() {
+  const url = (process.env.SUPABASE_URL || '').trim().replace(/^['"]+|['"]+$/g, '');
+  const serviceKey = normalizeSupabaseKey(process.env.SUPABASE_SERVICE_ROLE_KEY);
+  const anonKey = normalizeSupabaseKey(
+    process.env.SUPABASE_ANON_KEY ||
+    process.env.SUPABASE_PUBLISHABLE_KEY ||
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+    ''
+  );
+  if (!url) return [];
+  const keys = Array.from(new Set([serviceKey, anonKey].filter(Boolean)));
+  return keys.map((k) => createClient(url, k, { auth: { persistSession: false } }));
+}
+
+function isInvalidApiKeyError(err) {
+  const msg = String(err?.message || err || '').toLowerCase();
+  return msg.includes('invalid api key') || msg.includes('jwt') || msg.includes('api key');
+}
+
+async function withSupabase(fn) {
+  const clients = getSupabaseClients();
+  if (clients.length === 0) {
+    return { client: null, notConfigured: true };
+  }
+  let lastRes = null;
+  for (let i = 0; i < clients.length; i++) {
+    const client = clients[i];
+    const res = await fn(client);
+    lastRes = res;
+    if (res?.error && isInvalidApiKeyError(res.error) && i + 1 < clients.length) {
+      continue;
+    }
+    return { client, ...res };
+  }
+  return { client: clients[0], ...(lastRes || {}) };
+}
+
+
+async function purgeStaleRoomsWithClient(supabase, currentRoomId = '') {
   try {
     const cutoffIso = new Date(Date.now() - STALE_GAME_TTL_MS).toISOString();
     const { data: staleRooms } = await supabase
@@ -38,11 +77,10 @@ export default async function handler(req, res) {
   if (req.method === 'OPTIONS') return res.status(204).end();
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
 
-  const supabase = getSupabase();
-  if (!supabase) {
+  if (getSupabaseClients().length === 0) {
     return res.status(503).json({
       error: 'SUPABASE_NOT_CONFIGURED',
-      message: 'Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in Vercel Environment Variables'
+      message: 'Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY (or SUPABASE_ANON_KEY) in Vercel Environment Variables'
     });
   }
 
@@ -58,26 +96,48 @@ export default async function handler(req, res) {
       return res.status(400).json({ error: 'Missing sessionToken' });
     }
 
-    await purgeStaleRooms(supabase, cleanRoom);
+    await withSupabase(async (supabase) => { await purgeStaleRoomsWithClient(supabase, cleanRoom); return {}; });
 
-    const { data: existing } = await supabase
-      .from('monopoly_rooms')
-      .select('room_id, host_token, status, version, state, updated_at')
-      .eq('room_id', cleanRoom)
-      .maybeSingle();
+    const { data: existing, error: existingErr } = await withSupabase((supabase) =>
+      supabase
+        .from('monopoly_rooms')
+        .select('room_id, host_token, status, version, state, updated_at')
+        .eq('room_id', cleanRoom)
+        .maybeSingle()
+    );
+    if (existingErr) return res.status(500).json({ error: existingErr.message || 'Invalid API key' });
 
     if (existing) {
       const updatedMs = existing.updated_at ? Date.parse(existing.updated_at) : 0;
       const isOlderThan10Hours = updatedMs > 0 && Date.now() - updatedMs >= STALE_GAME_TTL_MS;
 
       if (!forceNewGame && !isOlderThan10Hours && existing.status !== 'finished') {
+        const st = existing.state || {};
+        if (existing.host_token === cleanHostToken && cleanCreatorToken && st.creatorToken !== cleanCreatorToken) {
+          st.creatorToken = cleanCreatorToken;
+          if (Array.isArray(st.players) && st.players[0]) {
+            st.players[0].sessionToken = cleanCreatorToken;
+            st.players[0].controllerToken = cleanCreatorToken;
+          }
+          const { data: syncedRoom } = await withSupabase((supabase) =>
+            supabase
+              .from('monopoly_rooms')
+              .update({ state: st, updated_at: new Date().toISOString() })
+              .eq('room_id', cleanRoom)
+              .select('room_id, host_token, status, version, state, updated_at')
+              .single()
+          );
+          if (syncedRoom) {
+            return res.status(200).json({ ok: true, reclaimed: true, room: syncedRoom });
+          }
+        }
         return res.status(200).json({
           ok: true,
           reclaimed: true,
           room: existing
         });
       }
-      await supabase.from('monopoly_room_actions').delete().eq('room_id', cleanRoom);
+      await withSupabase((supabase) => supabase.from('monopoly_room_actions').delete().eq('room_id', cleanRoom));
     }
 
     const initialState = createInitialRoomState({

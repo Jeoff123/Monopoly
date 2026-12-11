@@ -168,11 +168,13 @@ class NetworkManager {
         }
       );
 
-      ch.subscribe((status) => {
+      ch.subscribe((status, err) => {
         this.rtSubscribed = status === 'SUBSCRIBED';
         if (this.rtSubscribed) {
           this.updateStatus(`Server Hosted (${this.roomId}) — Realtime Live`);
           this.startServerSyncLoop();
+        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || err) {
+          this.rtSubscribed = false;
         }
       });
 
@@ -283,12 +285,24 @@ class NetworkManager {
       this.startServerSyncLoop();
       this.startServerTickLoop();
       this.updateStatus(`Server Hosted (${this.roomId}) — Connected`);
-      return await this.sendAction({
+      const joinRes = await this.sendAction({
         type: 'JOIN_PLAYER',
         name: playerName,
         ringIndex,
         sessionToken: this.sessionToken
       });
+      if (!joinRes?.room?.state) {
+        try {
+          const stRes = await fetch(`/room-state?roomId=${encodeURIComponent(cleanRoom)}&sinceVersion=0`, { cache: 'no-store' });
+          const stData = await stRes.json().catch(() => null);
+          if (stData?.ok && stData?.room?.state) {
+            this.serverVersion = Number(stData.room.version || 0);
+            if (this.onStateReceived) this.onStateReceived(stData.room.state);
+            return stData;
+          }
+        } catch (_) {}
+      }
+      return joinRes;
     }
     return null;
   }
@@ -389,11 +403,13 @@ class NetworkManager {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload)
         });
-        if (!res.ok) return null;
-        const data = await res.json();
+        const data = await res.json().catch(() => null);
+        if (!res.ok) {
+          return data || { ok: false, error: `HTTP ${res.status}` };
+        }
         if (data?.ok && data?.room?.state) {
           const ver = Number(data.room.version || 0);
-          if (ver > this.serverVersion) {
+          if (ver >= this.serverVersion) {
             this.serverVersion = ver;
             this.broadcastRealtimeState(ver, data.room.state);
             if (this.onStateReceived) {

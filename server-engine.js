@@ -1097,9 +1097,14 @@ export function applyServerAction(rawState, { action, senderId, sessionToken, no
     return { state, changed };
   }
 
+  const hasSeatedCreator = state.players.some(
+    (p) => !p.isBot && (p.isCreator || (state.creatorToken && p.sessionToken === state.creatorToken))
+  );
+  const firstHumanPlayer = state.players.find((p) => !p.isBot);
   const isCreator = Boolean(
     (cleanToken && state.creatorToken && cleanToken === state.creatorToken) ||
-      state.players.some((p) => p.isCreator && cleanToken && p.sessionToken === cleanToken)
+      state.players.some((p) => p.isCreator && cleanToken && p.sessionToken === cleanToken) ||
+      (!hasSeatedCreator && firstHumanPlayer && cleanToken && firstHumanPlayer.sessionToken === cleanToken)
   );
 
   if (action.type === 'END_GAME_ALL') {

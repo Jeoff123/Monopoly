@@ -92,7 +92,16 @@ class MonopolyGame {
     if (!window.net?.serverAvailable) return true;
     if (!tok) return false;
     if (this.state.creatorToken && this.state.creatorToken === tok) return true;
-    return this.state.players.some((p) => p.isCreator && p.sessionToken === tok);
+    if (this.state.players.some((p) => p.isCreator && p.sessionToken === tok)) return true;
+    // If no creator is currently seated or creatorToken is unset, allow the first seated human to act as creator
+    const hasSeatedCreator = this.state.players.some(
+      (p) => !p.isBot && (p.isCreator || (this.state.creatorToken && p.sessionToken === this.state.creatorToken))
+    );
+    if (!hasSeatedCreator) {
+      const firstHuman = this.state.players.find((p) => !p.isBot);
+      if (firstHuman && firstHuman.sessionToken === tok) return true;
+    }
+    return false;
   }
 
   esc(str) {
@@ -255,6 +264,12 @@ class MonopolyGame {
 
       if (urlRoom) {
         const cleanUrlRoom = urlRoom.trim().toUpperCase();
+        window.net.roomId = cleanUrlRoom;
+        window.net.sessionToken = window.net.loadOrCreateSessionToken(cleanUrlRoom);
+        window.net.saveActiveRoomCode(cleanUrlRoom);
+        document.getElementById('host-room-id').value = cleanUrlRoom;
+        document.getElementById('hud-room-code').textContent = cleanUrlRoom;
+
         const srv = await window.net.resumeFromServer({
           roomId: cleanUrlRoom,
           sessionToken: this.mySessionToken,
@@ -263,10 +278,13 @@ class MonopolyGame {
         if (srv?.room?.state) {
           this.applyIncomingServerState(srv.room.state, { isInitialSync: true });
         }
-        await window.net.connectToRoom(cleanUrlRoom, {
+        const joinRes = await window.net.connectToRoom(cleanUrlRoom, {
           playerName: savedName,
           ringIndex: this.selectedRing
         });
+        if (joinRes?.room?.state) {
+          this.applyIncomingServerState(joinRes.room.state, { isInitialSync: true });
+        }
       } else {
         const existingSrv = await window.net.resumeFromServer({
           roomId: window.net.roomId,
@@ -290,6 +308,8 @@ class MonopolyGame {
             forceNewGame: Boolean(existingSrv?.room?.state?.gameOver)
           });
           if (!created) {
+            window.net.serverAvailable = false;
+            window.net.isHost = true;
             this.initOfflineFallbackState(savedName);
             this.renderLobby();
             this.renderAll();
@@ -423,12 +443,33 @@ class MonopolyGame {
     this.renderer3d.syncTokens(displayPlayers);
   }
 
-  startGame() {
+  async startGame() {
     if (!this.isRoomCreator()) return;
     const fastMode = Boolean(document.getElementById('opt-fast-mode')?.checked);
-    document.getElementById('modal-lobby')?.classList.add('hidden');
+    const startBtn = document.getElementById('btn-start-game');
+    if (startBtn) {
+      startBtn.disabled = true;
+      startBtn.textContent = 'Starting...';
+    }
     window.net.purgeStaleServerRooms();
-    window.net.sendAction({ type: 'START_GAME', fastMode });
+    const res = await window.net.sendAction({
+      type: 'START_GAME',
+      fastMode,
+      sessionToken: this.mySessionToken
+    });
+    if (res?.room?.state?.started) {
+      document.getElementById('modal-lobby')?.classList.add('hidden');
+      this.applyIncomingServerState(res.room.state, { isInitialSync: false });
+    } else if (!window.net.serverAvailable) {
+      document.getElementById('modal-lobby')?.classList.add('hidden');
+    } else {
+      if (startBtn) {
+        startBtn.disabled = false;
+        startBtn.textContent = 'Start Game';
+      }
+      const errTxt = res?.error || 'Could not start game on server — check Supabase connection';
+      window.net.updateStatus(`Server Room (${window.net.roomId}) — ${errTxt}`);
+    }
   }
 
   addBotPlayer(customName = null) {
@@ -1822,11 +1863,52 @@ class MonopolyGame {
         this.handleLocalOfflineAction({ type: 'ADD_BOT', name: 'Binith' });
       }
       this.state.started = true;
+      this.state.turnIndex = 0;
+      this.state.hasRolled = false;
+      document.getElementById('modal-lobby')?.classList.add('hidden');
     } else if (action.type === 'UPDATE_PROFILE') {
       const me = this.state.players[0];
       if (me) {
         if (action.name) me.name = this.sanitizeName(action.name, me.name);
         if (Number.isInteger(action.ringIndex)) me.color = this.getAvailableRingColor(action.ringIndex, me.id);
+      }
+    } else if (action.type === 'ROLL_DICE') {
+      const active = this.getActivePlayer();
+      if (active && !this.state.hasRolled) {
+        const d1 = Math.floor(Math.random() * 6) + 1;
+        const d2 = Math.floor(Math.random() * 6) + 1;
+        const total = d1 + d2;
+        const fromPos = active.pos;
+        active.pos = (active.pos + total) % window.BOARD_TILES.length;
+        if (active.pos < fromPos) active.cash += 200;
+        this.state.lastDice = [d1, d2];
+        this.state.hasRolled = d1 !== d2;
+        const tile = window.BOARD_TILES[active.pos];
+        if (tile?.price && !this.state.properties[tile.id]) {
+          this.state.pendingBuyTile = tile.id;
+        }
+        window.sfx.diceRoll();
+        this.renderer3d.rollDiceVisual(d1, d2);
+      }
+    } else if (action.type === 'BUY_PROPERTY') {
+      const active = this.getActivePlayer();
+      const tile = window.BOARD_TILES[action.tileId];
+      if (active && tile && !this.state.properties[tile.id] && active.cash >= tile.price) {
+        active.cash -= tile.price;
+        this.state.properties[tile.id] = { ownerId: active.id, houses: 0, mortgaged: false };
+        this.state.pendingBuyTile = null;
+        window.sfx.cash();
+      }
+    } else if (action.type === 'END_TURN') {
+      this.state.pendingBuyTile = null;
+      this.state.hasRolled = false;
+      this.state.turnIndex = (this.state.turnIndex + 1) % this.state.players.length;
+      const next = this.getActivePlayer();
+      if (next?.isBot) {
+        setTimeout(() => {
+          this.handleLocalOfflineAction({ type: 'ROLL_DICE' });
+          setTimeout(() => this.handleLocalOfflineAction({ type: 'END_TURN' }), 600);
+        }, 600);
       }
     }
     this.renderLobby();

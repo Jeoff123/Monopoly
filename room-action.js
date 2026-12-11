@@ -1,12 +1,51 @@
 import { createClient } from '@supabase/supabase-js';
 import { applyServerAction } from './server-engine.js';
 
-function getSupabase() {
-  const url = process.env.SUPABASE_URL;
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY;
-  if (!url || !key) return null;
-  return createClient(url, key, { auth: { persistSession: false } });
+function normalizeSupabaseKey(raw) {
+  let k = String(raw || '').trim().replace(/^['"]+|['"]+$/g, '');
+  if (k.startsWith('EyJ')) {
+    k = 'e' + k.slice(1);
+  }
+  return k;
 }
+
+function getSupabaseClients() {
+  const url = (process.env.SUPABASE_URL || '').trim().replace(/^['"]+|['"]+$/g, '');
+  const serviceKey = normalizeSupabaseKey(process.env.SUPABASE_SERVICE_ROLE_KEY);
+  const anonKey = normalizeSupabaseKey(
+    process.env.SUPABASE_ANON_KEY ||
+    process.env.SUPABASE_PUBLISHABLE_KEY ||
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+    ''
+  );
+  if (!url) return [];
+  const keys = Array.from(new Set([serviceKey, anonKey].filter(Boolean)));
+  return keys.map((k) => createClient(url, k, { auth: { persistSession: false } }));
+}
+
+function isInvalidApiKeyError(err) {
+  const msg = String(err?.message || err || '').toLowerCase();
+  return msg.includes('invalid api key') || msg.includes('jwt') || msg.includes('api key');
+}
+
+async function withSupabase(fn) {
+  const clients = getSupabaseClients();
+  if (clients.length === 0) {
+    return { client: null, notConfigured: true };
+  }
+  let lastRes = null;
+  for (let i = 0; i < clients.length; i++) {
+    const client = clients[i];
+    const res = await fn(client);
+    lastRes = res;
+    if (res?.error && isInvalidApiKeyError(res.error) && i + 1 < clients.length) {
+      continue;
+    }
+    return { client, ...res };
+  }
+  return { client: clients[0], ...(lastRes || {}) };
+}
+
 
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -14,8 +53,7 @@ export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
   if (req.method === 'OPTIONS') return res.status(204).end();
 
-  const supabase = getSupabase();
-  if (!supabase) {
+  if (getSupabaseClients().length === 0) {
     return res.status(503).json({ error: 'SUPABASE_NOT_CONFIGURED' });
   }
 
@@ -24,11 +62,13 @@ export default async function handler(req, res) {
       const cleanRoom = String(req.query?.roomId || '').trim().toUpperCase();
       if (!cleanRoom) return res.status(400).json({ error: 'Missing roomId' });
 
-      const { data: room, error } = await supabase
-        .from('monopoly_rooms')
-        .select('room_id, status, version, state, updated_at')
-        .eq('room_id', cleanRoom)
-        .maybeSingle();
+      const { data: room, error } = await withSupabase((supabase) =>
+        supabase
+          .from('monopoly_rooms')
+          .select('room_id, status, version, state, updated_at')
+          .eq('room_id', cleanRoom)
+          .maybeSingle()
+      );
 
       if (error) return res.status(500).json({ error: error.message });
       if (!room) return res.status(404).json({ error: 'ROOM_NOT_FOUND' });
@@ -50,11 +90,13 @@ export default async function handler(req, res) {
     }
 
     for (let attempt = 0; attempt < 4; attempt++) {
-      const { data: room, error: fetchErr } = await supabase
-        .from('monopoly_rooms')
-        .select('room_id, status, version, state, updated_at')
-        .eq('room_id', cleanRoom)
-        .maybeSingle();
+      const { data: room, error: fetchErr } = await withSupabase((supabase) =>
+        supabase
+          .from('monopoly_rooms')
+          .select('room_id, status, version, state, updated_at')
+          .eq('room_id', cleanRoom)
+          .maybeSingle()
+      );
 
       if (fetchErr) return res.status(500).json({ error: fetchErr.message });
       if (!room) return res.status(404).json({ error: 'ROOM_NOT_FOUND' });
@@ -81,23 +123,25 @@ export default async function handler(req, res) {
       const nextVersion = currentVersion + 1;
       const nextStatus = nextState.gameOver ? 'finished' : nextState.started ? 'active' : 'lobby';
 
-      const { data: updated, error: updErr } = await supabase
-        .from('monopoly_rooms')
-        .update({
-          status: nextStatus,
-          version: nextVersion,
-          state: nextState,
-          updated_at: new Date().toISOString()
-        })
-        .eq('room_id', cleanRoom)
-        .eq('version', currentVersion)
-        .select('room_id, status, version, state, updated_at')
-        .maybeSingle();
+      const { data: updated, error: updErr } = await withSupabase((supabase) =>
+        supabase
+          .from('monopoly_rooms')
+          .update({
+            status: nextStatus,
+            version: nextVersion,
+            state: nextState,
+            updated_at: new Date().toISOString()
+          })
+          .eq('room_id', cleanRoom)
+          .eq('version', currentVersion)
+          .select('room_id, status, version, state, updated_at')
+          .maybeSingle()
+      );
 
       if (updErr) return res.status(500).json({ error: updErr.message });
       if (updated) {
         if (nextState.gameOver) {
-          await supabase.from('monopoly_room_actions').delete().eq('room_id', cleanRoom);
+          await withSupabase((supabase) => supabase.from('monopoly_room_actions').delete().eq('room_id', cleanRoom));
         }
         return res.status(200).json({
           ok: true,

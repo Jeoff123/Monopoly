@@ -1,11 +1,50 @@
 import { createClient } from '@supabase/supabase-js';
 
-function getSupabase() {
-  const url = process.env.SUPABASE_URL;
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY;
-  if (!url || !key) return null;
-  return createClient(url, key, { auth: { persistSession: false } });
+function normalizeSupabaseKey(raw) {
+  let k = String(raw || '').trim().replace(/^['"]+|['"]+$/g, '');
+  if (k.startsWith('EyJ')) {
+    k = 'e' + k.slice(1);
+  }
+  return k;
 }
+
+function getSupabaseClients() {
+  const url = (process.env.SUPABASE_URL || '').trim().replace(/^['"]+|['"]+$/g, '');
+  const serviceKey = normalizeSupabaseKey(process.env.SUPABASE_SERVICE_ROLE_KEY);
+  const anonKey = normalizeSupabaseKey(
+    process.env.SUPABASE_ANON_KEY ||
+    process.env.SUPABASE_PUBLISHABLE_KEY ||
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+    ''
+  );
+  if (!url) return [];
+  const keys = Array.from(new Set([serviceKey, anonKey].filter(Boolean)));
+  return keys.map((k) => createClient(url, k, { auth: { persistSession: false } }));
+}
+
+function isInvalidApiKeyError(err) {
+  const msg = String(err?.message || err || '').toLowerCase();
+  return msg.includes('invalid api key') || msg.includes('jwt') || msg.includes('api key');
+}
+
+async function withSupabase(fn) {
+  const clients = getSupabaseClients();
+  if (clients.length === 0) {
+    return { client: null, notConfigured: true };
+  }
+  let lastRes = null;
+  for (let i = 0; i < clients.length; i++) {
+    const client = clients[i];
+    const res = await fn(client);
+    lastRes = res;
+    if (res?.error && isInvalidApiKeyError(res.error) && i + 1 < clients.length) {
+      continue;
+    }
+    return { client, ...res };
+  }
+  return { client: clients[0], ...(lastRes || {}) };
+}
+
 
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -14,8 +53,7 @@ export default async function handler(req, res) {
   if (req.method === 'OPTIONS') return res.status(204).end();
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
 
-  const supabase = getSupabase();
-  if (!supabase) {
+  if (getSupabaseClients().length === 0) {
     return res.status(503).json({ error: 'SUPABASE_NOT_CONFIGURED' });
   }
 
