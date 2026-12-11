@@ -161,8 +161,7 @@ class NetworkManager {
     }
     this.initBroadcastChannel();
 
-    // Probe Vercel + Supabase cloud backend & Realtime WebSockets
-    await this.initCloudServer();
+    // Pure device-to-device sync (WebRTC + BroadcastChannel + localStorage device snapshots; no Supabase required)
 
     if (typeof Peer === 'undefined') {
       if (!this.serverAvailable) {
@@ -205,291 +204,32 @@ class NetworkManager {
   }
 
   async initCloudServer() {
-    try {
-      const res = await fetch('/health', { cache: 'no-store' });
-      if (!res.ok) return;
-      const info = await res.json();
-      if (!info || !info.ok || !info.supabaseConfigured) return;
-
-      this.serverAvailable = true;
-      this.supabaseUrl = info.supabaseUrl || null;
-      this.supabaseAnonKey = info.supabaseAnonKey || null;
-      this.lastHostHeardAt = Date.now();
-
-      this.initRealtimeChannel();
-      this.startServerSyncLoop();
-      this.startHostFailoverMonitor();
-      this.updateStatus(
-        this.isHost
-          ? `Cloud Room (${this.roomId}) — ${this.rtSubscribed ? 'Realtime WS' : 'Supabase'} Live`
-          : `Connected to Cloud Room (${this.roomId})`
-      );
-    } catch (_) {
-      this.serverAvailable = false;
-    }
+    this.serverAvailable = false;
   }
 
   initRealtimeChannel() {
-    if (!this.serverAvailable || !this.roomId || !this.supabaseUrl || !this.supabaseAnonKey) return;
-    if (typeof window.supabase?.createClient !== 'function') return;
-
-    try {
-      if (!this.sbClient) {
-        this.sbClient = window.supabase.createClient(this.supabaseUrl, this.supabaseAnonKey, {
-          realtime: { params: { eventsPerSecond: 20 } }
-        });
-      }
-      if (this.rtChannel) {
-        this.sbClient.removeChannel(this.rtChannel);
-        this.rtChannel = null;
-        this.rtSubscribed = false;
-      }
-
-      const cleanRoom = this.roomId.trim().toUpperCase();
-      const ch = this.sbClient.channel(`monopoly-room-${cleanRoom}`, {
-        config: { broadcast: { self: false } }
-      });
-
-      // Low-latency WebSocket broadcast for instant state & action delivery
-      ch.on('broadcast', { event: 'STATE_SYNC' }, ({ payload }) => {
-        if (!this.isHost && payload?.state) {
-          this.lastHostHeardAt = Date.now();
-          const ver = Number(payload.version || 0);
-          if (!ver || ver >= this.serverVersion) {
-            if (ver) this.serverVersion = ver;
-            if (this.onStateReceived) this.onStateReceived(payload.state);
-          }
-        }
-      });
-
-      ch.on('broadcast', { event: 'CLIENT_ACTION' }, ({ payload }) => {
-        if (this.isHost && payload?.action && payload?.senderId) {
-          this.dispatchIncomingAction(payload.action, payload.senderId);
-        }
-      });
-
-      // Postgres CDC backup notifications on `monopoly_rooms` and `monopoly_room_actions`
-      ch.on(
-        'postgres_changes',
-        { event: 'UPDATE', schema: 'public', table: 'monopoly_rooms', filter: `room_id=eq.${cleanRoom}` },
-        (change) => {
-          const row = change?.new;
-          if (!row) return;
-          this.lastHostHeardAt = Date.now();
-          if (!this.isHost && row.state) {
-            const ver = Number(row.version || 0);
-            if (ver > this.serverVersion) {
-              this.serverVersion = ver;
-              if (this.onStateReceived) this.onStateReceived(row.state);
-            }
-          }
-        }
-      );
-
-      ch.on(
-        'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'monopoly_room_actions', filter: `room_id=eq.${cleanRoom}` },
-        () => {
-          if (this.isHost) {
-            this.pollHostActionsOnce();
-          }
-        }
-      );
-
-      ch.subscribe((status) => {
-        this.rtSubscribed = status === 'SUBSCRIBED';
-        if (this.rtSubscribed) {
-          this.updateStatus(
-            this.isHost
-              ? `Cloud Room (${this.roomId}) — Realtime WebSocket Live`
-              : `Connected (${this.roomId}) — Realtime WebSocket Live`
-          );
-          // Restart sync loop with relaxed fallback interval since WebSockets are live
-          this.startServerSyncLoop();
-        }
-      });
-
-      this.rtChannel = ch;
-    } catch (_) {
-      this.rtSubscribed = false;
-    }
+    this.rtSubscribed = false;
   }
 
-  async purgeStaleServerRooms() {
-    if (!this.serverAvailable || !this.isHost) return;
-    try {
-      await fetch('/room-state', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode: 'purge_stale' })
-      });
-    } catch (_) {}
+  async purgeStaleServerRooms() {}
+
+  async ensureServerRoomCreated() {
+    return null;
   }
 
-  async ensureServerRoomCreated(initialState, { forceNewGame = false } = {}) {
-    if (!this.serverAvailable || !this.isHost) return null;
-    try {
-      const res = await fetch('/room-create', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          roomId: this.roomId,
-          hostToken: this.hostToken,
-          initialState,
-          forceNewGame
-        })
-      });
-      if (!res.ok) return null;
-      const data = await res.json();
-      if (data?.room?.version) {
-        this.serverVersion = Number(data.room.version) || this.serverVersion;
-      }
-      return data;
-    } catch (_) {
-      return null;
-    }
-  }
-
-  async resumeFromServer({ roomId, sessionToken, playerName } = {}) {
-    const cleanRoom = String(roomId || this.roomId || '').trim().toUpperCase();
-    if (!cleanRoom) return null;
-    try {
-      const res = await fetch('/room-resume', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          roomId: cleanRoom,
-          hostToken: this.isHost ? this.hostToken : undefined,
-          sessionToken,
-          playerName,
-          newSenderId: this.getClientSenderId()
-        })
-      });
-      if (!res.ok) return null;
-      const data = await res.json();
-      if (data?.room?.version) {
-        this.serverVersion = Number(data.room.version) || this.serverVersion;
-      }
-      this.lastHostHeardAt = Date.now();
-      return data;
-    } catch (_) {
-      return null;
-    }
-  }
-
-  generateActionId() {
-    return `act-${this.getClientSenderId()}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  }
-
-  markAndCheckDuplicateAction(actionId) {
-    if (!actionId || typeof actionId !== 'string') return false;
-    if (this.seenActionIds.has(actionId)) return true;
-    this.seenActionIds.add(actionId);
-    this.seenActionOrder.push(actionId);
-    if (this.seenActionOrder.length > 600) {
-      const oldest = this.seenActionOrder.shift();
-      if (oldest) this.seenActionIds.delete(oldest);
-    }
-    return false;
-  }
-
-  dispatchIncomingAction(action, senderId) {
-    if (!this.isHost || !action || typeof action !== 'object' || !action.type) return;
-    if (action.actionId && this.markAndCheckDuplicateAction(action.actionId)) {
-      return;
-    }
-    if (this.onActionReceived) {
-      this.onActionReceived(action, senderId);
-    }
-  }
-
-  async pollHostActionsOnce() {
-    if (!this.serverAvailable || !this.isHost || !this.roomId) return;
-    try {
-      const url = `/room-action?roomId=${encodeURIComponent(this.roomId)}&hostToken=${encodeURIComponent(this.hostToken)}`;
-      const res = await fetch(url, { cache: 'no-store' });
-      if (!res.ok) return;
-      const data = await res.json();
-      if (data?.ok && Array.isArray(data.actions) && data.actions.length > 0) {
-        const confirmedRowIds = [];
-        for (const row of data.actions) {
-          if (!row || !row.id || this.inflightDbRowIds.has(row.id)) continue;
-          this.inflightDbRowIds.add(row.id);
-          try {
-            if (row.action && row.sender_id) {
-              this.dispatchIncomingAction(row.action, row.sender_id);
-            }
-            confirmedRowIds.push(row.id);
-          } finally {
-            this.inflightDbRowIds.delete(row.id);
-          }
-        }
-        if (confirmedRowIds.length > 0) {
-          if (window.game?.state) {
-            await this.pushStateToServer(window.game.state);
-          }
-          await fetch('/room-action', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              mode: 'ack',
-              roomId: this.roomId,
-              hostToken: this.hostToken,
-              actionIds: confirmedRowIds
-            })
-          }).catch(() => {});
-        }
-      }
-    } catch (_) {}
+  async resumeFromServer() {
+    return null;
   }
 
   startServerSyncLoop() {
-    if (this.pollTimer) clearInterval(this.pollTimer);
-    if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
-
-    // When Realtime WebSocket is subscribed, poll only every 2200ms as a safety net; otherwise 650ms
-    const intervalMs = this.rtSubscribed ? 2200 : 650;
-    this.pollTimer = setInterval(async () => {
-      if (!this.serverAvailable || !this.roomId) return;
-
-      if (this.isHost) {
-        await this.pollHostActionsOnce();
-      } else {
-        try {
-          const url = `/room-state?roomId=${encodeURIComponent(this.roomId)}&sinceVersion=${this.serverVersion}`;
-          const res = await fetch(url, { cache: 'no-store' });
-          if (!res.ok) return;
-          const data = await res.json();
-          if (data?.ok) {
-            if (data.unchanged) {
-              // If server hasn't changed, check whether host is still alive via Realtime or state updates
-              return;
-            }
-            if (data.room?.state) {
-              this.lastHostHeardAt = Date.now();
-              this.serverVersion = Number(data.room.version) || this.serverVersion;
-              if (this.onStateReceived) {
-                this.onStateReceived(data.room.state);
-              }
-            }
-          }
-        } catch (_) {}
-      }
-    }, intervalMs);
-
-    // Host liveness heartbeat every 4.5s so guests know host is still online even during slow turns
-    this.heartbeatTimer = setInterval(() => {
-      if (!this.serverAvailable || !this.isHost || !this.roomId) return;
-      if (!window.game?.state?.started || window.game?.state?.gameOver) return;
-      if (this.rtChannel && this.rtSubscribed) {
-        this.rtChannel.send({
-          type: 'broadcast',
-          event: 'STATE_SYNC',
-          payload: { version: this.serverVersion, state: window.game.state }
-        }).catch(() => {});
-      }
-      this.pushStateToServer(window.game.state);
-    }, 4500);
+    if (this.pollTimer) {
+      clearInterval(this.pollTimer);
+      this.pollTimer = null;
+    }
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
   }
 
   startHostFailoverMonitor() {
@@ -499,8 +239,14 @@ class NetworkManager {
       const st = window.game?.state;
       if (!st || !st.started || st.gameOver) return;
 
+      const hasOpenHostConn = Boolean(this.hostConn && this.hostConn.open);
+      if (hasOpenHostConn) {
+        this.lastHostHeardAt = Date.now();
+        return;
+      }
+
       const silentMs = Date.now() - this.lastHostHeardAt;
-      if (silentMs < 3200) return;
+      if (silentMs < 2800) return;
 
       const myToken = window.game?.mySessionToken;
       if (!myToken) return;
@@ -511,45 +257,18 @@ class NetworkManager {
       const myRank = eligible.findIndex((p) => p.sessionToken === myToken);
       if (myRank === -1) return;
 
-      // Fast staggered failover by seat rank (0 -> 3.2s, 1 -> 4.4s, 2 -> 5.6s)
-      const requiredSilence = 3200 + myRank * 1200;
+      const requiredSilence = 2800 + myRank * 1000;
       if (silentMs < requiredSilence) return;
 
-      this.attemptHostFailover(myToken);
-    }, 900);
+      const deviceSnapshot = window.game?.loadGuestSnapshotState?.(this.roomId) || st;
+      this.attemptHostFailover(myToken, deviceSnapshot);
+    }, 800);
   }
 
-  async attemptHostFailover(mySessionToken) {
+  async attemptHostFailover(mySessionToken, deviceStateSnapshot = null) {
     if (this.isHost || this.failoverInFlight || !this.roomId) return;
     this.failoverInFlight = true;
     try {
-      let promotedPlayerId = null;
-      let serverState = null;
-
-      if (this.serverAvailable) {
-        const res = await fetch('/room-state', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            mode: 'claim_host',
-            roomId: this.roomId,
-            newHostToken: this.hostToken,
-            claimantSessionToken: mySessionToken
-          })
-        });
-        if (!res.ok) {
-          this.lastHostHeardAt = Date.now();
-          return;
-        }
-        const data = await res.json();
-        if (!data?.ok || !data?.claimed) return;
-        promotedPlayerId = data.promotedPlayerId || null;
-        serverState = data.room?.state || null;
-        if (data.room?.version) {
-          this.serverVersion = Number(data.room.version) || this.serverVersion;
-        }
-      }
-
       this.isHost = true;
       this.hostConn = null;
       this.lastHostHeardAt = Date.now();
@@ -557,13 +276,10 @@ class NetworkManager {
         localStorage.setItem('monopoly_active_host_room', this.roomId);
       } catch (_) {}
 
-      this.updateStatus(`Host Migrated to You (${this.roomId}) — Live`);
-      if (this.serverAvailable) {
-        this.startServerSyncLoop();
-      }
+      this.updateStatus(`Device Takeover Active (${this.roomId}) — Local Peer Sync`);
 
       if (typeof this.onHostMigrated === 'function') {
-        this.onHostMigrated(promotedPlayerId, serverState);
+        this.onHostMigrated(null, deviceStateSnapshot);
       }
     } catch (_) {
     } finally {
@@ -571,79 +287,16 @@ class NetworkManager {
     }
   }
 
-  scheduleServerRoomCleanup(roomCode) {
-    const targetRoom = String(roomCode || this.roomId || '').trim().toUpperCase();
-    if (!this.serverAvailable || !this.isHost || !targetRoom) return;
-    if (this._cleanupScheduledFor === targetRoom) return;
-    this._cleanupScheduledFor = targetRoom;
+  scheduleServerRoomCleanup() {}
 
-    const flushCleanup = () => {
-      this.clearServerRoomData(targetRoom);
-    };
-    window.addEventListener('pagehide', flushCleanup, { once: true });
-
-    setTimeout(() => {
-      window.removeEventListener('pagehide', flushCleanup);
-      this.clearServerRoomData(targetRoom);
-    }, 2500);
-  }
-
-  async clearServerRoomData(roomCode) {
-    const targetRoom = String(roomCode || this.roomId || '').trim().toUpperCase();
-    if (!this.serverAvailable || !this.isHost || !targetRoom) return;
-    try {
-      await fetch('/room-state', {
-        method: 'POST',
-        keepalive: true,
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          mode: 'cleanup',
-          roomId: targetRoom,
-          hostToken: this.hostToken
-        })
-      });
-    } catch (_) {}
-  }
+  async clearServerRoomData() {}
 
   async pushStateToServer(stateSnapshot) {
-    if (!this.serverAvailable || !this.isHost) return;
-    if (this.pushInFlight) {
-      this.queuedStatePush = stateSnapshot;
-      return;
+    if (window.game?.saveHostSnapshot && this.isHost) {
+      window.game.saveHostSnapshot();
     }
-    this.pushInFlight = true;
-    try {
-      const res = await fetch('/room-state', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          roomId: this.roomId,
-          hostToken: this.hostToken,
-          state: stateSnapshot
-        })
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (data?.version) {
-          this.serverVersion = Number(data.version);
-        }
-      } else if (res.status === 404 && !stateSnapshot?.gameOver) {
-        await this.ensureServerRoomCreated(stateSnapshot);
-      }
-      if (stateSnapshot?.gameOver) {
-        this.scheduleServerRoomCleanup(this.roomId);
-      }
-    } catch (_) {
-    } finally {
-      this.pushInFlight = false;
-      if (this.queuedStatePush) {
-        const next = this.queuedStatePush;
-        this.queuedStatePush = null;
-        this.pushStateToServer(next);
-      }
-    }
+    this.broadcast({ type: 'STATE_SYNC', payload: stateSnapshot });
   }
-
   async connectToHost(targetRoomId) {
     this.isHost = false;
     this.roomId = targetRoomId.trim().toUpperCase();
@@ -651,12 +304,8 @@ class NetworkManager {
     this.lastHostHeardAt = Date.now();
     this.initBroadcastChannel();
 
-    if (this.serverAvailable) {
-      this.initRealtimeChannel();
-      this.startServerSyncLoop();
-      this.startHostFailoverMonitor();
-      this.updateStatus(`Connected to Cloud Room (${this.roomId})`);
-    }
+    this.startHostFailoverMonitor();
+    this.updateStatus(`Connecting to Room (${this.roomId})...`);
 
     if (!this.peer) return;
     if (!this.peer.open) {
