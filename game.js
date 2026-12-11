@@ -516,73 +516,30 @@ class MonopolyGame {
       this.handleRemoteAction(action, senderId);
     };
 
-    window.net.onHostMigrated = (promotedPlayerId, cloudState) => {
+    window.net.onHostMigrated = (_promotedPlayerId, cloudState) => {
       if (cloudState && Array.isArray(cloudState.players)) {
         this.state = cloudState;
       }
       this.state.isMoving = false;
-
-      const oldHost = this.state.players.find((p) => p.id === 'host');
-      const me =
-        (this.mySessionToken && this.state.players.find((p) => p.sessionToken === this.mySessionToken)) ||
-        (promotedPlayerId && this.state.players.find((p) => p.id === promotedPlayerId));
-
-      if (me && me.id !== 'host') {
-        const prevId = me.id;
-        // Retire departed old host if still present so their turn doesn't deadlock the match
-        if (oldHost) {
-          oldHost.id = 'departed-host-' + Date.now();
-          oldHost.bankrupt = true;
-          oldHost.cash = 0;
-          Object.keys(this.state.properties).forEach((tid) => {
-            if (this.state.properties[tid].ownerId === oldHost.id) {
-              delete this.state.properties[tid];
-            }
-          });
-        }
-
-        me.id = 'host';
-        this.localPeerId = 'host';
-        Object.values(this.state.properties).forEach((prop) => {
-          if (prop && prop.ownerId === prevId) prop.ownerId = 'host';
-        });
-        this.state.players.forEach((pl) => {
-          if (pl.owedTo === prevId) pl.owedTo = 'host';
-        });
-        this.state.trades.forEach((tr) => {
-          if (tr.fromId === prevId) tr.fromId = 'host';
-          if (tr.toId === prevId) tr.toId = 'host';
-        });
-        if (this.state.auction) {
-          if (this.state.auction.sellerId === prevId) this.state.auction.sellerId = 'host';
-          if (this.state.auction.highBidderId === prevId) this.state.auction.highBidderId = 'host';
-        }
-
-        this.addHistory(me.color, `⚡ Host disconnected — ${this.esc(me.name)} is now the Host`);
+      if (this.mySessionToken) {
+        const me = this.state.players.find((p) => p.sessionToken === this.mySessionToken);
+        if (me) this.localPeerId = me.id;
       }
-
-      // If current turn belonged to a bankrupt/departed player, advance turn cleanly
+      // If it was the absent host's turn and they haven't rolled yet, advance turn so the game continues smoothly
       const activeNow = this.getActivePlayer();
-      if (activeNow && activeNow.bankrupt && this.state.started && !this.state.gameOver) {
-        const alive = this.state.players.filter((p) => !p.bankrupt);
-        if (alive.length === 1) {
-          this.state.gameOver = true;
-          this.state.winnerName = alive[0].name;
-          this.addHistory(alive[0].color, `🏆 ${this.esc(alive[0].name)} won the game!`);
-        } else if (alive.length > 1) {
-          this.state.hasRolled = false;
-          this.state.doublesCount = 0;
-          const total = this.state.players.length;
-          for (let i = 1; i <= total; i++) {
-            const nextIdx = (this.state.turnIndex + i) % total;
-            if (!this.state.players[nextIdx].bankrupt) {
-              this.state.turnIndex = nextIdx;
-              break;
-            }
+      if (activeNow && activeNow.id === 'host' && !activeNow.isBot && !this.state.hasRolled && this.state.started && !this.state.gameOver) {
+        const total = this.state.players.length;
+        for (let i = 1; i <= total; i++) {
+          const nextIdx = (this.state.turnIndex + i) % total;
+          if (!this.state.players[nextIdx].bankrupt && this.state.players[nextIdx].id !== 'host') {
+            this.state.turnIndex = nextIdx;
+            this.state.hasRolled = false;
+            this.state.doublesCount = 0;
+            break;
           }
         }
       }
-
+      this.addHistory('#38bdf8', '⚡ Host connection dropped — game continuing automatically');
       this.broadcastState();
       if (this.state.started && !this.state.gameOver) {
         this.checkBotTurn();
@@ -2349,7 +2306,7 @@ class MonopolyGame {
     roster.innerHTML = '';
     this.state.players.forEach((p) => {
       const li = document.createElement('li');
-      const canKick = window.net.isHost && p.id !== 'host';
+      const canKick = Boolean(window.net?.isHost && p.id !== 'host' && p.id !== this.localPeerId);
       li.innerHTML = `
         <span><span style="color:${p.color}">●</span> <strong>${this.esc(p.name)}</strong></span>
         <span style="display:flex;align-items:center;gap:8px;">
@@ -2385,7 +2342,17 @@ class MonopolyGame {
     }
   }
 
+  ensureGraphicsHealthy() {
+    if (!this.renderer3d) return;
+    const ctxLost = Boolean(this.renderer3d.renderer?.getContext?.()?.isContextLost?.());
+    const missingMeshes = !Array.isArray(this.renderer3d.tileMeshes) || this.renderer3d.tileMeshes.length === 0;
+    if (ctxLost || missingMeshes) {
+      this.renderer3d.reloadGraphics(true);
+    }
+  }
+
   renderAll() {
+    this.ensureGraphicsHealthy();
     this.renderer3d.updatePropertyVisuals(
       this.state.properties,
       this.state.players,
@@ -2455,8 +2422,8 @@ class MonopolyGame {
                 : `<button class="monopoly-cyan-mini" data-trade="${this.esc(p.id)}" ${p.bankrupt ? 'disabled' : ''}>Trade</button>`
             }
             ${
-              window.net.isHost && p.id !== 'host'
-                ? `<button class="monopoly-dark-btn" data-kick-hud="${this.esc(p.id)}" title="Remove player from game" style="padding:2px 6px;font-size:0.68rem;color:#fca5a5;">✕</button>`
+              window.net?.isHost && p.id !== 'host' && p.id !== this.localPeerId
+                ? `<button class="monopoly-dark-btn" data-kick-hud="${this.esc(p.id)}" title="Kick player" style="padding:2px 6px;font-size:0.68rem;color:#fca5a5;">Kick</button>`
                 : ''
             }
           </div>
@@ -3023,7 +2990,7 @@ class MonopolyGame {
     }
 
     this.ownAuctionDraft = {
-      selectedTileIds: [owned[0].id],
+      selectedTileIds: [],
       resetTime: 6,
       startPrice: 0
     };
@@ -3059,7 +3026,7 @@ class MonopolyGame {
       `;
       card.onclick = () => {
         if (selectedSet.has(tile.id)) {
-          if (selectedSet.size > 1) selectedSet.delete(tile.id);
+          selectedSet.delete(tile.id);
         } else {
           selectedSet.add(tile.id);
         }
@@ -3076,6 +3043,12 @@ class MonopolyGame {
     const slider = document.getElementById('own-auc-price-slider');
     slider.value = this.ownAuctionDraft.startPrice;
     document.getElementById('own-auc-price-lbl').textContent = this.fmtCash(this.ownAuctionDraft.startPrice);
+    const conductBtn = document.getElementById('btn-conduct-own-auc');
+    if (conductBtn) {
+      const hasSel = Array.isArray(this.ownAuctionDraft.selectedTileIds) && this.ownAuctionDraft.selectedTileIds.length > 0;
+      conductBtn.disabled = !hasSel;
+      conductBtn.title = hasSel ? '' : 'Select at least one property to auction';
+    }
   }
 
   openBuyModal(tile) {

@@ -495,12 +495,12 @@ class NetworkManager {
   startHostFailoverMonitor() {
     if (this.failoverTimer) clearInterval(this.failoverTimer);
     this.failoverTimer = setInterval(() => {
-      if (this.isHost || !this.serverAvailable || !this.roomId || this.failoverInFlight) return;
+      if (this.isHost || !this.roomId || this.failoverInFlight) return;
       const st = window.game?.state;
       if (!st || !st.started || st.gameOver) return;
 
       const silentMs = Date.now() - this.lastHostHeardAt;
-      if (silentMs < 9500) return;
+      if (silentMs < 3200) return;
 
       const myToken = window.game?.mySessionToken;
       if (!myToken) return;
@@ -511,50 +511,59 @@ class NetworkManager {
       const myRank = eligible.findIndex((p) => p.sessionToken === myToken);
       if (myRank === -1) return;
 
-      // Deterministic staggered failover backoff by seat rank (0 -> 9.5s, 1 -> 11.3s, 2 -> 13.1s)
-      const requiredSilence = 9500 + myRank * 1800;
+      // Fast staggered failover by seat rank (0 -> 3.2s, 1 -> 4.4s, 2 -> 5.6s)
+      const requiredSilence = 3200 + myRank * 1200;
       if (silentMs < requiredSilence) return;
 
       this.attemptHostFailover(myToken);
-    }, 1500);
+    }, 900);
   }
 
   async attemptHostFailover(mySessionToken) {
-    if (this.isHost || this.failoverInFlight || !this.serverAvailable || !this.roomId) return;
+    if (this.isHost || this.failoverInFlight || !this.roomId) return;
     this.failoverInFlight = true;
     try {
-      const res = await fetch('/room-state', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          mode: 'claim_host',
-          roomId: this.roomId,
-          newHostToken: this.hostToken,
-          claimantSessionToken: mySessionToken
-        })
-      });
-      if (!res.ok) {
-        // Another peer claimed host or host woke back up
-        this.lastHostHeardAt = Date.now();
-        return;
-      }
-      const data = await res.json();
-      if (data?.ok && data?.claimed) {
-        this.isHost = true;
-        this.lastHostHeardAt = Date.now();
+      let promotedPlayerId = null;
+      let serverState = null;
+
+      if (this.serverAvailable) {
+        const res = await fetch('/room-state', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            mode: 'claim_host',
+            roomId: this.roomId,
+            newHostToken: this.hostToken,
+            claimantSessionToken: mySessionToken
+          })
+        });
+        if (!res.ok) {
+          this.lastHostHeardAt = Date.now();
+          return;
+        }
+        const data = await res.json();
+        if (!data?.ok || !data?.claimed) return;
+        promotedPlayerId = data.promotedPlayerId || null;
+        serverState = data.room?.state || null;
         if (data.room?.version) {
           this.serverVersion = Number(data.room.version) || this.serverVersion;
         }
-        try {
-          localStorage.setItem('monopoly_active_host_room', this.roomId);
-        } catch (_) {}
+      }
 
-        this.updateStatus(`Host Migrated to You (${this.roomId}) — Live`);
+      this.isHost = true;
+      this.hostConn = null;
+      this.lastHostHeardAt = Date.now();
+      try {
+        localStorage.setItem('monopoly_active_host_room', this.roomId);
+      } catch (_) {}
+
+      this.updateStatus(`Host Migrated to You (${this.roomId}) — Live`);
+      if (this.serverAvailable) {
         this.startServerSyncLoop();
+      }
 
-        if (typeof this.onHostMigrated === 'function') {
-          this.onHostMigrated(data.promotedPlayerId || null, data.room?.state || null);
-        }
+      if (typeof this.onHostMigrated === 'function') {
+        this.onHostMigrated(promotedPlayerId, serverState);
       }
     } catch (_) {
     } finally {
@@ -695,6 +704,10 @@ class NetworkManager {
 
     conn.on('close', () => {
       this.connections.delete(conn.peer);
+      if (!this.isHost && conn === this.hostConn) {
+        this.hostConn = null;
+        this.lastHostHeardAt = Math.min(this.lastHostHeardAt, Date.now() - 3500);
+      }
       this.updateStatus(
         this.serverAvailable
           ? `Cloud Room (${this.roomId}) — Live`
