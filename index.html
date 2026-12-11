@@ -128,7 +128,7 @@
 
   <!-- Bottom-Right: Trades (0) & History Panel (Collapsible, Default Normal Size) -->
   <aside id="feed-panel" class="hud-bottom-right">
-    <div class="ping-bar"><span id="ping-ms">181</span> ms Version 1.4.00</div>
+    <div class="ping-bar"><span id="ping-ms">181</span> ms Version 2.0.0</div>
     <div class="feed-col-tabs">
       <button type="button" class="feed-tab active" data-feed="trades">Trades (<span id="trade-count-lbl">0</span>)</button>
       <button type="button" class="feed-tab" data-feed="history">History</button>
@@ -452,6 +452,25 @@
         <p class="muted" style="font-size:0.8rem;line-height:1.45;">
           <strong>Controls:</strong> Pinch with two fingers (or scroll wheel) to zoom anywhere • 1-finger drag (or left-drag) rotates • 2-finger pan (or right-drag) moves • Double-tap/click any tile to focus.
         </p>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 8: Explicit Bankruptcy Confirmation Dialog -->
+  <div id="modal-confirm-bankrupt" class="monopoly-overlay hidden">
+    <div class="monopoly-compact-window" style="max-width:340px;">
+      <div class="modal-bar">
+        <strong style="color:#f87171;">⚠️ Confirm Bankruptcy</strong>
+        <button type="button" class="trade-close-x static" id="btn-cancel-bankrupt-x">✕</button>
+      </div>
+      <div class="buy-body" style="gap:12px;">
+        <p id="bankrupt-confirm-text" style="margin:0;font-size:0.84rem;line-height:1.45;color:#e2e8f0;">
+          Are you sure you want to declare bankruptcy? All of your cash and properties will return to the bank and you will be eliminated from this round.
+        </p>
+        <div style="display:flex;gap:8px;justify-content:flex-end;">
+          <button type="button" id="btn-cancel-bankrupt" class="monopoly-dark-btn" style="flex:1;justify-content:center;">Cancel</button>
+          <button type="button" id="btn-confirm-bankrupt" class="monopoly-cyan-btn" style="flex:1;justify-content:center;background:#dc2626;border-color:#ef4444;">Yes, Bankrupt</button>
+        </div>
       </div>
     </div>
   </div>

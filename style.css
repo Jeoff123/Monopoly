@@ -1418,16 +1418,17 @@ body {
   left: max(8px, env(safe-area-inset-left));
   right: max(8px, env(safe-area-inset-right));
   flex-direction: row;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 5px 8px;
   background: rgba(20, 24, 34, 0.88);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 10px;
   padding: 5px 8px;
-  padding-right: 84px; /* Reserve space on right for Fullscreen & Settings icons */
+  padding-right: 78px; /* Reserve space on top-right for Fullscreen & Settings icons */
 }
 
 .brand-row {
@@ -1446,11 +1447,10 @@ body {
 
 .cam-bar {
   display: flex;
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  scrollbar-width: none;
+  flex-wrap: wrap;
   gap: 4px;
   align-items: center;
+  min-width: 0;
 }
 
 .cam-bar::-webkit-scrollbar {
@@ -1498,7 +1498,7 @@ body {
 
 /* 2. HORIZONTAL SCROLLABLE PLAYER STRIP BELOW HEADER (Keeps center 3D board 100% open!) */
 .hud-top-right {
-  top: calc(max(6px, env(safe-area-inset-top)) + 44px);
+  top: calc(max(6px, env(safe-area-inset-top)) + 74px);
   left: max(8px, env(safe-area-inset-left));
   right: max(8px, env(safe-area-inset-right));
   width: auto;
@@ -1830,13 +1830,16 @@ body {
 
 /* Unified Mobile View Applied Across All Devices */
 .turn-status-banner {
-  bottom: calc(max(10px, env(safe-area-inset-bottom)) + 168px);
-  left: max(8px, env(safe-area-inset-left));
-  width: calc(52vw - 12px);
-  max-width: 195px;
-  padding: 6px 9px;
-  font-size: 0.70rem;
-  border-radius: 7px;
+  top: calc(max(6px, env(safe-area-inset-top)) + 144px);
+  bottom: auto;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  padding: 5px 12px;
+  font-size: 0.72rem;
+  border-radius: 999px;
+  pointer-events: none;
 }
 
 

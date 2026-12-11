@@ -4,7 +4,7 @@ window.LOCAL_HOST_SENDER = Symbol('LOCAL_HOST_SENDER');
 class NetworkManager {
   constructor() {
     this.peer = null;
-    this.roomId = this.generateCode();
+    this.roomId = this.loadSavedHostRoomCode() || this.generateCode();
     this.tabClientId = this.loadOrCreateClientId();
     this.hostToken = this.loadOrCreateHostToken();
     this.isHost = true;
@@ -13,6 +13,9 @@ class NetworkManager {
     this.pollTimer = null;
     this.pushInFlight = false;
     this.queuedStatePush = null;
+    this.seenActionIds = new Set();
+    this.seenActionOrder = [];
+    this.inflightDbRowIds = new Set();
     this.connections = new Map();
     this.hostConn = null;
     this.pendingJoinRoom = null;
@@ -22,6 +25,31 @@ class NetworkManager {
     this.onPeerConnected = null;
     this.onPeerOpen = null;
     this.onStatusChange = null;
+  }
+
+  loadSavedHostRoomCode() {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('u') || params.get('room')) return null;
+      const direct = localStorage.getItem('monopoly_active_host_room');
+      if (direct && direct.trim()) return direct.trim().toUpperCase();
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith('monopoly_host_state_')) {
+          const candidate = k.replace('monopoly_host_state_', '').trim().toUpperCase();
+          const raw = localStorage.getItem(k);
+          if (raw && candidate) {
+            const parsed = JSON.parse(raw);
+            const st = parsed?.state || parsed;
+            if (st && st.started && !st.gameOver) {
+              localStorage.setItem('monopoly_active_host_room', candidate);
+              return candidate;
+            }
+          }
+        }
+      }
+    } catch (_) {}
+    return null;
   }
 
   generateCode() {
@@ -234,23 +262,72 @@ class NetworkManager {
     }
   }
 
+  generateActionId() {
+    return `act-${this.getClientSenderId()}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  }
+
+  markAndCheckDuplicateAction(actionId) {
+    if (!actionId || typeof actionId !== 'string') return false;
+    if (this.seenActionIds.has(actionId)) return true;
+    this.seenActionIds.add(actionId);
+    this.seenActionOrder.push(actionId);
+    if (this.seenActionOrder.length > 600) {
+      const oldest = this.seenActionOrder.shift();
+      if (oldest) this.seenActionIds.delete(oldest);
+    }
+    return false;
+  }
+
+  dispatchIncomingAction(action, senderId) {
+    if (!this.isHost || !action || typeof action !== 'object' || !action.type) return;
+    if (action.actionId && this.markAndCheckDuplicateAction(action.actionId)) {
+      return;
+    }
+    if (this.onActionReceived) {
+      this.onActionReceived(action, senderId);
+    }
+  }
+
   startServerSyncLoop() {
     if (this.pollTimer) clearInterval(this.pollTimer);
     this.pollTimer = setInterval(async () => {
       if (!this.serverAvailable || !this.roomId) return;
 
       if (this.isHost) {
-        // Host polls unprocessed guest actions from Supabase queue
+        // Host polls unprocessed guest actions from Supabase queue and acknowledges ONLY after executing & saving state
         try {
           const url = `/api/room/action?roomId=${encodeURIComponent(this.roomId)}&hostToken=${encodeURIComponent(this.hostToken)}`;
           const res = await fetch(url, { cache: 'no-store' });
           if (!res.ok) return;
           const data = await res.json();
-          if (data?.ok && Array.isArray(data.actions)) {
+          if (data?.ok && Array.isArray(data.actions) && data.actions.length > 0) {
+            const confirmedRowIds = [];
             for (const row of data.actions) {
-              if (row && row.action && row.sender_id && this.onActionReceived) {
-                this.onActionReceived(row.action, row.sender_id);
+              if (!row || !row.id || this.inflightDbRowIds.has(row.id)) continue;
+              this.inflightDbRowIds.add(row.id);
+              try {
+                if (row.action && row.sender_id) {
+                  this.dispatchIncomingAction(row.action, row.sender_id);
+                }
+                confirmedRowIds.push(row.id);
+              } finally {
+                this.inflightDbRowIds.delete(row.id);
               }
+            }
+            if (confirmedRowIds.length > 0) {
+              if (window.game?.state) {
+                await this.pushStateToServer(window.game.state);
+              }
+              await fetch('/api/room/action', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  mode: 'ack',
+                  roomId: this.roomId,
+                  hostToken: this.hostToken,
+                  actionIds: confirmedRowIds
+                })
+              }).catch(() => {});
             }
           }
         } catch (_) {}
@@ -379,7 +456,7 @@ class NetworkManager {
       if (this.onStateReceived) this.onStateReceived(msg.payload);
     } else if (msg.type === 'CLIENT_ACTION' && this.isHost) {
       if (!senderId) return;
-      if (this.onActionReceived) this.onActionReceived(msg.payload, senderId);
+      this.dispatchIncomingAction(msg.payload, senderId);
     }
   }
 
@@ -399,14 +476,19 @@ class NetworkManager {
   }
 
   sendAction(actionObj) {
+    if (!actionObj || typeof actionObj !== 'object') return;
     if (this.isHost) {
       if (this.onActionReceived) this.onActionReceived(actionObj, window.LOCAL_HOST_SENDER);
       return;
     }
 
+    const stampedAction = actionObj.actionId
+      ? actionObj
+      : { ...actionObj, actionId: this.generateActionId() };
+
     const senderId = this.getClientSenderId();
     if (this.serverAvailable && this.roomId) {
-      const sessionToken = actionObj?.sessionToken || window.game?.mySessionToken || null;
+      const sessionToken = stampedAction?.sessionToken || window.game?.mySessionToken || null;
       fetch('/api/room/action', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -414,15 +496,15 @@ class NetworkManager {
           roomId: this.roomId,
           senderId,
           sessionToken,
-          action: actionObj
+          action: stampedAction
         })
       }).catch(() => {});
     }
 
     if (this.hostConn && this.hostConn.open) {
-      this.hostConn.send({ type: 'CLIENT_ACTION', payload: actionObj });
+      this.hostConn.send({ type: 'CLIENT_ACTION', payload: stampedAction });
     } else if (this.bc) {
-      this.bc.postMessage({ type: 'CLIENT_ACTION', payload: actionObj, senderId });
+      this.bc.postMessage({ type: 'CLIENT_ACTION', payload: stampedAction, senderId });
     }
   }
 

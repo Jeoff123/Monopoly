@@ -405,6 +405,9 @@ class MonopolyGame {
       document.getElementById('peer-status-text').textContent = txt;
       document.getElementById('host-room-id').value = window.net.roomId;
       document.getElementById('hud-room-code').textContent = window.net.roomId;
+      if (window.net.isHost && this.state?.started && !this.state?.gameOver) {
+        this.saveHostSnapshot();
+      }
     };
 
     window.net.onPeerOpen = (id) => {
@@ -2293,24 +2296,10 @@ class MonopolyGame {
 
     panel.querySelectorAll('[data-bankrupt]').forEach((b) => {
       b.onclick = () => {
-        if (b.dataset.armed === '1') {
-          window.net.sendAction({
-            type: 'BANKRUPT',
-            playerId: b.dataset.bankrupt,
-            sessionToken: this.mySessionToken || null
-          });
-        } else {
-          b.dataset.armed = '1';
-          b.textContent = 'Confirm?';
-          b.style.background = '#dc2626';
-          setTimeout(() => {
-            if (b.isConnected) {
-              b.dataset.armed = '';
-              b.textContent = 'Bankrupt';
-              b.style.background = '';
-            }
-          }, 3000);
-        }
+        const targetPid = b.dataset.bankrupt;
+        const targetPlayer = this.state.players.find((pl) => pl.id === targetPid);
+        if (!targetPlayer || targetPlayer.bankrupt || this.state.isMoving) return;
+        this.openConfirmBankruptModal(targetPlayer);
       };
     });
 
@@ -2424,11 +2413,6 @@ class MonopolyGame {
     document.getElementById('act-buy-now')?.addEventListener('click', () => {
       if (this.state.pendingBuyTile !== null) {
         window.net.sendAction({ type: 'BUY_PROPERTY', playerId: ctrl.id, tileId: this.state.pendingBuyTile });
-      }
-    });
-    document.getElementById('act-auction-roll')?.addEventListener('click', () => {
-      if (this.state.pendingBuyTile !== null) {
-        window.net.sendAction({ type: 'START_AUCTION', playerId: ctrl.id, tileId: this.state.pendingBuyTile });
       }
     });
     document.getElementById('act-roll')?.addEventListener('click', () => {
@@ -2555,6 +2539,34 @@ class MonopolyGame {
         pList.appendChild(div);
       });
     }
+
+    modal.classList.remove('hidden');
+  }
+
+  openConfirmBankruptModal(player) {
+    const modal = document.getElementById('modal-confirm-bankrupt');
+    const txtEl = document.getElementById('bankrupt-confirm-text');
+    const confirmBtn = document.getElementById('btn-confirm-bankrupt');
+    const cancelBtn = document.getElementById('btn-cancel-bankrupt');
+    const closeX = document.getElementById('btn-cancel-bankrupt-x');
+    if (!modal || !confirmBtn) return;
+
+    if (txtEl) {
+      txtEl.textContent = `Declare bankruptcy for ${player.name}? All of your money and properties will return to the bank and you will be out of the round.`;
+    }
+
+    const closeModal = () => modal.classList.add('hidden');
+    if (cancelBtn) cancelBtn.onclick = closeModal;
+    if (closeX) closeX.onclick = closeModal;
+
+    confirmBtn.onclick = () => {
+      closeModal();
+      window.net.sendAction({
+        type: 'BANKRUPT',
+        playerId: player.id,
+        sessionToken: this.mySessionToken || null
+      });
+    };
 
     modal.classList.remove('hidden');
   }
