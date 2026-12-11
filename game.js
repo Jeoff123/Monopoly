@@ -723,6 +723,24 @@ class MonopolyGame {
     // Remote connections are bound directly to their authoritative `senderId` (conn.peer / tabClientId),
     // while local host actions require the unforgeable `LOCAL_HOST_SENDER` Symbol.
     const actorId = senderId === window.LOCAL_HOST_SENDER ? action.playerId : senderId;
+
+    // Allow any player (even if already bankrupted!) to exit/leave the room cleanly
+    if (action.type === 'LEAVE_PLAYER') {
+      let leavingPlayer = null;
+      if (senderId === window.LOCAL_HOST_SENDER && action.playerId) {
+        leavingPlayer = this.state.players.find((p) => p.id === action.playerId);
+      } else {
+        const tok = typeof action.sessionToken === 'string' ? action.sessionToken : null;
+        leavingPlayer =
+          (tok && this.state.players.find((p) => p.sessionToken === tok && !p.isBot)) ||
+          this.state.players.find((p) => p.id === senderId && !p.isBot);
+      }
+      if (leavingPlayer && leavingPlayer.id !== 'host') {
+        this.removePlayerFromMatch(leavingPlayer.id, 'exited the game');
+      }
+      return;
+    }
+
     if (!this.isAuthorizedSender(senderId, actorId)) return;
     const actor = this.state.players.find((p) => p.id === actorId);
     if (!actor || actor.bankrupt || actor.isBot) return;
@@ -849,15 +867,11 @@ class MonopolyGame {
   getControlledPlayer() {
     if (!window.net.isHost) {
       const myPlayer = this.state.players.find((p) => p.sessionToken === this.mySessionToken);
-      if (myPlayer && myPlayer.bankrupt) {
-        this.clearBankruptedPlayerStorage(cleanRoom, false);
-        return false;
-      }
       if (myPlayer) {
         this.localPeerId = myPlayer.id;
-      } else {
-        this.localPeerId = window.net.getClientSenderId();
+        return myPlayer;
       }
+      this.localPeerId = window.net.getClientSenderId();
     }
     const active = this.getActivePlayer();
     if (active && !active.isBot && (active.id === this.localPeerId || String(active.id).startsWith('local-'))) {
@@ -1899,6 +1913,11 @@ class MonopolyGame {
   // Real Monopoly Bankruptcy: Clears active move timers & auctions cleanly,
   // transfers remaining cash, Pardon cards & properties to the creditor, and checks for match victory!
   removePlayerByHost(targetPlayerId) {
+    if (!window.net?.isHost) return;
+    this.removePlayerFromMatch(targetPlayerId, 'was removed from the room by the host');
+  }
+
+  removePlayerFromMatch(targetPlayerId, reasonText = 'was removed from the room by the host') {
     if (!window.net?.isHost || !targetPlayerId || targetPlayerId === 'host') return;
     const idx = this.state.players.findIndex((p) => p.id === targetPlayerId);
     if (idx === -1) return;
@@ -1948,7 +1967,7 @@ class MonopolyGame {
       this.state.turnIndex = 0;
     }
 
-    this.addHistory(target.color, `${this.esc(target.name)} was removed from the room by the host`);
+    this.addHistory(target.color, `${this.esc(target.name)} ${this.esc(reasonText)}`);
 
     if (this.state.started && !this.state.gameOver) {
       const alive = this.state.players.filter((p) => !p.bankrupt);
@@ -2564,6 +2583,71 @@ class MonopolyGame {
     modal.classList.remove('hidden');
   }
 
+  openConfirmExitModal() {
+    const modal = document.getElementById('modal-confirm-exit');
+    const txtEl = document.getElementById('exit-confirm-text');
+    const confirmBtn = document.getElementById('btn-confirm-exit');
+    const cancelBtn = document.getElementById('btn-cancel-exit');
+    const closeX = document.getElementById('btn-cancel-exit-x');
+    if (!modal || !confirmBtn) return;
+
+    const ctrl = this.getControlledPlayer();
+    const isHost = Boolean(window.net?.isHost);
+    if (txtEl) {
+      if (isHost) {
+        txtEl.textContent = 'Exit this game as Host? This will end the current room session and return you to a new lobby.';
+      } else if (ctrl?.bankrupt) {
+        txtEl.textContent = `You are currently bankrupted. Exit the game now and return to the main lobby?`;
+      } else {
+        txtEl.textContent = `Exit the game now? Your properties will return to the bank and you will leave this match.`;
+      }
+    }
+
+    const closeModal = () => modal.classList.add('hidden');
+    if (cancelBtn) cancelBtn.onclick = closeModal;
+    if (closeX) closeX.onclick = closeModal;
+
+    confirmBtn.onclick = async () => {
+      closeModal();
+      await this.exitGameNow();
+    };
+
+    modal.classList.remove('hidden');
+  }
+
+  async exitGameNow() {
+    const roomCode = String(window.net?.roomId || '').trim().toUpperCase();
+    const ctrl = this.getControlledPlayer();
+
+    if (window.net?.isHost) {
+      // Host exiting: mark gameOver so connected guests are notified, clear local & Supabase room data, and reload fresh lobby
+      this.state.gameOver = true;
+      this.state.isMoving = false;
+      this.clearHostSnapshot();
+      try {
+        window.net.broadcast?.({ type: 'STATE_SYNC', payload: this.state });
+        await window.net.clearServerRoomData?.(roomCode);
+      } catch (_) {}
+      window.location.href = `${window.location.origin}${window.location.pathname}`;
+      return;
+    }
+
+    // Guest exiting (works whether bankrupted or active): notify host to remove player and clear local room session
+    const leavingId = ctrl?.id || this.localPeerId;
+    try {
+      window.net.sendAction({
+        type: 'LEAVE_PLAYER',
+        playerId: leavingId,
+        sessionToken: this.mySessionToken || null
+      });
+    } catch (_) {}
+
+    this.clearBankruptedPlayerStorage(roomCode, false);
+    setTimeout(() => {
+      window.location.href = `${window.location.origin}${window.location.pathname}`;
+    }, 220);
+  }
+
   openConfirmBankruptModal(player) {
     const modal = document.getElementById('modal-confirm-bankrupt');
     const txtEl = document.getElementById('bankrupt-confirm-text');
@@ -3150,6 +3234,7 @@ class MonopolyGame {
     document.getElementById('btn-close-own-auc-pill').onclick = closeOwnAuc;
 
     document.getElementById('btn-lobby-open').onclick = () => document.getElementById('modal-lobby').classList.remove('hidden');
+    document.getElementById('btn-exit-game')?.addEventListener('click', () => this.openConfirmExitModal());
 
     document.getElementById('input-player-name').oninput = () => this.updateLocalProfile();
     document.getElementById('btn-add-bot').onclick = () => this.addBotPlayer();

@@ -47,6 +47,9 @@
       <button id="btn-lobby-open" class="monopoly-dark-btn room-pill" title="Multiplayer Room & Bots">
         <span>🌐</span> <span id="hud-room-code">ZRHSTN</span>
       </button>
+      <button id="btn-exit-game" class="monopoly-dark-btn exit-game-btn" title="Exit Game (works even if bankrupted)">
+        <span>🚪</span> <span>Exit</span>
+      </button>
     </div>
   </header>
 
@@ -470,6 +473,25 @@
         <div style="display:flex;gap:8px;justify-content:flex-end;">
           <button type="button" id="btn-cancel-bankrupt" class="monopoly-dark-btn" style="flex:1;justify-content:center;">Cancel</button>
           <button type="button" id="btn-confirm-bankrupt" class="monopoly-cyan-btn" style="flex:1;justify-content:center;background:#dc2626;border-color:#ef4444;">Yes, Bankrupt</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 9: Exit Game Confirmation Dialog -->
+  <div id="modal-confirm-exit" class="monopoly-overlay hidden">
+    <div class="monopoly-compact-window" style="max-width:340px;">
+      <div class="modal-bar">
+        <strong style="color:#fca5a5;">🚪 Exit Game</strong>
+        <button type="button" class="trade-close-x static" id="btn-cancel-exit-x">✕</button>
+      </div>
+      <div class="buy-body" style="gap:12px;">
+        <p id="exit-confirm-text" style="margin:0;font-size:0.84rem;line-height:1.45;color:#e2e8f0;">
+          Exit this match? Your player will leave the game and return you to a fresh room.
+        </p>
+        <div style="display:flex;gap:8px;justify-content:flex-end;">
+          <button type="button" id="btn-cancel-exit" class="monopoly-dark-btn" style="flex:1;justify-content:center;">Stay</button>
+          <button type="button" id="btn-confirm-exit" class="monopoly-cyan-btn" style="flex:1;justify-content:center;background:#dc2626;border-color:#ef4444;">Yes, Exit</button>
         </div>
       </div>
     </div>
