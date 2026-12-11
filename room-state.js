@@ -1,10 +1,27 @@
 import { createClient } from '@supabase/supabase-js';
 
+function normalizeSupabaseKey(raw) {
+  let k = String(raw || '').trim().replace(/^['"]+|['"]+$/g, '');
+  if (k.startsWith('EyJ')) k = 'e' + k.slice(1);
+  return k;
+}
+
 function getSupabase() {
-  const url = process.env.SUPABASE_URL;
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY;
-  if (!url || !key) return null;
-  return createClient(url, key, { auth: { persistSession: false } });
+  const url = (process.env.SUPABASE_URL || '').trim().replace(/^['"]+|['"]+$/g, '');
+  const serviceKey = normalizeSupabaseKey(process.env.SUPABASE_SERVICE_ROLE_KEY);
+  const anonKey = normalizeSupabaseKey(
+    process.env.SUPABASE_ANON_KEY ||
+    process.env.SUPABASE_PUBLISHABLE_KEY ||
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+    ''
+  );
+  const key = serviceKey || anonKey;
+  if (!/^https?:\/\/.+/i.test(url) || !key) return null;
+  try {
+    return createClient(url, key, { auth: { persistSession: false } });
+  } catch {
+    return null;
+  }
 }
 
 export default async function handler(req, res) {
@@ -69,6 +86,56 @@ export default async function handler(req, res) {
       return res.status(200).json({ ok: true, purgedRooms: purgedCount });
     }
 
+    if (req.method === 'POST' && req.body?.mode === 'transfer_host') {
+      const cleanRoom = String(req.body?.roomId || '').trim().toUpperCase();
+      const cleanHostToken = String(req.body?.hostToken || '').slice(0, 64);
+      const targetSessionToken = String(req.body?.targetSessionToken || '').slice(0, 64);
+      const nextState = req.body?.state;
+      if (!cleanRoom || !cleanHostToken || !targetSessionToken || !nextState || typeof nextState !== 'object') {
+        return res.status(400).json({ error: 'Invalid transfer_host payload' });
+      }
+
+      const { data: existing, error: fetchErr } = await supabase
+        .from('monopoly_rooms')
+        .select('host_token, version')
+        .eq('room_id', cleanRoom)
+        .maybeSingle();
+
+      if (fetchErr) return res.status(500).json({ error: fetchErr.message });
+      if (!existing) return res.status(404).json({ error: 'ROOM_NOT_FOUND' });
+      if (existing.host_token !== cleanHostToken) {
+        return res.status(403).json({ error: 'UNAUTHORIZED_HOST' });
+      }
+
+      const nextVersion = Number(existing.version || 0) + 1;
+      const status = nextState.gameOver ? 'finished' : nextState.started ? 'active' : 'lobby';
+      const handoffToken = `HANDOFF:${targetSessionToken}`.slice(0, 64);
+
+      const { data: updated, error: updErr } = await supabase
+        .from('monopoly_rooms')
+        .update({
+          host_token: handoffToken,
+          status,
+          version: nextVersion,
+          state: nextState,
+          updated_at: new Date().toISOString()
+        })
+        .eq('room_id', cleanRoom)
+        .eq('host_token', cleanHostToken)
+        .select('room_id, status, version, updated_at')
+        .maybeSingle();
+
+      if (updErr) return res.status(500).json({ error: updErr.message });
+      if (!updated) return res.status(409).json({ error: 'TRANSFER_RACE_LOST' });
+
+      return res.status(200).json({
+        ok: true,
+        transferred: true,
+        version: updated.version,
+        status: updated.status
+      });
+    }
+
     if (req.method === 'POST' && req.body?.mode === 'claim_host') {
       const cleanRoom = String(req.body?.roomId || '').trim().toUpperCase();
       const newHostToken = String(req.body?.newHostToken || '').slice(0, 64);
@@ -93,7 +160,17 @@ export default async function handler(req, res) {
 
       const lastBeatMs = room.updated_at ? Date.parse(room.updated_at) : 0;
       const silentMs = Date.now() - lastBeatMs;
-      if (lastBeatMs > 0 && silentMs < 8500) {
+      const isHandoff = typeof room.host_token === 'string' && room.host_token.startsWith('HANDOFF:');
+      const handoffTarget = isHandoff ? room.host_token.slice('HANDOFF:'.length) : '';
+
+      if (isHandoff) {
+        if (handoffTarget !== claimantSessionToken && silentMs < 3500) {
+          return res.status(409).json({
+            error: 'HOST_STILL_ACTIVE',
+            silentMs
+          });
+        }
+      } else if (lastBeatMs > 0 && silentMs < 8500) {
         return res.status(409).json({
           error: 'HOST_STILL_ACTIVE',
           silentMs

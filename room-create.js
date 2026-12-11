@@ -2,11 +2,28 @@ import { createClient } from '@supabase/supabase-js';
 
 const STALE_GAME_TTL_MS = 10 * 60 * 60 * 1000; // 10 hours
 
+function normalizeSupabaseKey(raw) {
+  let k = String(raw || '').trim().replace(/^['"]+|['"]+$/g, '');
+  if (k.startsWith('EyJ')) k = 'e' + k.slice(1);
+  return k;
+}
+
 function getSupabase() {
-  const url = process.env.SUPABASE_URL;
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY;
-  if (!url || !key) return null;
-  return createClient(url, key, { auth: { persistSession: false } });
+  const url = (process.env.SUPABASE_URL || '').trim().replace(/^['"]+|['"]+$/g, '');
+  const serviceKey = normalizeSupabaseKey(process.env.SUPABASE_SERVICE_ROLE_KEY);
+  const anonKey = normalizeSupabaseKey(
+    process.env.SUPABASE_ANON_KEY ||
+    process.env.SUPABASE_PUBLISHABLE_KEY ||
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+    ''
+  );
+  const key = serviceKey || anonKey;
+  if (!/^https?:\/\/.+/i.test(url) || !key) return null;
+  try {
+    return createClient(url, key, { auth: { persistSession: false } });
+  } catch {
+    return null;
+  }
 }
 
 async function purgeStaleRooms(supabase, currentRoomId = '') {

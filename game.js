@@ -37,6 +37,8 @@ class MonopolyGame {
       started: false,
       gameOver: false,
       winnerName: null,
+      hostPlayerId: 'host',
+      pendingHostSessionToken: null,
       players: [
         {
           id: 'host',
@@ -78,22 +80,14 @@ class MonopolyGame {
       }
     };
 
-    try {
-      this.bindUI();
-    } catch (e) {
-      console.error('bindUI error:', e);
-    }
-    try {
-      this.setupNetwork();
-    } catch (e) {
-      console.error('setupNetwork error:', e);
-    }
-    try {
-      this.renderLobby();
-      this.renderAll();
-    } catch (e) {
-      console.error('initial render error:', e);
-    }
+    this.bindUI();
+    this.setupNetwork();
+    this.renderLobby();
+    this.renderAll();
+  }
+
+  getHostPlayerId() {
+    return this.state?.hostPlayerId || 'host';
   }
 
   getRoomStorageKey(prefix, roomCode) {
@@ -103,11 +97,30 @@ class MonopolyGame {
 
   loadOrCreateSessionToken(roomCode) {
     try {
-      const key = this.getRoomStorageKey('monopoly_session', roomCode);
-      let tok = localStorage.getItem(key);
+      const cleanRoom = String(roomCode || window.net?.roomId || 'DEFAULT').trim().toUpperCase();
+      const tabKey = this.getRoomStorageKey('monopoly_tab_session', cleanRoom);
+      let tok = sessionStorage.getItem(tabKey);
       if (!tok) {
-        tok = 'tok-' + Math.random().toString(36).slice(2, 12);
-        localStorage.setItem(key, tok);
+        const lsKey = this.getRoomStorageKey('monopoly_session', cleanRoom);
+        const saved = localStorage.getItem(lsKey);
+        const lockTs = saved ? Number(localStorage.getItem(`monopoly_session_lock_${saved}`) || 0) : 0;
+        if (saved && Date.now() - lockTs > 5000) {
+          tok = saved;
+        } else {
+          tok = 'tok-' + Math.random().toString(36).slice(2, 12);
+        }
+        sessionStorage.setItem(tabKey, tok);
+      }
+      localStorage.setItem(this.getRoomStorageKey('monopoly_session', cleanRoom), tok);
+      localStorage.setItem(`monopoly_session_lock_${tok}`, String(Date.now()));
+      if (!this._sessionLockTimer) {
+        this._sessionLockTimer = setInterval(() => {
+          try {
+            if (this.mySessionToken) {
+              localStorage.setItem(`monopoly_session_lock_${this.mySessionToken}`, String(Date.now()));
+            }
+          } catch (_) {}
+        }, 2000);
       }
       return tok;
     } catch (_) {
@@ -117,7 +130,7 @@ class MonopolyGame {
 
   saveHostSnapshot() {
     if (!window.net?.isHost || !this.state.started || this.state.gameOver) return;
-    const hostPlayer = this.state.players.find((p) => p.id === 'host');
+    const hostPlayer = this.state.players.find((p) => p.id === this.getHostPlayerId());
     if (hostPlayer && hostPlayer.bankrupt) return;
     try {
       const roomCode = String(window.net.roomId || '').trim().toUpperCase();
@@ -233,10 +246,16 @@ class MonopolyGame {
     this.clearGuestSnapshot(cleanRoom);
     try {
       if (cleanRoom) {
-        localStorage.removeItem(this.getRoomStorageKey('monopoly_session', cleanRoom));
+        const lsKey = this.getRoomStorageKey('monopoly_session', cleanRoom);
+        const tabKey = this.getRoomStorageKey('monopoly_tab_session', cleanRoom);
+        const tok = sessionStorage.getItem(tabKey) || localStorage.getItem(lsKey);
+        if (tok) localStorage.removeItem(`monopoly_session_lock_${tok}`);
+        sessionStorage.removeItem(tabKey);
+        localStorage.removeItem(lsKey);
       }
       if (includeHostRoom) {
         localStorage.removeItem('monopoly_active_host_room');
+        localStorage.removeItem('monopoly_host_token_lock');
         if (this.state.gameOver && cleanRoom) {
           localStorage.removeItem(this.getRoomStorageKey('monopoly_host_state', cleanRoom));
         }
@@ -528,30 +547,46 @@ class MonopolyGame {
       this.handleRemoteAction(action, senderId);
     };
 
-    window.net.onHostMigrated = (_promotedPlayerId, cloudState) => {
+    window.net.onHostMigrated = (promotedPlayerId, cloudState) => {
       if (cloudState && Array.isArray(cloudState.players)) {
         this.state = cloudState;
       }
       this.state.isMoving = false;
+      const prevHostId = this.getHostPlayerId();
+      const wasExplicitHandoff = Boolean(this.state.pendingHostSessionToken);
+      this.state.pendingHostSessionToken = null;
+
+      let me = null;
       if (this.mySessionToken) {
-        const me = this.state.players.find((p) => p.sessionToken === this.mySessionToken);
+        me = this.state.players.find((p) => p.sessionToken === this.mySessionToken);
         if (me) this.localPeerId = me.id;
       }
-      // If it was the absent host's turn and they haven't rolled yet, advance turn so the game continues smoothly
-      const activeNow = this.getActivePlayer();
-      if (activeNow && activeNow.id === 'host' && !activeNow.isBot && !this.state.hasRolled && this.state.started && !this.state.gameOver) {
-        const total = this.state.players.length;
-        for (let i = 1; i <= total; i++) {
-          const nextIdx = (this.state.turnIndex + i) % total;
-          if (!this.state.players[nextIdx].bankrupt && this.state.players[nextIdx].id !== 'host') {
-            this.state.turnIndex = nextIdx;
-            this.state.hasRolled = false;
-            this.state.doublesCount = 0;
-            break;
+      const nextHostId = me?.id || promotedPlayerId || this.localPeerId;
+      this.state.hostPlayerId = nextHostId;
+
+      if (!wasExplicitHandoff && prevHostId && prevHostId !== nextHostId) {
+        const absentHost = this.state.players.find((p) => p.id === prevHostId);
+        if (absentHost && !absentHost.bankrupt && !absentHost.isBot) {
+          absentHost.isBot = true;
+          absentHost.sessionToken = null;
+          if (!String(absentHost.name || '').endsWith(' (Bot)')) {
+            absentHost.name = `${absentHost.name} (Bot)`;
           }
+          this.addHistory(
+            '#38bdf8',
+            `⚡ ${this.esc(absentHost.name)} took over for disconnected host — ${this.esc(me?.name || 'Guest')} is now Host`
+          );
+        } else {
+          this.addHistory('#38bdf8', `⚡ Host migrated to ${this.esc(me?.name || 'Guest')} — game continuing`);
         }
+      } else {
+        this.addHistory('#38bdf8', `⚡ ${this.esc(me?.name || 'Guest')} is now Host — game continuing`);
       }
-      this.addHistory('#38bdf8', '⚡ Host connection dropped — game continuing automatically');
+
+      if (this.state.auction) {
+        this.ensureClientAuctionTicker();
+        this.startAuctionTicker();
+      }
       this.broadcastState();
       if (this.state.started && !this.state.gameOver) {
         this.checkBotTurn();
@@ -559,15 +594,6 @@ class MonopolyGame {
     };
 
     try {
-      const roomCodeNow = String(window.net?.roomId || '').trim().toUpperCase();
-      if (roomCodeNow) {
-        const hudRoom = document.getElementById('hud-room-code');
-        const hostRoom = document.getElementById('host-room-id');
-        const peerStatus = document.getElementById('peer-status-text');
-        if (hudRoom) hudRoom.textContent = roomCodeNow;
-        if (hostRoom) hostRoom.value = roomCodeNow;
-        if (peerStatus) peerStatus.textContent = `P2P Room Ready (${roomCodeNow}) — Local & Multi-Tab ready`;
-      }
       const savedName = localStorage.getItem('monopoly_player_name');
       const nameInput = document.getElementById('input-player-name');
       if (savedName && nameInput && !nameInput.value) {
@@ -611,6 +637,21 @@ class MonopolyGame {
             this.state = srv.room.state;
             this.ensureUniquePlayerColors();
             const myPlayer = this.state.players.find((p) => p.sessionToken === this.mySessionToken);
+            if (srv.role === 'host') {
+              window.net.isHost = true;
+              if (myPlayer) this.localPeerId = myPlayer.id;
+              this.state.hostPlayerId = myPlayer?.id || this.localPeerId;
+              window.net.startServerSyncLoop();
+              window.net.updateStatus(`Host Resumed (${cleanUrlRoom}) — Live`);
+              if (this.state.started && !this.state.gameOver) {
+                this.saveHostSnapshot();
+                this.showReloadResumePrompt('host', cleanUrlRoom);
+                this.checkBotTurn();
+              }
+              this.renderLobby();
+              this.renderAll();
+              return;
+            }
             if (myPlayer && !myPlayer.bankrupt) {
               this.localPeerId = myPlayer.id;
               if (this.state.started && !this.state.gameOver) {
@@ -633,12 +674,7 @@ class MonopolyGame {
             const localHistLen = Array.isArray(this.state?.history) ? this.state.history.length : 0;
             const srvHistLen = Array.isArray(srvState.history) ? srvState.history.length : 0;
             if (!this.state.started || srvHistLen >= localHistLen) {
-              window.net.isHost = true;
               srvState.isMoving = false;
-              srvState.auction = null;
-              srvState.auctionQueue = [];
-              document.getElementById('modal-auction')?.classList.add('hidden');
-              document.getElementById('modal-own-auction')?.classList.add('hidden');
               this.state = srvState;
               this.ensureUniquePlayerColors();
               this._lastSeenRollEventId = this.state.rollEventId || 0;
@@ -699,10 +735,12 @@ class MonopolyGame {
   isAuthorizedSender(senderId, claimedPlayerId) {
     if (!claimedPlayerId) return false;
     if (senderId === window.LOCAL_HOST_SENDER) {
-      if (window.net?.everyPlayerIsHost) {
-        return !String(claimedPlayerId).startsWith('bot-');
-      }
-      return claimedPlayerId === 'host' || String(claimedPlayerId).startsWith('local-');
+      return (
+        claimedPlayerId === this.getHostPlayerId() ||
+        claimedPlayerId === 'host' ||
+        claimedPlayerId === this.localPeerId ||
+        String(claimedPlayerId).startsWith('local-')
+      );
     }
     if (typeof senderId !== 'string') return false;
     if (senderId === 'host' || senderId.startsWith('local-') || senderId.startsWith('bot-')) {
@@ -723,9 +761,10 @@ class MonopolyGame {
       // Resume full player session (cash, owned properties, houses, jail status, position) on reload/re-entry!
       if (!this.state.gameOver) {
         const reqName = this.sanitizeName(action.name, '');
+        const hostId = this.getHostPlayerId();
         const existingPlayer =
           (safeToken && this.state.players.find((p) => p.sessionToken === safeToken && !p.isBot)) ||
-          (this.state.started && reqName && this.state.players.find((p) => !p.isBot && p.id !== 'host' && p.name.toLowerCase() === reqName.toLowerCase()));
+          (this.state.started && reqName && this.state.players.find((p) => !p.isBot && p.id !== hostId && p.name.toLowerCase() === reqName.toLowerCase()));
 
         if (existingPlayer && !existingPlayer.bankrupt) {
           const oldId = existingPlayer.id;
@@ -800,7 +839,7 @@ class MonopolyGame {
           (tok && this.state.players.find((p) => p.sessionToken === tok && !p.isBot)) ||
           this.state.players.find((p) => p.id === senderId && !p.isBot);
       }
-      if (leavingPlayer && leavingPlayer.id !== 'host') {
+      if (leavingPlayer && leavingPlayer.id !== this.getHostPlayerId()) {
         this.removePlayerFromMatch(leavingPlayer.id, 'exited the game');
       }
       return;
@@ -890,7 +929,12 @@ class MonopolyGame {
       case 'BANKRUPT': {
         let targetBankruptId = actorId;
         if (senderId === window.LOCAL_HOST_SENDER && action.playerId) {
-          if (action.playerId === 'host' || String(action.playerId).startsWith('local-')) {
+          if (
+            action.playerId === this.getHostPlayerId() ||
+            action.playerId === 'host' ||
+            action.playerId === this.localPeerId ||
+            String(action.playerId).startsWith('local-')
+          ) {
             targetBankruptId = action.playerId;
           }
         } else if (action.sessionToken) {
@@ -907,7 +951,7 @@ class MonopolyGame {
     this.ensureUniquePlayerColors();
     this.renderLobby();
     this.renderAll();
-    if (window.net.isHost || window.net.everyPlayerIsHost) {
+    if (window.net.isHost) {
       if (this.state.gameOver) {
         this.clearHostSnapshot();
         window.net.syncState(this.state);
@@ -971,11 +1015,7 @@ class MonopolyGame {
   }
 
   startGame() {
-    if (!window.net) return;
-    window.net.isHost = true;
-    if (!window.net.roomId || String(window.net.roomId).trim().length < 4) {
-      window.net.roomId = window.net.generateCode();
-    }
+    if (!window.net.isHost) return;
     if (this.state.players.length < 2) {
       this.addBotPlayer('Romeo');
       this.addBotPlayer('Binith');
@@ -1093,8 +1133,8 @@ class MonopolyGame {
     this.addHistory(player.color, `${this.esc(player.name)} rolled ${d1} & ${d2}`);
     this.broadcastState();
 
-    // Wait for the 3D dice roll animation to complete (~760ms) before moving the pawn
-    const DICE_SETTLE_MS = 760;
+    // Wait for the 3D dice roll animation to complete (~520ms) before moving the pawn
+    const DICE_SETTLE_MS = 520;
     setTimeout(() => {
       if (player.bankrupt || this.state.gameOver) {
         this.state.isMoving = false;
@@ -1663,11 +1703,15 @@ class MonopolyGame {
     this.ensureClientAuctionTicker();
     this.renderAuctionModal();
     this.broadcastState();
+    this.startAuctionTicker();
+  }
 
+  startAuctionTicker() {
+    if (!window.net?.isHost || !this.state.auction) return;
     if (this.auctionInterval) clearInterval(this.auctionInterval);
     this.auctionInterval = setInterval(() => {
       const auc = this.state.auction;
-      if (!auc) {
+      if (!auc || !window.net?.isHost) {
         clearInterval(this.auctionInterval);
         this.auctionInterval = null;
         return;
@@ -2034,8 +2078,10 @@ class MonopolyGame {
     this.removePlayerFromMatch(targetPlayerId, 'was removed from the room by the host');
   }
 
-  removePlayerFromMatch(targetPlayerId, reasonText = 'was removed from the room by the host') {
-    if (!window.net?.isHost || !targetPlayerId || targetPlayerId === 'host') return;
+  removePlayerFromMatch(targetPlayerId, reasonText = 'was removed from the room by the host', options = {}) {
+    const { allowHost = false, skipBroadcast = false } = options;
+    if (!window.net?.isHost || !targetPlayerId) return;
+    if (!allowHost && targetPlayerId === this.getHostPlayerId()) return;
     const idx = this.state.players.findIndex((p) => p.id === targetPlayerId);
     if (idx === -1) return;
 
@@ -2095,7 +2141,7 @@ class MonopolyGame {
         this.state.pendingBuyTile = null;
         window.sfx.cash();
         this.addHistory(alive[0].color, `🏆 ${this.esc(alive[0].name)} won the game!`);
-        this.broadcastState();
+        if (!skipBroadcast) this.broadcastState();
         return;
       }
       if (wasActiveTurn) {
@@ -2112,9 +2158,11 @@ class MonopolyGame {
       }
     }
 
-    this.broadcastState();
-    if (this.state.started && !this.state.gameOver) {
-      this.checkBotTurn();
+    if (!skipBroadcast) {
+      this.broadcastState();
+      if (this.state.started && !this.state.gameOver) {
+        this.checkBotTurn();
+      }
     }
   }
 
@@ -2155,7 +2203,7 @@ class MonopolyGame {
     player.owedTo = null;
     player.pardonCards = 0;
 
-    if (player.id === 'host') {
+    if (player.id === this.getHostPlayerId()) {
       this.clearBankruptedPlayerStorage(window.net?.roomId, true);
     } else if (player.id === this.localPeerId) {
       this.clearBankruptedPlayerStorage(window.net?.roomId, false);
@@ -2258,18 +2306,48 @@ class MonopolyGame {
     const active = this.getActivePlayer();
     if (!active || !active.isBot || active.bankrupt) return;
 
-    setTimeout(() => {
-      if (active.bankrupt || this.state.gameOver) return;
+    if (this._botTurnTimeout) clearTimeout(this._botTurnTimeout);
+    if (this._botWaitInterval) clearInterval(this._botWaitInterval);
+    this._botPendingBuyScheduled = false;
+
+    this._botTurnTimeout = setTimeout(() => {
+      this._botTurnTimeout = null;
+      if (!window.net.isHost || active.bankrupt || this.state.gameOver) return;
+      if (this.getActivePlayer()?.id !== active.id) return;
+
       if (active.inJail && active.pardonCards > 0) this.payJailBailout(active.id, true);
       else if (active.inJail && active.cash > 250) this.payJailBailout(active.id, false);
 
-      if (!this.state.hasRolled && !this.state.isMoving) {
+      if (!this.state.hasRolled && !this.state.isMoving && this.state.pendingBuyTile === null && !this.state.auction) {
         this.executeRoll(active.id);
       }
 
-      const waitAndFinish = setInterval(() => {
+      this._botWaitInterval = setInterval(() => {
+        if (!window.net.isHost || active.bankrupt || this.state.gameOver || this.getActivePlayer()?.id !== active.id) {
+          clearInterval(this._botWaitInterval);
+          this._botWaitInterval = null;
+          return;
+        }
+        if (this.state.pendingBuyTile !== null && !this.state.isMoving && !this._botPendingBuyScheduled) {
+          this._botPendingBuyScheduled = true;
+          const tileId = this.state.pendingBuyTile;
+          const tile = window.BOARD_TILES[tileId];
+          setTimeout(() => {
+            this._botPendingBuyScheduled = false;
+            if (!window.net.isHost || active.bankrupt || this.state.gameOver) return;
+            if (this.state.pendingBuyTile === tileId) {
+              if (tile && active.cash >= tile.price + 100) {
+                this.buyProperty(active.id, tileId);
+              } else {
+                this.state.pendingBuyTile = null;
+                this.broadcastState();
+              }
+            }
+          }, 500);
+        }
         if (this.state.isMoving || this.state.auction || this.state.pendingBuyTile !== null) return;
-        clearInterval(waitAndFinish);
+        clearInterval(this._botWaitInterval);
+        this._botWaitInterval = null;
         if (active.bankrupt || this.state.gameOver) return;
 
         // Build houses evenly if holding a monopoly
@@ -2304,15 +2382,6 @@ class MonopolyGame {
 
   // UI Rendering (XSS-safe textContent / escaped strings everywhere)
   renderLobby() {
-    if (window.net && (!window.net.roomId || String(window.net.roomId).trim().length < 4)) {
-      window.net.roomId = window.net.generateCode();
-    }
-    const activeRoomCode = String(window.net?.roomId || 'ROOM01').trim().toUpperCase();
-    const hudCodeEl = document.getElementById('hud-room-code');
-    const hostCodeEl = document.getElementById('host-room-id');
-    if (hudCodeEl) hudCodeEl.textContent = activeRoomCode;
-    if (hostCodeEl) hostCodeEl.value = activeRoomCode;
-
     const picker = document.getElementById('ring-picker');
     const me = this.state.players.find((p) => p.id === this.localPeerId);
     if (me) {
@@ -2346,13 +2415,14 @@ class MonopolyGame {
 
     const roster = document.getElementById('lobby-roster');
     roster.innerHTML = '';
+    const hostId = this.getHostPlayerId();
     this.state.players.forEach((p) => {
       const li = document.createElement('li');
-      const canKick = Boolean(window.net?.isHost && p.id !== 'host' && p.id !== this.localPeerId);
+      const canKick = Boolean(window.net?.isHost && p.id !== hostId && p.id !== this.localPeerId);
       li.innerHTML = `
         <span><span style="color:${p.color}">●</span> <strong>${this.esc(p.name)}</strong></span>
         <span style="display:flex;align-items:center;gap:8px;">
-          <span class="muted">${p.isBot ? 'Bot' : p.id === 'host' ? 'Host' : 'User'}</span>
+          <span class="muted">${p.isBot ? 'Bot' : p.id === hostId ? 'Host' : 'User'}</span>
           ${canKick ? `<button type="button" class="monopoly-dark-btn" data-kick-player="${this.esc(p.id)}" title="Remove player" style="padding:2px 7px;font-size:0.7rem;color:#fca5a5;">✕</button>` : ''}
         </span>
       `;
@@ -2432,7 +2502,7 @@ class MonopolyGame {
       waitPill.classList.remove('hidden');
       this.renderMatchSummaryModal(false);
     } else if (!this.state.started && lobbyHidden) {
-      const hostPlayer = this.state.players.find((p) => p.id === 'host');
+      const hostPlayer = this.state.players.find((p) => p.id === this.getHostPlayerId());
       document.getElementById('waiting-host-text').textContent = hostPlayer
         ? `In ${hostPlayer.name}'s lobby (${this.state.players.length}/6) — waiting for host to start...`
         : 'Joined lobby — waiting for host to start the game...';
@@ -2446,12 +2516,13 @@ class MonopolyGame {
     const panel = document.getElementById('players-panel');
     panel.innerHTML = '';
     const active = this.getActivePlayer();
+    const hostId = this.getHostPlayerId();
 
     this.state.players.forEach((p) => {
       const row = document.createElement('div');
       row.className = 'monopoly-player-row';
       const isMe = p.id === this.localPeerId || String(p.id).startsWith('local-');
-      const roleTxt = p.isBot ? 'Bot' : p.id === 'host' ? 'Owner' : 'User';
+      const roleTxt = p.isBot ? 'Bot' : p.id === hostId ? 'Owner' : 'User';
 
       row.innerHTML = `
         <div class="p-left-controls">
@@ -2464,7 +2535,7 @@ class MonopolyGame {
                 : `<button class="monopoly-cyan-mini" data-trade="${this.esc(p.id)}" ${p.bankrupt ? 'disabled' : ''}>Trade</button>`
             }
             ${
-              window.net?.isHost && p.id !== 'host' && p.id !== this.localPeerId
+              window.net?.isHost && p.id !== hostId && p.id !== this.localPeerId
                 ? `<button class="monopoly-dark-btn" data-kick-hud="${this.esc(p.id)}" title="Kick player" style="padding:2px 6px;font-size:0.68rem;color:#fca5a5;">Kick</button>`
                 : ''
             }
@@ -2933,9 +3004,14 @@ class MonopolyGame {
 
     const ctrl = this.getControlledPlayer();
     const isHost = Boolean(window.net?.isHost);
+    const hasOtherHumans = this.state.players.some(
+      (p) => p.id !== this.localPeerId && !p.isBot && !p.bankrupt && !String(p.id).startsWith('local-') && p.sessionToken
+    );
     if (txtEl) {
-      if (isHost) {
-        txtEl.textContent = 'Exit this game as Host? This will end the current room session and return you to a new lobby.';
+      if (isHost && hasOtherHumans) {
+        txtEl.textContent = 'Exit the game? Host control will automatically pass to another player and the match will continue for everyone else.';
+      } else if (isHost) {
+        txtEl.textContent = 'Exit this game as Host? No other online players remain, so the room will close and return you to a new lobby.';
       } else if (ctrl?.bankrupt) {
         txtEl.textContent = `You are currently bankrupted. Exit the game now and return to the main lobby?`;
       } else {
@@ -2960,10 +3036,63 @@ class MonopolyGame {
     const ctrl = this.getControlledPlayer();
 
     if (window.net?.isHost) {
-      // Host exiting: mark gameOver so connected guests are notified, clear local & Supabase room data, and reload fresh lobby
+      const hostId = this.getHostPlayerId();
+      const otherHumans = this.state.players.filter(
+        (p) => p.id !== hostId && p.id !== this.localPeerId && !p.isBot && !p.bankrupt && !String(p.id).startsWith('local-') && p.sessionToken
+      );
+
+      if (otherHumans.length > 0) {
+        const nextHost = otherHumans[0];
+        if (this.moveTimer) {
+          clearInterval(this.moveTimer);
+          this.moveTimer = null;
+        }
+        if (this.auctionInterval) {
+          clearInterval(this.auctionInterval);
+          this.auctionInterval = null;
+        }
+        if (this._botTurnTimeout) clearTimeout(this._botTurnTimeout);
+        if (this._botWaitInterval) clearInterval(this._botWaitInterval);
+        this.state.isMoving = false;
+
+        const remainingNonBankrupt = this.state.players.filter(
+          (p) => p.id !== hostId && p.id !== this.localPeerId && !p.bankrupt
+        );
+
+        if (!this.state.started || remainingNonBankrupt.length >= 2) {
+          this.removePlayerFromMatch(hostId, 'left the game', { allowHost: true, skipBroadcast: true });
+        } else {
+          // 2-player match: convert departing host into an AI Bot so the remaining player's game keeps running
+          const hostPlayer = this.state.players.find((p) => p.id === hostId || p.id === this.localPeerId);
+          if (hostPlayer) {
+            hostPlayer.isBot = true;
+            hostPlayer.sessionToken = null;
+            if (!String(hostPlayer.name || '').endsWith(' (Bot)')) {
+              hostPlayer.name = `${hostPlayer.name} (Bot)`;
+            }
+            this.addHistory('#38bdf8', `${this.esc(hostPlayer.name)} took over for departing host`);
+          }
+        }
+
+        this.state.hostPlayerId = nextHost.id;
+        this.state.pendingHostSessionToken = nextHost.sessionToken;
+        this.addHistory('#38bdf8', `⚡ ${this.esc(nextHost.name)} is now Host — game continuing`);
+        this.clearHostSnapshot();
+        this.clearBankruptedPlayerStorage(roomCode, true);
+
+        try {
+          await window.net.handoffHostTo(nextHost.sessionToken, this.state);
+        } catch (_) {}
+
+        window.location.href = `${window.location.origin}${window.location.pathname}`;
+        return;
+      }
+
+      // No other online humans remain: close room cleanly
       this.state.gameOver = true;
       this.state.isMoving = false;
       this.clearHostSnapshot();
+      this.clearBankruptedPlayerStorage(roomCode, true);
       try {
         window.net.broadcast?.({ type: 'STATE_SYNC', payload: this.state });
         await window.net.clearServerRoomData?.(roomCode);
@@ -3583,19 +3712,7 @@ class MonopolyGame {
     document.getElementById('btn-close-own-auc-x').onclick = closeOwnAuc;
     document.getElementById('btn-close-own-auc-pill').onclick = closeOwnAuc;
 
-    const netModeSel = document.getElementById('sel-net-mode');
-    if (netModeSel) {
-      netModeSel.value = window.net.cloudEnabled ? 'cloud' : 'p2p';
-      netModeSel.onchange = async (e) => {
-        const wantCloud = e.target.value === 'cloud';
-        await window.net.setCloudEnabled(wantCloud, this.state);
-        this.renderLobby();
-      };
-    }
-    document.getElementById('btn-lobby-open').onclick = () => {
-      if (netModeSel) netModeSel.value = window.net.cloudEnabled ? 'cloud' : 'p2p';
-      document.getElementById('modal-lobby').classList.remove('hidden');
-    };
+    document.getElementById('btn-lobby-open').onclick = () => document.getElementById('modal-lobby').classList.remove('hidden');
     document.getElementById('btn-end-game-all')?.addEventListener('click', () => this.openConfirmEndAllModal());
     document.getElementById('btn-exit-game')?.addEventListener('click', () => this.openConfirmExitModal());
 

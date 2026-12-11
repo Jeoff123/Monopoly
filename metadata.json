@@ -1,0 +1,6 @@
+{
+  "name": "Monopoly — Serverless Online Board Game",
+  "description": "Classic 3D Monopoly with online multiplayer, AI bots, and optional Supabase room persistence.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

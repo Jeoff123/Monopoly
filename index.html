@@ -4,6 +4,10 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Monopoly — Serverless Online Board Game</title>
+  <meta name="description" content="Classic 3D Monopoly with online multiplayer, AI bots, and optional Supabase room persistence." />
+  <meta property="og:title" content="Monopoly — Serverless Online Board Game" />
+  <meta property="og:description" content="Classic 3D Monopoly with online multiplayer, AI bots, and optional Supabase room persistence." />
+  <meta property="og:type" content="website" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@700&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
@@ -415,14 +419,7 @@
             <input type="text" id="host-room-id" class="monopoly-input mono" readonly value="ZRHSTN" />
             <button id="btn-copy-link" class="monopoly-cyan-btn">Copy Link</button>
           </div>
-          <small id="peer-status-text" class="muted">P2P & Local / Multi-Tab Ready</small>
-          <div style="margin-top:8px;display:flex;align-items:center;justify-content:space-between;gap:8px;background:rgba(255,255,255,0.04);padding:6px 8px;border-radius:6px;border:1px solid var(--border-subtle);">
-            <span style="font-size:0.74rem;font-weight:700;color:#cbd5e1;">Sync Transport:</span>
-            <select id="sel-net-mode" class="monopoly-input" style="width:auto;padding:4px 8px;font-size:0.74rem;">
-              <option value="p2p" selected>P2P Default (Fast / Direct)</option>
-              <option value="cloud">Cloud Sync (Supabase + Realtime)</option>
-            </select>
-          </div>
+          <small id="peer-status-text" class="muted">Initializing P2P WebRTC...</small>
         </div>
 
         <div class="lobby-box">
