@@ -70,6 +70,71 @@ class BoardRenderer3D {
     return isMobileUA || isSmallScreen;
   }
 
+  detectSoftwareWebGL() {
+    try {
+      const gl = this.renderer?.getContext?.();
+      if (!gl) return false;
+      const debugInfo = gl.getExtension('WEBGL_debug_renderer_info');
+      const rendererStr = debugInfo
+        ? gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL)
+        : gl.getParameter(gl.RENDERER);
+      return /SwiftShader|llvmpipe|Software|Microsoft Basic Render/i.test(String(rendererStr || ''));
+    } catch (_) {
+      return false;
+    }
+  }
+
+  getTargetPixelRatio() {
+    if (this._isSoftwareGl) return 1;
+    const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+    return Math.min(dpr, this.isPhoneDevice() ? 2 : 3);
+  }
+
+  getBoardTexScale(kind = 'tile') {
+    if (this._isSoftwareGl) return 1;
+    const maxTex = this.renderer?.capabilities?.maxTextureSize || 2048;
+    const isWebGL2 = Boolean(this.renderer?.capabilities?.isWebGL2);
+    const isPhone = this.isPhoneDevice();
+    if (kind === 'center') {
+      if (isWebGL2 && maxTex >= 4096 && !isPhone) return 3;
+      return maxTex >= 2048 ? 2 : 1;
+    }
+    return isPhone ? 1.5 : 2;
+  }
+
+  configureHighResTexture(tex) {
+    if (!tex) return tex;
+    const maxAniso = this.renderer?.capabilities?.getMaxAnisotropy?.() || 1;
+    tex.anisotropy = maxAniso;
+    const isWebGL2 = Boolean(this.renderer?.capabilities?.isWebGL2);
+    const img = tex.image;
+    const isPOT = img && (img.width & (img.width - 1)) === 0 && (img.height & (img.height - 1)) === 0;
+    if (isWebGL2 || isPOT) {
+      tex.generateMipmaps = true;
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+    } else {
+      tex.generateMipmaps = false;
+      tex.minFilter = THREE.LinearFilter;
+    }
+    tex.magFilter = THREE.LinearFilter;
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  disposeCardAnimMesh(mesh) {
+    if (!mesh) return;
+    this.scene.remove(mesh);
+    try { mesh.geometry?.dispose(); } catch (_) {}
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    const disposed = new Set();
+    mats.forEach((m) => {
+      if (!m || disposed.has(m)) return;
+      disposed.add(m);
+      try { m.map?.dispose(); } catch (_) {}
+      try { m.dispose(); } catch (_) {}
+    });
+  }
+
   initWebGLRenderer() {
     if (this._contextLostWatchdog) {
       clearTimeout(this._contextLostWatchdog);
@@ -90,15 +155,15 @@ class BoardRenderer3D {
       this.renderer = null;
     }
 
-    const isPhone = this.isPhoneDevice();
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !isPhone,
+      antialias: true,
       alpha: false,
       powerPreference: 'high-performance'
     });
+    this._isSoftwareGl = this.detectSoftwareWebGL();
     this.renderer.setClearColor(0x0b0f19, 1);
     this.renderer.setSize(window.innerWidth, window.innerHeight);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    this.renderer.setPixelRatio(this.getTargetPixelRatio());
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.container.appendChild(this.renderer.domElement);
@@ -129,8 +194,10 @@ class BoardRenderer3D {
     const dirLight = new THREE.DirectionalLight(0xffffff, 0.65);
     dirLight.position.set(10, 28, 12);
     dirLight.castShadow = true;
-    dirLight.shadow.mapSize.width = 1024;
-    dirLight.shadow.mapSize.height = 1024;
+    const shadowSize = this._isSoftwareGl ? 1024 : 2048;
+    dirLight.shadow.mapSize.width = shadowSize;
+    dirLight.shadow.mapSize.height = shadowSize;
+    dirLight.shadow.bias = -0.0004;
     const d = 16;
     dirLight.shadow.camera.left = -d;
     dirLight.shadow.camera.right = d;
@@ -180,10 +247,12 @@ class BoardRenderer3D {
   // Classic Pastel Mint-Cream Center Board with Diagonal Red MONOPOLY Banner,
   // Mascot Figure, Blue Community Chest Card Box, and Orange Chance Card Box
   createCenterBoardTexture() {
+    const scale = this.getBoardTexScale('center');
     const c = document.createElement('canvas');
-    c.width = 1024;
-    c.height = 1024;
+    c.width = Math.round(1024 * scale);
+    c.height = Math.round(1024 * scale);
     const ctx = c.getContext('2d');
+    ctx.scale(scale, scale);
 
     // Classic Monopoly mint-cream surface (#cde6d0)
     ctx.fillStyle = '#cde6d0';
@@ -299,8 +368,8 @@ class BoardRenderer3D {
     // Bold White MONOPOLY Wordmark
     ctx.fillStyle = '#ffffff';
     ctx.shadowColor = '#111827';
-    ctx.shadowOffsetX = 4;
-    ctx.shadowOffsetY = 4;
+    ctx.shadowOffsetX = 4 * scale;
+    ctx.shadowOffsetY = 4 * scale;
     ctx.font = '900 84px Inter, Arial Black, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -309,9 +378,7 @@ class BoardRenderer3D {
     ctx.shadowOffsetY = 0;
     ctx.restore();
 
-    const tex = new THREE.CanvasTexture(c);
-    tex.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
-    return tex;
+    return this.configureHighResTexture(new THREE.CanvasTexture(c));
   }
 
   // Draws each of the 4 classic corner tiles accurately
@@ -480,16 +547,16 @@ class BoardRenderer3D {
     // have crisp, un-squished proportions!
     const W = layout.isCorner ? 512 : isSideCol ? 540 : 360;
     const H = layout.isCorner ? 512 : isSideCol ? 365 : 512;
+    const scale = this.getBoardTexScale('tile');
     const canvas = document.createElement('canvas');
-    canvas.width = W;
-    canvas.height = H;
+    canvas.width = Math.round(W * scale);
+    canvas.height = Math.round(H * scale);
     const ctx = canvas.getContext('2d');
+    ctx.scale(scale, scale);
 
     if (layout.isCorner) {
       this.drawCornerCanvas(ctx, tile, W, H);
-      const tex = new THREE.CanvasTexture(canvas);
-      tex.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
-      return tex;
+      return this.configureHighResTexture(new THREE.CanvasTexture(canvas));
     }
 
     // Classic Monopoly mint-cream tile background (#cde6d0), dimmed slate when mortgaged
@@ -757,11 +824,7 @@ class BoardRenderer3D {
       ctx.restore();
     }
 
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
-    tex.minFilter = THREE.LinearMipmapLinearFilter;
-    tex.magFilter = THREE.LinearFilter;
-    return tex;
+    return this.configureHighResTexture(new THREE.CanvasTexture(canvas));
   }
 
   buildBoard() {
@@ -781,6 +844,7 @@ class BoardRenderer3D {
     );
     centerPlane.rotation.x = -Math.PI / 2;
     centerPlane.position.y = 0.375;
+    this.centerPlane = centerPlane;
     this.scene.add(centerPlane);
 
     // 40 Perimeter Tiles (Rectangular side tiles + Square corners)
@@ -1135,10 +1199,12 @@ class BoardRenderer3D {
   }
 
   createDieFaceTexture(num) {
+    const scale = this.getBoardTexScale('dice');
     const c = document.createElement('canvas');
-    c.width = 128;
-    c.height = 128;
+    c.width = Math.round(128 * scale);
+    c.height = Math.round(128 * scale);
     const ctx = c.getContext('2d');
+    ctx.scale(scale, scale);
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, 128, 128);
     ctx.strokeStyle = '#111827';
@@ -1159,10 +1225,11 @@ class BoardRenderer3D {
       ctx.arc(x, y, 11, 0, Math.PI * 2);
       ctx.fill();
     });
-    return new THREE.CanvasTexture(c);
+    return this.configureHighResTexture(new THREE.CanvasTexture(c));
   }
 
   buildCenterCardDecks() {
+    const scale = this.getBoardTexScale('deck');
     const createStack = (isChest) => {
       const group = new THREE.Group();
       const cardW = 2.95;
@@ -1172,9 +1239,10 @@ class BoardRenderer3D {
 
       // Top card face canvas matching the board deck artwork
       const c = document.createElement('canvas');
-      c.width = 512;
-      c.height = 320;
+      c.width = Math.round(512 * scale);
+      c.height = Math.round(320 * scale);
       const ctx = c.getContext('2d');
+      ctx.scale(scale, scale);
       ctx.fillStyle = isChest ? '#3b82f6' : '#f97316';
       ctx.fillRect(0, 0, 512, 320);
       ctx.strokeStyle = '#ffffff';
@@ -1196,8 +1264,7 @@ class BoardRenderer3D {
       }
       ctx.font = '800 28px Georgia, serif';
       ctx.fillText(isChest ? 'COMMUNITY CHEST' : 'CHANCE', 256, 248);
-      const topTex = new THREE.CanvasTexture(c);
-      topTex.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
+      const topTex = this.configureHighResTexture(new THREE.CanvasTexture(c));
 
       const sideMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.55 });
       const topMat = new THREE.MeshStandardMaterial({ map: topTex, roughness: 0.35 });
@@ -1247,12 +1314,14 @@ class BoardRenderer3D {
   }
 
   playCardDrawAnimation(deckType, title, text) {
-    // Remove any existing animated card mesh
+    // Remove and dispose any existing animated card mesh
     if (this.cardAnim && this.cardAnim.mesh) {
-      this.scene.remove(this.cardAnim.mesh);
+      this.disposeCardAnimMesh(this.cardAnim.mesh);
+      this.cardAnim = null;
     }
 
     const isChest = deckType === 'chest';
+    const scale = this.getBoardTexScale('card');
     // Deck origins on the board surface matching the drawn deck slots:
     // Community Chest is top-left (-3.55, 0.42, -3.50); Chance is bottom-right (3.45, 0.42, 3.40)
     const startPos = isChest
@@ -1261,9 +1330,10 @@ class BoardRenderer3D {
 
     // Authentic Printed Card Back (Blue Community Chest illustration or Orange Chance '?')
     const backCanvas = document.createElement('canvas');
-    backCanvas.width = 512;
-    backCanvas.height = 320;
+    backCanvas.width = Math.round(512 * scale);
+    backCanvas.height = Math.round(320 * scale);
     const bctx = backCanvas.getContext('2d');
+    bctx.scale(scale, scale);
     bctx.fillStyle = isChest ? '#2563eb' : '#f97316';
     bctx.fillRect(0, 0, 512, 320);
     bctx.strokeStyle = '#ffffff';
@@ -1285,13 +1355,14 @@ class BoardRenderer3D {
     }
     bctx.font = '800 30px Georgia, serif';
     bctx.fillText(isChest ? 'COMMUNITY CHEST' : 'CHANCE', 256, 250);
-    const backTex = new THREE.CanvasTexture(backCanvas);
+    const backTex = this.configureHighResTexture(new THREE.CanvasTexture(backCanvas));
 
     // Authentic Printed Cream Monopoly Card Front
     const frontCanvas = document.createElement('canvas');
-    frontCanvas.width = 512;
-    frontCanvas.height = 320;
+    frontCanvas.width = Math.round(512 * scale);
+    frontCanvas.height = Math.round(320 * scale);
     const fctx = frontCanvas.getContext('2d');
+    fctx.scale(scale, scale);
     fctx.fillStyle = '#fbf8e8';
     fctx.fillRect(0, 0, 512, 320);
     fctx.strokeStyle = isChest ? '#1d4ed8' : '#c2410c';
@@ -1321,7 +1392,7 @@ class BoardRenderer3D {
     lines.slice(0, 4).forEach((ln, i) => {
       fctx.fillText(ln, 256, 132 + i * 36);
     });
-    const frontTex = new THREE.CanvasTexture(frontCanvas);
+    const frontTex = this.configureHighResTexture(new THREE.CanvasTexture(frontCanvas));
 
     const edgeMat = new THREE.MeshStandardMaterial({ color: 0xffffff });
     const topFrontMat = new THREE.MeshStandardMaterial({ map: frontTex, roughness: 0.35 });
@@ -1449,10 +1520,12 @@ class BoardRenderer3D {
     const isGain = deltaAmount > 0;
     const label = `${isGain ? '+' : '-'}$${Math.abs(Math.round(deltaAmount))}`;
 
+    const scale = this.getBoardTexScale('ui');
     const c = document.createElement('canvas');
-    c.width = 320;
-    c.height = 110;
+    c.width = Math.round(320 * scale);
+    c.height = Math.round(110 * scale);
     const ctx = c.getContext('2d');
+    ctx.scale(scale, scale);
 
     ctx.font = '900 54px Inter, Arial, sans-serif';
     ctx.textAlign = 'center';
@@ -1470,7 +1543,7 @@ class BoardRenderer3D {
     ctx.fillStyle = isGain ? '#4ade80' : '#f87171';
     ctx.fillText(label, 160, 56);
 
-    const tex = new THREE.CanvasTexture(c);
+    const tex = this.configureHighResTexture(new THREE.CanvasTexture(c));
     const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, opacity: 1 });
     const sprite = new THREE.Sprite(mat);
     sprite.position.set(layout.x, 1.35, layout.z);
@@ -1527,11 +1600,20 @@ class BoardRenderer3D {
 
   reloadGraphics(recreateContext = true) {
     if (this.cardAnim && this.cardAnim.mesh) {
-      this.scene.remove(this.cardAnim.mesh);
+      this.disposeCardAnimMesh(this.cardAnim.mesh);
       this.cardAnim = null;
+    }
+    if (this.centerPlane) {
+      this.scene.remove(this.centerPlane);
+      this.centerPlane.geometry?.dispose();
+      this.centerPlane.material?.map?.dispose();
+      this.centerPlane.material?.dispose();
+      this.centerPlane = null;
     }
     if (this._landingGlow) {
       this.scene.remove(this._landingGlow.mesh);
+      this._landingGlow.geo?.dispose();
+      this._landingGlow.mat?.dispose();
       this._landingGlow = null;
     }
     if (Array.isArray(this.floatingPopups)) {
@@ -1575,7 +1657,7 @@ class BoardRenderer3D {
       this.bindControls();
     } else {
       this.renderer.setSize(window.innerWidth, window.innerHeight);
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+      this.renderer.setPixelRatio(this.getTargetPixelRatio());
     }
 
     this.initLights();
@@ -1616,12 +1698,16 @@ class BoardRenderer3D {
       this._turnIndicatorMesh = null;
     }
 
+    const scale = this.getBoardTexScale('ui');
+    const logicalW = 768;
+    const logicalH = 128;
     const c = document.createElement('canvas');
-    c.width = 768;
-    c.height = 128;
+    c.width = Math.round(logicalW * scale);
+    c.height = Math.round(logicalH * scale);
     const ctx = c.getContext('2d');
+    ctx.scale(scale, scale);
 
-    ctx.clearRect(0, 0, c.width, c.height);
+    ctx.clearRect(0, 0, logicalW, logicalH);
 
     // Pill background on board
     ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
@@ -1630,8 +1716,8 @@ class BoardRenderer3D {
     const padX = 14;
     const padY = 12;
     const r = 46;
-    const w = c.width - padX * 2;
-    const h = c.height - padY * 2;
+    const w = logicalW - padX * 2;
+    const h = logicalH - padY * 2;
     ctx.beginPath();
     ctx.roundRect(padX, padY, w, h, r);
     ctx.fill();
@@ -1640,7 +1726,7 @@ class BoardRenderer3D {
     // Colored status dot on left
     ctx.fillStyle = colorHex || '#38bdf8';
     ctx.beginPath();
-    ctx.arc(padX + 44, c.height * 0.5, 16, 0, Math.PI * 2);
+    ctx.arc(padX + 44, logicalH * 0.5, 16, 0, Math.PI * 2);
     ctx.fill();
 
     // Turn label text
@@ -1649,12 +1735,9 @@ class BoardRenderer3D {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     const label = String(text).length > 34 ? String(text).slice(0, 33) + '…' : String(text);
-    ctx.fillText(label, c.width * 0.5 + 18, c.height * 0.5 + 1);
+    ctx.fillText(label, logicalW * 0.5 + 18, logicalH * 0.5 + 1);
 
-    const tex = new THREE.CanvasTexture(c);
-    tex.anisotropy = Math.min(this.renderer?.capabilities?.getMaxAnisotropy?.() || 1, 4);
-    tex.minFilter = THREE.LinearFilter;
-    tex.magFilter = THREE.LinearFilter;
+    const tex = this.configureHighResTexture(new THREE.CanvasTexture(c));
 
     const geo = new THREE.PlaneGeometry(5.6, 0.93);
     const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false });
@@ -1793,6 +1876,7 @@ class BoardRenderer3D {
       window.addEventListener('resize', () => {
         this.camera.aspect = window.innerWidth / window.innerHeight;
         this.camera.updateProjectionMatrix();
+        this.renderer.setPixelRatio(this.getTargetPixelRatio());
         this.renderer.setSize(window.innerWidth, window.innerHeight);
       });
     }
@@ -2087,7 +2171,7 @@ class BoardRenderer3D {
         ca.holdTimer += dt60;
         ca.mesh.position.y = ca.endPos.y + Math.sin(ca.holdTimer * 0.06) * 0.08;
         if (ca.holdTimer > 165) {
-          this.scene.remove(ca.mesh);
+          this.disposeCardAnimMesh(ca.mesh);
           this.cardAnim = null;
         }
       }
