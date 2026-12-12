@@ -511,7 +511,7 @@ function executeRoll(state, playerId, now) {
     state.stats = { turnsPlayed: 0, rentCollected: {}, highestRent: null, propertiesBought: {} };
   }
   state.stats.turnsPlayed = (state.stats.turnsPlayed || 0) + 1;
-  addHistory(player.color, `${esc(player.name)} rolled ${d1} & ${d2}`);
+  addHistory(state, player.color, `${esc(player.name)} rolled ${d1} & ${d2}`);
 
   const startPos = player.pos;
   let moveInfo = { fromPos: startPos, toPos: startPos, steps: 0, passedGo: false };
@@ -521,7 +521,7 @@ function executeRoll(state, playerId, now) {
       player.inJail = false;
       player.jailTurns = 0;
       state.doublesCount = 0;
-      addHistory(player.color, `${esc(player.name)} rolled doubles and left Jail`);
+      addHistory(state, player.color, `${esc(player.name)} rolled doubles and left Jail`);
       moveInfo = advancePlayerPosition(state, player, total, false, now);
     } else {
       player.jailTurns += 1;
@@ -530,7 +530,7 @@ function executeRoll(state, playerId, now) {
         state.bailoutPool += 50;
         player.inJail = false;
         player.jailTurns = 0;
-        addHistory(player.color, `${esc(player.name)} paid $ 50 bailout and moved ${total}`);
+        addHistory(state, player.color, `${esc(player.name)} paid $ 50 bailout and moved ${total}`);
         moveInfo = advancePlayerPosition(state, player, total, false, now);
       } else {
         state.hasRolled = true;
@@ -540,7 +540,7 @@ function executeRoll(state, playerId, now) {
     state.doublesCount += 1;
     if (state.doublesCount >= 3) {
       sendToJail(state, player);
-      addHistory(player.color, `${esc(player.name)} went to Jail (3 doubles)`);
+      addHistory(state, player.color, `${esc(player.name)} went to Jail (3 doubles)`);
     } else {
       moveInfo = advancePlayerPosition(state, player, total, true, now);
     }
@@ -613,7 +613,7 @@ function finalizeAuction(state, now = Date.now()) {
         houses: 0,
         mortgaged: Boolean(existingProp?.mortgaged)
       };
-      addHistory(winner.color, `${esc(winner.name)} won ${formatPropBadge(tile)} in auction for $ ${auc.highBid}`);
+      addHistory(state, winner.color, `${esc(winner.name)} won ${formatPropBadge(tile)} in auction for $ ${auc.highBid}`);
     }
   }
   state.auction = null;
@@ -671,14 +671,14 @@ function declareBankruptcy(state, playerId) {
       delete state.properties[tid];
     }
   });
-  addHistory(player.color, `${esc(player.name)} went bankrupt — money and properties returned to the bank`);
+  addHistory(state, player.color, `${esc(player.name)} went bankrupt — money and properties returned to the bank`);
 
   const alive = state.players.filter((p) => !p.bankrupt);
   if (state.started && alive.length === 1) {
     state.gameOver = true;
     state.winnerName = alive[0].name;
     state.pendingBuyTile = null;
-    addHistory(alive[0].color, `🏆 ${esc(alive[0].name)} won the game!`);
+    addHistory(state, alive[0].color, `🏆 ${esc(alive[0].name)} won the game!`);
     return true;
   }
 
@@ -751,7 +751,7 @@ function removePlayerFromMatch(state, targetPlayerId, reasonText = 'was removed 
     state.turnIndex = 0;
   }
 
-  addHistory(target.color, `${esc(target.name)} ${esc(reasonText)}`);
+  addHistory(state, target.color, `${esc(target.name)} ${esc(reasonText)}`);
 
   if (state.started && !state.gameOver) {
     const alive = state.players.filter((p) => !p.bankrupt);
@@ -759,7 +759,7 @@ function removePlayerFromMatch(state, targetPlayerId, reasonText = 'was removed 
       state.gameOver = true;
       state.winnerName = alive[0].name;
       state.pendingBuyTile = null;
-      addHistory(alive[0].color, `🏆 ${esc(alive[0].name)} won the game!`);
+      addHistory(state, alive[0].color, `🏆 ${esc(alive[0].name)} won the game!`);
       return true;
     }
     if (wasActiveTurn) {
@@ -813,7 +813,7 @@ function runSingleBotStep(state, now = Date.now()) {
       active.jailTurns = 0;
       state.hasRolled = true;
       state.doublesCount = 0;
-      addHistory(active.color, `${esc(active.name)} used a pardon card`);
+      addHistory(state, active.color, `${esc(active.name)} used a pardon card`);
       return true;
     } else if (active.cash > 250) {
       active.cash -= 50;
@@ -822,7 +822,7 @@ function runSingleBotStep(state, now = Date.now()) {
       active.jailTurns = 0;
       state.hasRolled = true;
       state.doublesCount = 0;
-      addHistory(active.color, `${esc(active.name)} bought out of jail for $ 50`);
+      addHistory(state, active.color, `${esc(active.name)} bought out of jail for $ 50`);
       return true;
     }
   }
@@ -838,7 +838,7 @@ function runSingleBotStep(state, now = Date.now()) {
       state.properties[tile.id] = { ownerId: active.id, houses: 0, mortgaged: false };
       if (!state.stats) state.stats = { turnsPlayed: 0, rentCollected: {}, highestRent: null, propertiesBought: {} };
       state.stats.propertiesBought[active.id] = (state.stats.propertiesBought[active.id] || 0) + 1;
-      addHistory(active.color, `${esc(active.name)} bought ${formatPropBadge(tile)} for $ ${tile.price}`);
+      addHistory(state, active.color, `${esc(active.name)} bought ${formatPropBadge(tile)} for $ ${tile.price}`);
     }
     state.pendingBuyTile = null;
     return true;
@@ -853,7 +853,7 @@ function runSingleBotStep(state, now = Date.now()) {
         active.cash -= t.houseCost;
         state.properties[t.id].houses += 1;
         const lbl = state.properties[t.id].houses === 5 ? 'a hotel' : `house #${state.properties[t.id].houses}`;
-        addHistory(active.color, `${esc(active.name)} built ${lbl} on ${formatPropBadge(t)}`);
+        addHistory(state, active.color, `${esc(active.name)} built ${lbl} on ${formatPropBadge(t)}`);
         builtAny = true;
         keepBuilding = true;
       }
@@ -870,7 +870,7 @@ function runSingleBotStep(state, now = Date.now()) {
         prop.houses -= 1;
         active.cash += Math.floor(t.houseCost * 0.5);
         if (active.cash >= 0) active.owedTo = null;
-        addHistory(active.color, `${esc(active.name)} sold a ${wasHotel ? 'hotel' : 'house'} on ${formatPropBadge(t)}`);
+        addHistory(state, active.color, `${esc(active.name)} sold a ${wasHotel ? 'hotel' : 'house'} on ${formatPropBadge(t)}`);
         raised = true;
         if (active.cash >= 0) break;
       }
@@ -882,7 +882,7 @@ function runSingleBotStep(state, now = Date.now()) {
         state.properties[t.id].mortgaged = true;
         active.cash += half;
         if (active.cash >= 0) active.owedTo = null;
-        addHistory(active.color, `${esc(active.name)} mortgaged ${formatPropBadge(t)} for $ ${half}`);
+        addHistory(state, active.color, `${esc(active.name)} mortgaged ${formatPropBadge(t)} for $ ${half}`);
         raised = true;
         if (active.cash >= 0) break;
       }
@@ -1129,6 +1129,7 @@ export function applyServerAction(rawState, { action, senderId, sessionToken, no
     state.endedByHost = true;
     state.winnerName = leader ? leader.name : 'Host';
     addHistory(
+      state,
       leader?.color || '#f59e0b',
       `🛑 Host ended the game for all players — 🏆 ${esc(state.winnerName)} leads ($${Math.max(0, bestWorth)})!`
     );
@@ -1291,7 +1292,7 @@ export function applyServerAction(rawState, { action, senderId, sessionToken, no
         if (!state.stats) state.stats = { turnsPlayed: 0, rentCollected: {}, highestRent: null, propertiesBought: {} };
         state.stats.propertiesBought[actor.id] = (state.stats.propertiesBought[actor.id] || 0) + 1;
         state.pendingBuyTile = null;
-        addHistory(actor.color, `${esc(actor.name)} bought ${formatPropBadge(tile)} for $ ${tile.price}`);
+        addHistory(state, actor.color, `${esc(actor.name)} bought ${formatPropBadge(tile)} for $ ${tile.price}`);
         changed = true;
       }
       break;
@@ -1343,7 +1344,7 @@ export function applyServerAction(rawState, { action, senderId, sessionToken, no
       actor.cash -= tile.houseCost;
       prop.houses += 1;
       const builtLabel = prop.houses === 5 ? 'a hotel' : `house #${prop.houses}`;
-      addHistory(actor.color, `${esc(actor.name)} built ${builtLabel} on ${formatPropBadge(tile)}`);
+      addHistory(state, actor.color, `${esc(actor.name)} built ${builtLabel} on ${formatPropBadge(tile)}`);
       changed = true;
       break;
     }
@@ -1357,7 +1358,7 @@ export function applyServerAction(rawState, { action, senderId, sessionToken, no
       prop.houses -= 1;
       actor.cash += Math.floor(tile.houseCost * 0.5);
       if (actor.cash >= 0) actor.owedTo = null;
-      addHistory(actor.color, `${esc(actor.name)} sold a ${wasHotel ? 'hotel' : 'house'} on ${formatPropBadge(tile)}`);
+      addHistory(state, actor.color, `${esc(actor.name)} sold a ${wasHotel ? 'hotel' : 'house'} on ${formatPropBadge(tile)}`);
       changed = true;
       break;
     }
@@ -1372,13 +1373,13 @@ export function applyServerAction(rawState, { action, senderId, sessionToken, no
         prop.mortgaged = true;
         actor.cash += half;
         if (actor.cash >= 0) actor.owedTo = null;
-        addHistory(actor.color, `${esc(actor.name)} mortgaged ${formatPropBadge(tile)} for $ ${half}`);
+        addHistory(state, actor.color, `${esc(actor.name)} mortgaged ${formatPropBadge(tile)} for $ ${half}`);
       } else {
         const cost = Math.floor(half * 1.1);
         if (actor.cash < cost) break;
         prop.mortgaged = false;
         actor.cash -= cost;
-        addHistory(actor.color, `${esc(actor.name)} unmortgaged ${formatPropBadge(tile)} for $ ${cost}`);
+        addHistory(state, actor.color, `${esc(actor.name)} unmortgaged ${formatPropBadge(tile)} for $ ${cost}`);
       }
       changed = true;
       break;
@@ -1398,7 +1399,7 @@ export function applyServerAction(rawState, { action, senderId, sessionToken, no
       delete state.properties[tileId];
       actor.cash += payout;
       if (actor.cash >= 0) actor.owedTo = null;
-      addHistory(actor.color, `${esc(actor.name)} sold ${wasMortgaged ? 'mortgaged property' : 'property'} ${formatPropBadge(tile)} to bank for $ ${payout}`);
+      addHistory(state, actor.color, `${esc(actor.name)} sold ${wasMortgaged ? 'mortgaged property' : 'property'} ${formatPropBadge(tile)} to bank for $ ${payout}`);
       changed = true;
       break;
     }
@@ -1412,7 +1413,7 @@ export function applyServerAction(rawState, { action, senderId, sessionToken, no
         actor.jailTurns = 0;
         state.hasRolled = true;
         state.doublesCount = 0;
-        addHistory(actor.color, `${esc(actor.name)} used a pardon card (turn ends after actions)`);
+        addHistory(state, actor.color, `${esc(actor.name)} used a pardon card (turn ends after actions)`);
         changed = true;
       } else if (actor.cash >= 50) {
         actor.cash -= 50;
@@ -1421,7 +1422,7 @@ export function applyServerAction(rawState, { action, senderId, sessionToken, no
         actor.jailTurns = 0;
         state.hasRolled = true;
         state.doublesCount = 0;
-        addHistory(actor.color, `${esc(actor.name)} bought out of jail for $ 50 (no roll)`);
+        addHistory(state, actor.color, `${esc(actor.name)} bought out of jail for $ 50 (no roll)`);
         changed = true;
       }
       break;
@@ -1463,6 +1464,7 @@ export function applyServerAction(rawState, { action, senderId, sessionToken, no
 
       state.trades.unshift(trade);
       addHistory(
+        state,
         actor.color,
         `${esc(actor.name)} sent <span style="color:${toP.color}">●</span> ${esc(toP.name)} a trade offer`
       );
@@ -1542,12 +1544,12 @@ function applyTradeResolution(state, responderId, tradeId, accept) {
       tr.reqProps.forEach((tid) => {
         state.properties[tid].ownerId = fromP.id;
       });
-      addHistory(fromP.color, `${esc(fromP.name)} and ${esc(toP.name)} completed a trade`);
+      addHistory(state, fromP.color, `${esc(fromP.name)} and ${esc(toP.name)} completed a trade`);
     } else {
-      addHistory('#94a3b8', `Trade between ${esc(tr.fromName)} and ${esc(tr.toName)} voided (assets changed)`);
+      addHistory(state, '#94a3b8', `Trade between ${esc(tr.fromName)} and ${esc(tr.toName)} voided (assets changed)`);
     }
   } else {
-    addHistory('#94a3b8', `${esc(tr.toName)} declined ${esc(tr.fromName)}'s trade`);
+    addHistory(state, '#94a3b8', `${esc(tr.toName)} declined ${esc(tr.fromName)}'s trade`);
   }
   return true;
 }

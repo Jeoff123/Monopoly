@@ -25,6 +25,12 @@ class NetworkManager {
     this._lastBroadcastState = null;
     this._lastSyncedState = null;
     this._lastFullStateReqAt = 0;
+    this._lastSyncFlushAt = 0;
+    this._coalesceTimer = null;
+    this._coalesceState = null;
+    this._coalesceOptions = null;
+    this.pendingActions = new Map();
+    this.actionRetryTimer = null;
     this.pollTimer = null;
     this.heartbeatTimer = null;
     this.failoverTimer = null;
@@ -487,6 +493,9 @@ class NetworkManager {
         if (actorSender && !this.isReservedId(actorSender)) {
           this.dispatchIncomingAction(payload.action, actorSender);
         }
+      } else if (event === 'ACTION_ACK' && !this.isHost && payload?.actionId) {
+        this.lastHostHeardAt = Date.now();
+        this.acknowledgeAction(payload.actionId);
       } else if (event === 'WEBRTC_SIGNAL' && payload) {
         this.handleWebRtcSignal(payload, senderId);
       } else if (event === 'PING' && this.isHost && payload?.id) {
@@ -852,6 +861,9 @@ class NetworkManager {
   applyIncomingAuctionSync(payload) {
     if (!payload || typeof payload !== 'object' || this.isHost) return;
     this.lastHostHeardAt = Date.now();
+    if (Array.isArray(payload.ackedActionIds)) {
+      this.acknowledgeActionIds(payload.ackedActionIds);
+    }
     const auc = payload.auction;
     if (auc && auc.auctionId) {
       const sameAuc = this._lastAuctionId === auc.auctionId;
@@ -928,6 +940,17 @@ class NetworkManager {
       ch.on('broadcast', { event: 'AUCTION_BID' }, ({ payload }) => {
         if (this.isHost && payload?.action && payload?.senderId) {
           this.dispatchIncomingAction(payload.action, payload.senderId);
+        }
+      });
+
+      ch.on('broadcast', { event: 'ACTION_ACK' }, ({ payload }) => {
+        if (
+          !this.isHost &&
+          payload?.actionId &&
+          (!payload.senderId || payload.senderId === this.getClientSenderId())
+        ) {
+          this.lastHostHeardAt = Date.now();
+          this.acknowledgeAction(payload.actionId);
         }
       });
 
@@ -1352,6 +1375,9 @@ class NetworkManager {
 
   sendFullStateToPeer(peerId = null, fallbackState = null) {
     if (!this.isHost) return;
+    if (this._coalesceState) {
+      this.flushCoalescedSync();
+    }
     const raw = this._lastBroadcastState || fallbackState || window.game?.state;
     if (!raw) return;
 
@@ -1460,6 +1486,9 @@ class NetworkManager {
       this.lastAppliedSyncSeq = seq;
     }
     this._lastSyncedState = this.cloneState(state);
+    if (Array.isArray(state.ackedActionIds)) {
+      this.acknowledgeActionIds(state.ackedActionIds);
+    }
 
     if (this.onStateReceived) {
       this.onStateReceived(state);
@@ -1488,10 +1517,135 @@ class NetworkManager {
     return false;
   }
 
+  sendActionAck(actionId, senderId) {
+    if (!this.isHost || !actionId || !senderId || typeof senderId !== 'string' || this.isReservedId(senderId)) {
+      return;
+    }
+    const ackPayload = { actionId, senderId, hostNow: Date.now() };
+    const lanEntry = this.lanPeers.get(senderId);
+    if (lanEntry?.dc && lanEntry.dc.readyState === 'open') {
+      try {
+        lanEntry.dc.send(JSON.stringify({ type: 'ACTION_ACK', payload: ackPayload }));
+        return;
+      } catch (_) {}
+    }
+    const peerConn = this.connections.get(senderId);
+    if (peerConn && peerConn.open) {
+      try {
+        peerConn.send({ type: 'ACTION_ACK', payload: ackPayload });
+        return;
+      } catch (_) {}
+    }
+    if (this.localRealtimeAvailable && this.roomId) {
+      this.sendSseRelay('ACTION_ACK', ackPayload, senderId);
+    }
+    if (this.rtChannel && this.rtSubscribed) {
+      this.rtChannel.send({
+        type: 'broadcast',
+        event: 'ACTION_ACK',
+        payload: ackPayload
+      }).catch(() => {});
+    }
+    if (this.bc) {
+      this.bc.postMessage({ type: 'ACTION_ACK', payload: ackPayload });
+    }
+  }
+
+  acknowledgeAction(actionId) {
+    if (!actionId || !this.pendingActions.has(actionId)) return;
+    this.pendingActions.delete(actionId);
+    if (this.pendingActions.size === 0 && this.actionRetryTimer) {
+      clearInterval(this.actionRetryTimer);
+      this.actionRetryTimer = null;
+    }
+  }
+
+  acknowledgeActionIds(ids) {
+    if (!Array.isArray(ids) || this.pendingActions.size === 0) return;
+    for (let i = 0; i < ids.length; i++) {
+      this.pendingActions.delete(ids[i]);
+    }
+    if (this.pendingActions.size === 0 && this.actionRetryTimer) {
+      clearInterval(this.actionRetryTimer);
+      this.actionRetryTimer = null;
+    }
+  }
+
+  clearPendingActions() {
+    this.pendingActions.clear();
+    if (this.actionRetryTimer) {
+      clearInterval(this.actionRetryTimer);
+      this.actionRetryTimer = null;
+    }
+  }
+
+  enqueuePendingAction(stampedAction, kind = 'action') {
+    if (this.isHost || !stampedAction?.actionId) return;
+    const now = Date.now();
+    const isBid = kind === 'bid';
+    const initialDelay = isBid ? 350 : 550;
+    this.pendingActions.set(stampedAction.actionId, {
+      action: stampedAction,
+      kind,
+      attempts: 1,
+      createdAt: now,
+      nextRetryAt: now + initialDelay
+    });
+    if (this.pendingActions.size > 40) {
+      const oldestKey = this.pendingActions.keys().next().value;
+      if (oldestKey) this.pendingActions.delete(oldestKey);
+    }
+    this.ensureActionRetryLoop();
+  }
+
+  ensureActionRetryLoop() {
+    if (this.actionRetryTimer || this.pendingActions.size === 0) return;
+    this.actionRetryTimer = setInterval(() => {
+      this.processPendingActionRetries();
+    }, 180);
+  }
+
+  processPendingActionRetries() {
+    if (this.isHost || this.pendingActions.size === 0) {
+      this.clearPendingActions();
+      return;
+    }
+    const now = Date.now();
+    const bidBackoff = [350, 600, 1000, 1500];
+    const actionBackoff = [550, 950, 1500, 2200, 3000];
+
+    this.pendingActions.forEach((entry, actionId) => {
+      const isBid = entry.kind === 'bid';
+      const schedule = isBid ? bidBackoff : actionBackoff;
+      const maxAgeMs = isBid ? 5200 : 10500;
+      if (entry.attempts > schedule.length || now - entry.createdAt > maxAgeMs) {
+        this.pendingActions.delete(actionId);
+        return;
+      }
+      if (now < entry.nextRetryAt) return;
+      this.transmitAction(entry.action, { kind: entry.kind, isRetry: true });
+      const delayMs = schedule[Math.min(entry.attempts, schedule.length - 1)];
+      entry.attempts += 1;
+      entry.nextRetryAt = now + delayMs;
+    });
+
+    if (this.pendingActions.size === 0 && this.actionRetryTimer) {
+      clearInterval(this.actionRetryTimer);
+      this.actionRetryTimer = null;
+    }
+  }
+
   dispatchIncomingAction(action, senderId) {
     if (!this.isHost || !action || typeof action !== 'object' || !action.type) return;
+    const isRemoteSender = typeof senderId === 'string' && !this.isReservedId(senderId);
     if (action.actionId && this.markAndCheckDuplicateAction(action.actionId)) {
+      if (isRemoteSender) {
+        this.sendActionAck(action.actionId, senderId);
+      }
       return;
+    }
+    if (isRemoteSender && action.actionId) {
+      this.sendActionAck(action.actionId, senderId);
     }
     if (this.onActionReceived) {
       this.onActionReceived(action, senderId);
@@ -1682,6 +1836,8 @@ class NetworkManager {
       this.lastAppliedSyncSeq = 0;
       this._lastBroadcastState = null;
       this._lastSyncedState = null;
+      this.cancelCoalescedSync();
+      this.clearPendingActions();
       try {
         localStorage.setItem('monopoly_active_host_room', this.roomId);
         localStorage.setItem('monopoly_host_secret_token', this.hostToken);
@@ -1708,6 +1864,7 @@ class NetworkManager {
 
   async handoffHostTo(targetSessionToken, stateSnapshot) {
     if (!this.isHost || !this.roomId || !targetSessionToken) return false;
+    this.cancelCoalescedSync();
     this.broadcast({
       type: 'HOST_HANDOFF',
       targetSessionToken,
@@ -1821,6 +1978,8 @@ class NetworkManager {
     this._lastBroadcastState = null;
     this._lastSyncedState = null;
     this._lastFullStateReqAt = 0;
+    this.cancelCoalescedSync();
+    this.clearPendingActions();
     this.lastHostHeardAt = Date.now();
     this._sseJoinNotified = false;
     this.closeAllLanConnections();
@@ -1933,6 +2092,9 @@ class NetworkManager {
         this._pendingPings.delete(msg.payload.id);
         this.recordRtt(performance.now() - sentAt);
       }
+    } else if (msg.type === 'ACTION_ACK' && !this.isHost && msg.payload?.actionId) {
+      this.lastHostHeardAt = Date.now();
+      this.acknowledgeAction(msg.payload.actionId);
     } else if (msg.type === 'CLIENT_ACTION' && this.isHost) {
       if (!senderId) return;
       this.dispatchIncomingAction(msg.payload, senderId);
@@ -2039,15 +2201,100 @@ class NetworkManager {
     });
   }
 
+  cancelCoalescedSync() {
+    if (this._coalesceTimer) {
+      clearTimeout(this._coalesceTimer);
+      this._coalesceTimer = null;
+    }
+    this._coalesceState = null;
+    this._coalesceOptions = null;
+  }
+
+  isUrgentStateTransition(prev, next, options = {}) {
+    if (options.forceFull || options.immediate) return true;
+    if (!prev || !next) return true;
+    if (next.gameOver || Boolean(prev.started) !== Boolean(next.started)) return true;
+    if (Boolean(prev.isMoving) !== Boolean(next.isMoving)) return true;
+    if (prev.rollEventId !== next.rollEventId) return true;
+    if (prev.pendingHostSessionToken !== next.pendingHostSessionToken) return true;
+    const prevAuc = prev.auction || null;
+    const nextAuc = next.auction || null;
+    if (Boolean(prevAuc) !== Boolean(nextAuc)) return true;
+    if (prevAuc && nextAuc) {
+      if (prevAuc.auctionId !== nextAuc.auctionId) return true;
+      if (prevAuc.bidSeq !== nextAuc.bidSeq || prevAuc.phase !== nextAuc.phase) return true;
+    }
+    return false;
+  }
+
+  flushCoalescedSync() {
+    if (!this._coalesceState) {
+      this.cancelCoalescedSync();
+      return;
+    }
+    const pendingState = this._coalesceState;
+    const pendingOptions = this._coalesceOptions || {};
+    this.cancelCoalescedSync();
+    this.flushStateSync(pendingState, pendingOptions);
+  }
+
   syncState(stateSnapshot, options = {}) {
     if (!this.isHost || !stateSnapshot) return;
     const now = Date.now();
+    const coalesceWindowMs = 45;
+    const prevRef = this._coalesceState || this._lastBroadcastState;
+    const urgent = this.isUrgentStateTransition(prevRef, stateSnapshot, options);
+    const elapsedSinceFlush = now - this._lastSyncFlushAt;
+
+    // Leading-edge instant flush for single clicks and urgent transitions (dice, movement, auctions, game start/end)
+    if (urgent || (!this._coalesceTimer && elapsedSinceFlush >= coalesceWindowMs)) {
+      const mergedOptions = this._coalesceOptions
+        ? {
+            ...this._coalesceOptions,
+            ...options,
+            forceFull: Boolean(this._coalesceOptions.forceFull || options.forceFull),
+            skipDbPush: Boolean(this._coalesceOptions.skipDbPush && options.skipDbPush)
+          }
+        : options;
+      this.cancelCoalescedSync();
+      this.flushStateSync(stateSnapshot, mergedOptions);
+      return;
+    }
+
+    // Trailing-edge burst coalescing: collapse back-to-back mutations within 45ms into one compact delta
+    this._coalesceState = this.cloneState(stateSnapshot);
+    if (this._coalesceOptions) {
+      this._coalesceOptions = {
+        ...this._coalesceOptions,
+        ...options,
+        forceFull: Boolean(this._coalesceOptions.forceFull || options.forceFull),
+        skipDbPush: Boolean(this._coalesceOptions.skipDbPush && options.skipDbPush)
+      };
+    } else {
+      this._coalesceOptions = { ...options };
+    }
+
+    if (!this._coalesceTimer) {
+      const delayMs = Math.max(12, Math.min(40, coalesceWindowMs - elapsedSinceFlush));
+      this._coalesceTimer = setTimeout(() => {
+        this.flushCoalescedSync();
+      }, delayMs);
+    }
+  }
+
+  flushStateSync(stateSnapshot, options = {}) {
+    if (!this.isHost || !stateSnapshot) return;
+    const now = Date.now();
+    this._lastSyncFlushAt = now;
     const prevSnapshot = this._lastBroadcastState;
     const prevSeq = Number(prevSnapshot?.syncSeq || 0);
 
     this.localStateSeq = Math.max(this.localStateSeq, Number(stateSnapshot.syncSeq || 0)) + 1;
     stateSnapshot.syncSeq = this.localStateSeq;
     stateSnapshot.hostNow = now;
+    if (window.game?.state && window.game.state !== stateSnapshot) {
+      window.game.state.syncSeq = this.localStateSeq;
+    }
     if (stateSnapshot.auction) {
       const auc = stateSnapshot.auction;
       auc.hostNow = now;
@@ -2095,6 +2342,60 @@ class NetworkManager {
     }
   }
 
+  transmitAction(stampedAction, { kind = 'action', isRetry = false } = {}) {
+    const senderId = this.getClientSenderId();
+    const isBid = kind === 'bid';
+    let lanSent = false;
+
+    // 1. FASTEST PATH: Direct Same-Wi-Fi WebRTC LAN DataChannel (~2-5ms)
+    if (this.lanHostChannel && this.lanHostChannel.readyState === 'open') {
+      try {
+        this.lanHostChannel.send(JSON.stringify({ type: 'CLIENT_ACTION', payload: stampedAction }));
+        lanSent = true;
+      } catch (_) {}
+    }
+
+    // 2. Real-time path (escalate across all available transports on retry or urgent auction bids)
+    const realtimeEvent = isBid ? 'AUCTION_BID' : 'CLIENT_ACTION';
+    if (isRetry || isBid || !lanSent) {
+      if (this.rtChannel && this.rtSubscribed) {
+        this.rtChannel.send({
+          type: 'broadcast',
+          event: realtimeEvent,
+          payload: { action: stampedAction, senderId }
+        }).catch(() => {});
+      }
+      if (this.localRealtimeAvailable && (isRetry || !lanSent)) {
+        this.sendSseRelay(realtimeEvent, { action: stampedAction, senderId });
+      }
+    }
+
+    // 3. PeerJS / BroadcastChannel delivery
+    if ((isRetry || !lanSent) && this.hostConn && this.hostConn.open) {
+      try { this.hostConn.send({ type: 'CLIENT_ACTION', payload: stampedAction }); } catch (_) {}
+    }
+    if (this.bc && (isRetry || !lanSent || !(this.hostConn && this.hostConn.open))) {
+      this.bc.postMessage({ type: 'CLIENT_ACTION', payload: stampedAction, senderId });
+    }
+
+    // 4. Reliable HTTP backup when Supabase is configured (deduplicated by actionId on host)
+    if (this.serverAvailable && this.roomId && (isRetry || isBid || !lanSent || stampedAction.type === 'JOIN_PLAYER')) {
+      const sessionToken = stampedAction?.sessionToken || window.game?.mySessionToken || null;
+      fetch('/room-action', {
+        method: 'POST',
+        keepalive: true,
+        priority: isBid ? 'high' : 'auto',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          roomId: this.roomId,
+          senderId,
+          sessionToken,
+          action: stampedAction
+        })
+      }).catch(() => {});
+    }
+  }
+
   sendAuctionBid(actionObj) {
     if (!actionObj || typeof actionObj !== 'object') return null;
     const stampedAction = actionObj.actionId
@@ -2106,53 +2407,8 @@ class NetworkManager {
       return stampedAction.actionId;
     }
 
-    const senderId = this.getClientSenderId();
-    let lanSent = false;
-
-    // 1. FASTEST PATH: Direct Same-Wi-Fi WebRTC LAN DataChannel (~2-5ms)
-    if (this.lanHostChannel && this.lanHostChannel.readyState === 'open') {
-      try {
-        this.lanHostChannel.send(JSON.stringify({ type: 'CLIENT_ACTION', payload: stampedAction }));
-        lanSent = true;
-      } catch (_) {}
-    }
-
-    // 2. Dual-path redundant Realtime WS / Express SSE (guarantees zero lost bids even on Wi-Fi hiccups)
-    if (this.rtChannel && this.rtSubscribed) {
-      this.rtChannel.send({
-        type: 'broadcast',
-        event: 'AUCTION_BID',
-        payload: { action: stampedAction, senderId }
-      }).catch(() => {});
-    }
-    if (this.localRealtimeAvailable && !lanSent) {
-      this.sendSseRelay('AUCTION_BID', { action: stampedAction, senderId });
-    }
-
-    // 3. PeerJS / BroadcastChannel direct delivery if available
-    if (!lanSent && this.hostConn && this.hostConn.open) {
-      this.hostConn.send({ type: 'CLIENT_ACTION', payload: stampedAction });
-    } else if (this.bc) {
-      this.bc.postMessage({ type: 'CLIENT_ACTION', payload: stampedAction, senderId });
-    }
-
-    // 4. Reliable HTTP backup when Supabase is configured (deduplicated by actionId on host)
-    if (this.serverAvailable && this.roomId) {
-      const sessionToken = stampedAction?.sessionToken || window.game?.mySessionToken || null;
-      fetch('/room-action', {
-        method: 'POST',
-        keepalive: true,
-        priority: 'high',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          roomId: this.roomId,
-          senderId,
-          sessionToken,
-          action: stampedAction
-        })
-      }).catch(() => {});
-    }
-
+    this.transmitAction(stampedAction, { kind: 'bid', isRetry: false });
+    this.enqueuePendingAction(stampedAction, 'bid');
     return stampedAction.actionId;
   }
 
@@ -2167,53 +2423,8 @@ class NetworkManager {
       return stampedAction.actionId;
     }
 
-    const senderId = this.getClientSenderId();
-    let lanSent = false;
-
-    // 1. FASTEST PATH: Direct Same-Wi-Fi WebRTC LAN DataChannel (~2-5ms)
-    if (this.lanHostChannel && this.lanHostChannel.readyState === 'open') {
-      try {
-        this.lanHostChannel.send(JSON.stringify({ type: 'CLIENT_ACTION', payload: stampedAction }));
-        lanSent = true;
-      } catch (_) {}
-    }
-
-    // 2. Real-time fallback (Supabase Realtime WS / Express SSE) when LAN channel isn't open yet
-    if (!lanSent) {
-      if (this.rtChannel && this.rtSubscribed) {
-        this.rtChannel.send({
-          type: 'broadcast',
-          event: 'CLIENT_ACTION',
-          payload: { action: stampedAction, senderId }
-        }).catch(() => {});
-      }
-      if (this.localRealtimeAvailable) {
-        this.sendSseRelay('CLIENT_ACTION', { action: stampedAction, senderId });
-      }
-    }
-
-    // 3. Reliable HTTP backup when Supabase is configured and LAN channel isn't active
-    if (this.serverAvailable && this.roomId && (!lanSent || stampedAction.type === 'JOIN_PLAYER')) {
-      const sessionToken = stampedAction?.sessionToken || window.game?.mySessionToken || null;
-      fetch('/room-action', {
-        method: 'POST',
-        keepalive: true,
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          roomId: this.roomId,
-          senderId,
-          sessionToken,
-          action: stampedAction
-        })
-      }).catch(() => {});
-    }
-
-    if (!lanSent && this.hostConn && this.hostConn.open) {
-      this.hostConn.send({ type: 'CLIENT_ACTION', payload: stampedAction });
-    } else if (this.bc) {
-      this.bc.postMessage({ type: 'CLIENT_ACTION', payload: stampedAction, senderId });
-    }
-
+    this.transmitAction(stampedAction, { kind: 'action', isRetry: false });
+    this.enqueuePendingAction(stampedAction, 'action');
     return stampedAction.actionId;
   }
 
