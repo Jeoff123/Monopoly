@@ -1749,11 +1749,22 @@ class NetworkManager {
       if (this.serverAvailable && !st.isMoving && !this.pushInFlight) {
         const seq = Number(st.syncSeq || 0);
         const stateDirty = seq !== this._lastHeartbeatDbSeq;
-        const checkpointDue = now - (this._lastHeartbeatDbPushAt || 0) >= 20000;
-        if (stateDirty || checkpointDue || !this.hasLiveRealtimeTransport()) {
+        if (stateDirty || !this.hasLiveRealtimeTransport()) {
           this._lastHeartbeatDbSeq = seq;
           this._lastHeartbeatDbPushAt = now;
           this.pushStateToServer(st);
+        } else {
+          // Lightweight DB liveness touch (<150B, no state upload or version bump) so claim_host never triggers on an idle host
+          this._lastHeartbeatDbPushAt = now;
+          fetch('/room-state', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              mode: 'heartbeat',
+              roomId: this.roomId,
+              hostToken: this.hostToken
+            })
+          }).catch(() => {});
         }
       }
     }, 4000);

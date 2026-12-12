@@ -300,7 +300,7 @@ function canSellOnTile(state, playerId, tileId) {
   if (prop.houses === 5) {
     const supply = getBankBuildingSupply(state);
     if (supply.housesLeft < 4) {
-      return { ok: false, reason: 'Need 4 bank houses to split hotel' };
+      return { ok: true, reason: '', splitTo: supply.housesLeft };
     }
   }
   return { ok: true, reason: '' };
@@ -352,13 +352,48 @@ function sendToJail(state, player) {
   state.pendingBuyTile = null;
 }
 
-function debitPlayer(player, amount, creditorId = null) {
-  player.cash -= amount;
+function creditPlayer(state, player, amount, visited = null) {
+  const gain = Math.max(0, Math.floor(Number(amount) || 0));
+  if (!player || gain <= 0) return;
+  const seen = visited || new Set();
+  seen.add(player.id);
+
+  player.cash += gain;
+  const owedAmt = Math.max(0, Number(player.owedUnpaid) || 0);
+  if (owedAmt > 0 && player.owedTo) {
+    const payNow = Math.min(owedAmt, gain);
+    player.owedUnpaid = Math.max(0, owedAmt - payNow);
+    const creditor = state.players.find((p) => p.id === player.owedTo && !p.bankrupt);
+    if (creditor && payNow > 0 && !seen.has(creditor.id)) {
+      creditPlayer(state, creditor, payNow, seen);
+    }
+  }
+  if (player.cash >= 0) {
+    player.owedTo = null;
+    player.owedUnpaid = 0;
+  }
+}
+
+function debitPlayer(state, player, amount, creditorId = null) {
+  const due = Math.max(0, Math.floor(Number(amount) || 0));
+  if (!player || due <= 0) return 0;
+  const paidNow = Math.max(0, Math.min(player.cash, due));
+  const unpaid = due - paidNow;
+  player.cash -= due;
+  if (creditorId) {
+    const creditor = state.players.find((p) => p.id === creditorId && !p.bankrupt);
+    if (creditor && paidNow > 0) {
+      creditPlayer(state, creditor, paidNow);
+    }
+  }
   if (player.cash < 0) {
     player.owedTo = creditorId;
+    player.owedUnpaid = creditorId ? Math.max(0, Number(player.owedUnpaid) || 0) + unpaid : 0;
   } else {
     player.owedTo = null;
+    player.owedUnpaid = 0;
   }
+  return paidNow;
 }
 
 function resolveTileLanding(state, player, now) {
@@ -382,8 +417,7 @@ function resolveTileLanding(state, player, now) {
       }
       if (owner && !owner.bankrupt) {
         const rent = calculateRent(state, tile, prop);
-        debitPlayer(player, rent, owner.id);
-        owner.cash += rent;
+        debitPlayer(state, player, rent, owner.id);
         if (!state.stats) {
           state.stats = { turnsPlayed: 0, rentCollected: {}, highestRent: null, propertiesBought: {} };
         }
@@ -396,14 +430,13 @@ function resolveTileLanding(state, player, now) {
       }
     }
   } else if (tile.type === 'tax') {
-    debitPlayer(player, tile.amount, null);
+    debitPlayer(state, player, tile.amount, null);
     state.bailoutPool += tile.amount;
     emitBoardFx(state, player.pos, '#f87171', -tile.amount);
     addHistory(state, player.color, `${esc(player.name)} paid $ ${tile.amount} ${esc(tile.name)}`);
   } else if (tile.type === 'bailout') {
     const pool = state.bailoutPool;
-    player.cash += pool;
-    if (player.cash >= 0) player.owedTo = null;
+    creditPlayer(state, player, pool);
     state.bailoutPool = 75;
     emitBoardFx(state, player.pos, '#4ade80', pool);
     addHistory(state, player.color, `${esc(player.name)} collected $ ${pool} from Free Parking`);
@@ -430,35 +463,42 @@ function triggerCardEvent(state, player, tile, now) {
   };
 
   if (card.cash) {
-    player.cash += card.cash;
-    if (player.cash >= 0) player.owedTo = null;
+    if (card.cash > 0) {
+      creditPlayer(state, player, card.cash);
+    } else {
+      debitPlayer(state, player, Math.abs(card.cash), null);
+    }
     emitBoardFx(state, player.pos, card.cash > 0 ? '#4ade80' : '#f87171', card.cash);
   } else if (card.pardon) {
     player.pardonCards += 1;
   } else if (card.jail) {
     sendToJail(state, player);
   } else if (card.birthdayGift) {
+    const indebtedBots = [];
     state.players.forEach((o) => {
       if (o.id !== player.id && !o.bankrupt) {
-        debitPlayer(o, card.birthdayGift, player.id);
-        player.cash += card.birthdayGift;
+        debitPlayer(state, o, card.birthdayGift, player.id);
+        if (o.isBot && o.cash < 0) indebtedBots.push(o);
       }
     });
-    if (player.cash >= 0) player.owedTo = null;
+    indebtedBots.forEach((b) => {
+      if (!b.bankrupt && b.cash < 0 && !state.gameOver) {
+        liquidateBotDebt(state, b);
+      }
+    });
   } else if (card.poolTax) {
-    debitPlayer(player, card.poolTax, null);
+    debitPlayer(state, player, card.poolTax, null);
     state.bailoutPool += card.poolTax;
   } else if (card.repair) {
     let cost = 0;
     Object.values(state.properties).forEach((p) => {
       if (p.ownerId === player.id) cost += p.houses === 5 ? card.repair[1] : p.houses * card.repair[0];
     });
-    debitPlayer(player, cost, null);
+    debitPlayer(state, player, cost, null);
     state.bailoutPool += cost;
   } else if (typeof card.moveTo === 'number') {
     if (card.collectGo && card.moveTo <= player.pos) {
-      player.cash += 200;
-      if (player.cash >= 0) player.owedTo = null;
+      creditPlayer(state, player, 200);
       addHistory(state, player.color, `${esc(player.name)} passed Go and collected $ 200`);
     }
     player.pos = card.moveTo;
@@ -475,8 +515,7 @@ function advancePlayerPosition(state, player, steps, grantExtraRoll, now) {
     player.pos = (player.pos + 1) % BOARD_TILES.length;
     if (player.pos === 0) {
       passedGo = true;
-      player.cash += 200;
-      if (player.cash >= 0) player.owedTo = null;
+      creditPlayer(state, player, 200);
       emitBoardFx(state, 0, '#4ade80', 200);
       addHistory(state, player.color, `${esc(player.name)} passed Go and collected $ 200`);
     }
@@ -493,6 +532,7 @@ function executeRoll(state, playerId, now) {
     state.gameOver ||
     !player ||
     player.id !== playerId ||
+    player.cash < 0 ||
     state.hasRolled ||
     state.auction ||
     state.pendingBuyTile !== null
@@ -526,7 +566,7 @@ function executeRoll(state, playerId, now) {
     } else {
       player.jailTurns += 1;
       if (player.jailTurns >= 3) {
-        debitPlayer(player, 50, null);
+        debitPlayer(state, player, 50, null);
         state.bailoutPool += 50;
         player.inJail = false;
         player.jailTurns = 0;
@@ -604,8 +644,7 @@ function finalizeAuction(state, now = Date.now()) {
       if (auc.sellerId) {
         const seller = state.players.find((p) => p.id === auc.sellerId);
         if (seller) {
-          seller.cash += auc.highBid;
-          if (seller.cash >= 0) seller.owedTo = null;
+          creditPlayer(state, seller, auc.highBid);
         }
       }
       state.properties[auc.tileId] = {
@@ -613,6 +652,8 @@ function finalizeAuction(state, now = Date.now()) {
         houses: 0,
         mortgaged: Boolean(existingProp?.mortgaged)
       };
+      if (!state.stats) state.stats = { turnsPlayed: 0, rentCollected: {}, highestRent: null, propertiesBought: {} };
+      state.stats.propertiesBought[winner.id] = (state.stats.propertiesBought[winner.id] || 0) + 1;
       addHistory(state, winner.color, `${esc(winner.name)} won ${formatPropBadge(tile)} in auction for $ ${auc.highBid}`);
     }
   }
@@ -659,19 +700,63 @@ function declareBankruptcy(state, playerId) {
   ) {
     state.auction = null;
   }
+  if (isActiveTurn) {
+    state.auctionQueue = [];
+  } else if (Array.isArray(state.auctionQueue)) {
+    state.auctionQueue = state.auctionQueue.filter((item) => item.sellerId !== player.id);
+  }
+
+  const creditorId = player.owedTo;
+  const creditor = creditorId
+    ? state.players.find((p) => p.id === creditorId && !p.bankrupt && p.id !== player.id)
+    : null;
+  const transferPardons = Math.max(0, player.pardonCards || 0);
 
   player.bankrupt = true;
   player.cash = 0;
   player.owedTo = null;
+  player.owedUnpaid = 0;
   player.pardonCards = 0;
 
-  state.trades = (state.trades || []).filter((t) => t.fromId !== player.id && t.toId !== player.id);
-  Object.keys(state.properties).forEach((tid) => {
-    if (state.properties[tid].ownerId === player.id) {
-      delete state.properties[tid];
+  state.players.forEach((other) => {
+    if (other.id !== player.id && other.owedTo === player.id) {
+      other.owedTo = null;
+      other.owedUnpaid = 0;
     }
   });
-  addHistory(state, player.color, `${esc(player.name)} went bankrupt — money and properties returned to the bank`);
+
+  state.trades = (state.trades || []).filter((t) => t.fromId !== player.id && t.toId !== player.id);
+  if (creditor) {
+    let buildingSalvage = 0;
+    Object.keys(state.properties).forEach((tid) => {
+      const prop = state.properties[tid];
+      if (prop && prop.ownerId === player.id) {
+        const tile = BOARD_TILES[Number(tid)];
+        if ((prop.houses || 0) > 0 && tile?.houseCost) {
+          buildingSalvage += prop.houses * Math.floor(tile.houseCost * 0.5);
+        }
+        state.properties[tid] = {
+          ownerId: creditor.id,
+          houses: 0,
+          mortgaged: Boolean(prop.mortgaged)
+        };
+      }
+    });
+    if (buildingSalvage > 0) {
+      creditPlayer(state, creditor, buildingSalvage);
+    }
+    if (transferPardons > 0) {
+      creditor.pardonCards = (creditor.pardonCards || 0) + transferPardons;
+    }
+    addHistory(state, player.color, `${esc(player.name)} went bankrupt — remaining assets transferred to ${esc(creditor.name)}`);
+  } else {
+    Object.keys(state.properties).forEach((tid) => {
+      if (state.properties[tid].ownerId === player.id) {
+        delete state.properties[tid];
+      }
+    });
+    addHistory(state, player.color, `${esc(player.name)} went bankrupt — money and properties returned to the bank`);
+  }
 
   const alive = state.players.filter((p) => !p.bankrupt);
   if (state.started && alive.length === 1) {
@@ -692,6 +777,7 @@ function declareBankruptcy(state, playerId) {
 function endTurn(state, playerId, forceSkipDebt = false) {
   const active = getActivePlayer(state);
   if (!active || active.id !== playerId || state.auction || state.gameOver) return false;
+  if (!forceSkipDebt && !state.hasRolled) return false;
   if (!forceSkipDebt && active.cash < 0) return false;
 
   state.pendingBuyTile = null;
@@ -723,6 +809,11 @@ function removePlayerFromMatch(state, targetPlayerId, reasonText = 'was removed 
   ) {
     state.auction = null;
   }
+  if (wasActiveTurn) {
+    state.auctionQueue = [];
+  } else if (Array.isArray(state.auctionQueue)) {
+    state.auctionQueue = state.auctionQueue.filter((item) => item.sellerId !== target.id);
+  }
 
   Object.keys(state.properties).forEach((tid) => {
     if (state.properties[tid].ownerId === target.id) {
@@ -730,6 +821,12 @@ function removePlayerFromMatch(state, targetPlayerId, reasonText = 'was removed 
     }
   });
   state.trades = (state.trades || []).filter((t) => t.fromId !== target.id && t.toId !== target.id);
+  state.players.forEach((other) => {
+    if (other.id !== target.id && other.owedTo === target.id) {
+      other.owedTo = null;
+      other.owedUnpaid = 0;
+    }
+  });
   const wasCreator = Boolean(target.isCreator);
   state.players.splice(idx, 1);
 
@@ -778,6 +875,69 @@ function removePlayerFromMatch(state, targetPlayerId, reasonText = 'was removed 
   return true;
 }
 
+function liquidateBotDebt(state, bot) {
+  if (!bot || bot.bankrupt || bot.cash >= 0) return false;
+  let changed = false;
+  while (bot.cash < 0) {
+    let raised = false;
+    // 1. Sell buildings first
+    for (const t of BOARD_TILES) {
+      const check = canSellOnTile(state, bot.id, t.id);
+      if (check.ok) {
+        const prop = state.properties[t.id];
+        const wasHotel = prop.houses === 5;
+        const targetHouses = wasHotel && typeof check.splitTo === 'number'
+          ? Math.max(0, Math.min(4, check.splitTo))
+          : prop.houses - 1;
+        const levelsRemoved = Math.max(1, prop.houses - targetHouses);
+        prop.houses = targetHouses;
+        const refund = levelsRemoved * Math.floor(t.houseCost * 0.5);
+        creditPlayer(state, bot, refund);
+        addHistory(state, bot.color, `${esc(bot.name)} sold a ${wasHotel ? 'hotel' : 'house'} on ${formatPropBadge(t)} for $ ${refund}`);
+        raised = true;
+        changed = true;
+        if (bot.cash >= 0) break;
+      }
+    }
+    if (bot.cash >= 0) break;
+    // 2. Mortgage unmortgaged properties
+    for (const t of BOARD_TILES) {
+      if (canMortgageTile(state, bot.id, t.id).ok && !state.properties[t.id]?.mortgaged) {
+        const half = Math.floor(t.price * 0.5);
+        state.properties[t.id].mortgaged = true;
+        creditPlayer(state, bot, half);
+        addHistory(state, bot.color, `${esc(bot.name)} mortgaged ${formatPropBadge(t)} for $ ${half}`);
+        raised = true;
+        changed = true;
+        if (bot.cash >= 0) break;
+      }
+    }
+    if (bot.cash >= 0) break;
+    // 3. Sell properties (including mortgaged ones for extra 25% salvage) to bank before bankruptcy
+    for (const t of BOARD_TILES) {
+      const prop = state.properties[t.id];
+      if (!prop || prop.ownerId !== bot.id || (prop.houses || 0) > 0) continue;
+      if (t.group && getGroupTiles(t.group).some((gt) => (state.properties[gt.id]?.houses || 0) > 0)) continue;
+      const wasMortgaged = Boolean(prop.mortgaged);
+      const mortgageAmt = Math.floor((t.price || 0) * 0.5);
+      const payout = wasMortgaged ? Math.floor(mortgageAmt * 0.5) : mortgageAmt;
+      delete state.properties[t.id];
+      creditPlayer(state, bot, payout);
+      addHistory(state, bot.color, `${esc(bot.name)} sold ${wasMortgaged ? 'mortgaged property' : 'property'} ${formatPropBadge(t)} to bank for $ ${payout}`);
+      raised = true;
+      changed = true;
+      if (bot.cash >= 0) break;
+    }
+    if (!raised) break;
+  }
+
+  if (bot.cash < 0) {
+    declareBankruptcy(state, bot.id);
+    return true;
+  }
+  return changed;
+}
+
 function runSingleBotStep(state, now = Date.now()) {
   if (!state.started || state.gameOver) return false;
 
@@ -803,10 +963,20 @@ function runSingleBotStep(state, now = Date.now()) {
     return false;
   }
 
+  // Settle any off-turn indebted bot first (e.g. pushed below $0 by Birthday card)
+  const indebtedOffTurnBot = state.players.find((p) => p.isBot && !p.bankrupt && p.cash < 0);
   const active = getActivePlayer(state);
+  if (indebtedOffTurnBot && (!active || indebtedOffTurnBot.id !== active.id)) {
+    return liquidateBotDebt(state, indebtedOffTurnBot);
+  }
+
   if (!active || !active.isBot || active.bankrupt) return false;
 
-  if (active.inJail) {
+  if (active.cash < 0) {
+    return liquidateBotDebt(state, active);
+  }
+
+  if (active.inJail && !state.hasRolled) {
     if (active.pardonCards > 0) {
       active.pardonCards -= 1;
       active.inJail = false;
@@ -861,37 +1031,8 @@ function runSingleBotStep(state, now = Date.now()) {
   }
   if (builtAny) return true;
 
-  while (active.cash < 0) {
-    let raised = false;
-    for (const t of BOARD_TILES) {
-      if (canSellOnTile(state, active.id, t.id).ok) {
-        const prop = state.properties[t.id];
-        const wasHotel = prop.houses === 5;
-        prop.houses -= 1;
-        active.cash += Math.floor(t.houseCost * 0.5);
-        if (active.cash >= 0) active.owedTo = null;
-        addHistory(state, active.color, `${esc(active.name)} sold a ${wasHotel ? 'hotel' : 'house'} on ${formatPropBadge(t)}`);
-        raised = true;
-        if (active.cash >= 0) break;
-      }
-    }
-    if (active.cash >= 0) break;
-    for (const t of BOARD_TILES) {
-      if (canMortgageTile(state, active.id, t.id).ok && !state.properties[t.id]?.mortgaged) {
-        const half = Math.floor(t.price * 0.5);
-        state.properties[t.id].mortgaged = true;
-        active.cash += half;
-        if (active.cash >= 0) active.owedTo = null;
-        addHistory(state, active.color, `${esc(active.name)} mortgaged ${formatPropBadge(t)} for $ ${half}`);
-        raised = true;
-        if (active.cash >= 0) break;
-      }
-    }
-    if (!raised) break;
-  }
-
   if (active.cash < 0) {
-    return declareBankruptcy(state, active.id);
+    return liquidateBotDebt(state, active);
   }
 
   return endTurn(state, active.id);
@@ -1301,9 +1442,14 @@ export function applyServerAction(rawState, { action, senderId, sessionToken, no
     case 'START_AUCTION': {
       const active = getActivePlayer(state);
       if (!active || active.id !== actor.id || state.auction) break;
-      const rawList = Array.isArray(action.tileIds) && action.tileIds.length > 0
-        ? action.tileIds.map(Number)
-        : [Number(action.tileId)];
+      const rawList = Array.from(
+        new Set(
+          (Array.isArray(action.tileIds) && action.tileIds.length > 0 ? action.tileIds : [action.tileId])
+            .map(Number)
+            .filter((n) => Number.isInteger(n))
+        )
+      );
+      if (rawList.length === 0) break;
       const startPrice = Math.max(0, Math.min(8000, Math.floor(Number(action.startPrice) || 0)));
       const resetTime = [3, 6, 9].includes(Number(action.resetTime)) ? Number(action.resetTime) : 6;
 
@@ -1351,14 +1497,22 @@ export function applyServerAction(rawState, { action, senderId, sessionToken, no
 
     case 'SELL_HOUSE': {
       const tileId = Number(action.tileId);
-      if (!canSellOnTile(state, actor.id, tileId).ok) break;
+      const sellCheck = canSellOnTile(state, actor.id, tileId);
+      if (!sellCheck.ok) break;
       const tile = BOARD_TILES[tileId];
       const prop = state.properties[tileId];
       const wasHotel = prop.houses === 5;
-      prop.houses -= 1;
-      actor.cash += Math.floor(tile.houseCost * 0.5);
-      if (actor.cash >= 0) actor.owedTo = null;
-      addHistory(state, actor.color, `${esc(actor.name)} sold a ${wasHotel ? 'hotel' : 'house'} on ${formatPropBadge(tile)}`);
+      const targetHouses = wasHotel && typeof sellCheck.splitTo === 'number'
+        ? Math.max(0, Math.min(4, sellCheck.splitTo))
+        : prop.houses - 1;
+      const levelsRemoved = Math.max(1, prop.houses - targetHouses);
+      prop.houses = targetHouses;
+      const refund = levelsRemoved * Math.floor(tile.houseCost * 0.5);
+      creditPlayer(state, actor, refund);
+      const soldNote = wasHotel && targetHouses < 4
+        ? `hotel (bank short — reduced to ${targetHouses} house${targetHouses === 1 ? '' : 's'})`
+        : wasHotel ? 'hotel' : 'house';
+      addHistory(state, actor.color, `${esc(actor.name)} sold a ${soldNote} on ${formatPropBadge(tile)} for $ ${refund}`);
       changed = true;
       break;
     }
@@ -1371,8 +1525,7 @@ export function applyServerAction(rawState, { action, senderId, sessionToken, no
       const half = Math.floor(tile.price * 0.5);
       if (!prop.mortgaged) {
         prop.mortgaged = true;
-        actor.cash += half;
-        if (actor.cash >= 0) actor.owedTo = null;
+        creditPlayer(state, actor, half);
         addHistory(state, actor.color, `${esc(actor.name)} mortgaged ${formatPropBadge(tile)} for $ ${half}`);
       } else {
         const cost = Math.floor(half * 1.1);
@@ -1387,9 +1540,11 @@ export function applyServerAction(rawState, { action, senderId, sessionToken, no
 
     case 'SELL_PROPERTY_TO_BANK': {
       const tileId = Number(action.tileId);
+      const active = getActivePlayer(state);
+      const isTurnOrDebt = (active && active.id === actor.id) || actor.cash < 0;
       const tile = BOARD_TILES[tileId];
       const prop = state.properties[tileId];
-      if (!state.started || state.gameOver || !tile || !prop || prop.ownerId !== actor.id || state.auction) break;
+      if (!state.started || state.gameOver || !isTurnOrDebt || !tile || !prop || prop.ownerId !== actor.id || state.auction) break;
       if ((prop.houses || 0) > 0) break;
       if (tile.group && getGroupTiles(tile.group).some((gt) => (state.properties[gt.id]?.houses || 0) > 0)) break;
 
@@ -1397,8 +1552,7 @@ export function applyServerAction(rawState, { action, senderId, sessionToken, no
       const mortgageAmt = Math.floor((tile.price || 0) * 0.5);
       const payout = wasMortgaged ? Math.floor(mortgageAmt * 0.5) : mortgageAmt;
       delete state.properties[tileId];
-      actor.cash += payout;
-      if (actor.cash >= 0) actor.owedTo = null;
+      creditPlayer(state, actor, payout);
       addHistory(state, actor.color, `${esc(actor.name)} sold ${wasMortgaged ? 'mortgaged property' : 'property'} ${formatPropBadge(tile)} to bank for $ ${payout}`);
       changed = true;
       break;
@@ -1406,8 +1560,9 @@ export function applyServerAction(rawState, { action, senderId, sessionToken, no
 
     case 'BAILOUT_JAIL': {
       const active = getActivePlayer(state);
-      if (!active || active.id !== actor.id || !actor.inJail) break;
-      if (action.usePardon && actor.pardonCards > 0) {
+      if (!state.started || state.gameOver || !active || active.id !== actor.id || !actor.inJail || state.hasRolled || state.auction) break;
+      if (action.usePardon) {
+        if ((actor.pardonCards || 0) <= 0) break;
         actor.pardonCards -= 1;
         actor.inJail = false;
         actor.jailTurns = 0;
@@ -1532,10 +1687,18 @@ function applyTradeResolution(state, responderId, tradeId, accept) {
       allOfferValid &&
       allReqValid
     ) {
-      fromP.cash += reqCash - offerCash;
-      toP.cash += offerCash - reqCash;
-      if (fromP.cash >= 0) fromP.owedTo = null;
-      if (toP.cash >= 0) toP.owedTo = null;
+      const netFrom = reqCash - offerCash;
+      if (netFrom > 0) {
+        creditPlayer(state, fromP, netFrom);
+      } else if (netFrom < 0) {
+        fromP.cash += netFrom;
+      }
+      const netTo = offerCash - reqCash;
+      if (netTo > 0) {
+        creditPlayer(state, toP, netTo);
+      } else if (netTo < 0) {
+        toP.cash += netTo;
+      }
       fromP.pardonCards = (fromP.pardonCards || 0) - offerPardons + reqPardons;
       toP.pardonCards = (toP.pardonCards || 0) - reqPardons + offerPardons;
       tr.offerProps.forEach((tid) => {

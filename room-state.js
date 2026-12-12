@@ -86,6 +86,28 @@ export default async function handler(req, res) {
       return res.status(200).json({ ok: true, purgedRooms: purgedCount });
     }
 
+    if (req.method === 'POST' && req.body?.mode === 'heartbeat') {
+      const cleanRoom = String(req.body?.roomId || '').trim().toUpperCase();
+      const cleanHostToken = String(req.body?.hostToken || '').slice(0, 64);
+      if (!cleanRoom || !cleanHostToken) {
+        return res.status(400).json({ error: 'Missing roomId or hostToken' });
+      }
+
+      const { data: updated, error: updErr } = await supabase
+        .from('monopoly_rooms')
+        .update({ updated_at: new Date().toISOString() })
+        .eq('room_id', cleanRoom)
+        .eq('host_token', cleanHostToken)
+        .select('version, updated_at')
+        .maybeSingle();
+
+      if (updErr) return res.status(500).json({ error: updErr.message });
+      if (!updated) {
+        return res.status(409).json({ error: 'HEARTBEAT_REJECTED' });
+      }
+      return res.status(200).json({ ok: true, version: updated.version, updatedAt: updated.updated_at });
+    }
+
     if (req.method === 'POST' && req.body?.mode === 'transfer_host') {
       const cleanRoom = String(req.body?.roomId || '').trim().toUpperCase();
       const cleanHostToken = String(req.body?.hostToken || '').slice(0, 64);

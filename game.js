@@ -881,6 +881,20 @@ class MonopolyGame {
               if (this.state.auction.sellerId === oldId) this.state.auction.sellerId = guestId;
               if (this.state.auction.highBidderId === oldId) this.state.auction.highBidderId = guestId;
             }
+            if (Array.isArray(this.state.auctionQueue)) {
+              this.state.auctionQueue.forEach((item) => {
+                if (item && item.sellerId === oldId) item.sellerId = guestId;
+              });
+            }
+            if (this.state.stats) {
+              ['rentCollected', 'propertiesBought'].forEach((statKey) => {
+                const map = this.state.stats[statKey];
+                if (map && Object.prototype.hasOwnProperty.call(map, oldId)) {
+                  map[guestId] = (map[guestId] || 0) + (map[oldId] || 0);
+                  delete map[oldId];
+                }
+              });
+            }
           }
           if (safeToken) existingPlayer.sessionToken = safeToken;
           this.addHistory(existingPlayer.color, `${this.esc(existingPlayer.name)} resumed the game`);
@@ -962,9 +976,13 @@ class MonopolyGame {
       case 'START_AUCTION': {
         const active = this.getActivePlayer();
         if (!active || active.id !== actorId || this.state.isMoving || this.state.auction) break;
-        const rawList = Array.isArray(action.tileIds) && action.tileIds.length > 0
-          ? action.tileIds.map(Number)
-          : [Number(action.tileId)];
+        const rawList = Array.from(
+          new Set(
+            Array.isArray(action.tileIds) && action.tileIds.length > 0
+              ? action.tileIds.map(Number)
+              : [Number(action.tileId)]
+          )
+        );
         const startPrice = Math.max(0, Math.min(8000, Math.floor(Number(action.startPrice) || 0)));
         const resetTime = [3, 6, 9].includes(Number(action.resetTime)) ? Number(action.resetTime) : 6;
 
@@ -1132,7 +1150,7 @@ class MonopolyGame {
   }
 
   startGame() {
-    if (!window.net.isHost) return;
+    if (!window.net.isHost || this.state.started) return;
     if (this.state.players.length < 2) {
       this.addBotPlayer('Romeo');
       this.addBotPlayer('Binith');
@@ -1200,7 +1218,7 @@ class MonopolyGame {
     const name = this.sanitizeName(inputEl?.value, `Player ${idx + 1}`);
     if (inputEl) inputEl.value = '';
     this.state.players.push({
-      id: 'local-' + idx,
+      id: 'local-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
       name,
       color,
       cash: 1500,
@@ -1211,12 +1229,13 @@ class MonopolyGame {
       bankrupt: false,
       isBot: false,
       level: 0,
-      owedTo: null
+      owedTo: null,
+      owedUnpaid: 0
     });
     this.broadcastState();
   }
 
-  // Rule: Lock movement & turn transitions while token is moving or an auction/unowned decision is pending
+  // Rule: Lock movement & turn transitions while token is moving, player is in debt, or an auction/unowned decision is pending
   executeRoll(playerId, actionId = null) {
     const player = this.getActivePlayer();
     if (
@@ -1224,6 +1243,7 @@ class MonopolyGame {
       this.state.gameOver ||
       !player ||
       player.id !== playerId ||
+      player.cash < 0 ||
       this.state.isMoving ||
       this.state.hasRolled ||
       this.state.auction ||
@@ -1363,7 +1383,7 @@ class MonopolyGame {
       player.pos = (player.pos + 1) % window.BOARD_TILES.length;
       window.sfx.step();
       if (player.pos === 0) {
-        player.cash += 200;
+        this.creditPlayer(player, 200);
         window.sfx.cash();
         this.emitBoardFx(0, '#4ade80', 200);
         this.addHistory(player.color, `${this.esc(player.name)} passed Go and collected $ 200`);
@@ -1388,13 +1408,68 @@ class MonopolyGame {
     window.sfx.alert();
   }
 
+  creditPlayer(player, amount, visited = null) {
+    const gain = Math.floor(Number(amount) || 0);
+    if (!player || gain <= 0) return;
+    const seen = visited || new Set();
+    if (seen.has(player.id)) {
+      player.cash += gain;
+      if (player.cash >= 0) {
+        player.owedTo = null;
+        player.owedUnpaid = 0;
+      }
+      return;
+    }
+    seen.add(player.id);
+
+    if (player.owedTo && (player.owedUnpaid || 0) > 0) {
+      const creditor = this.state.players.find((p) => p.id === player.owedTo && !p.bankrupt);
+      const settle = Math.min(player.owedUnpaid, gain);
+      player.owedUnpaid = Math.max(0, player.owedUnpaid - settle);
+      if (creditor && settle > 0) {
+        this.creditPlayer(creditor, settle, seen);
+      }
+    }
+
+    player.cash += gain;
+    if (player.cash >= 0) {
+      player.owedTo = null;
+      player.owedUnpaid = 0;
+    }
+  }
+
   debitPlayer(player, amount, creditorId = null) {
-    player.cash -= amount;
+    const due = Math.max(0, Math.floor(Number(amount) || 0));
+    if (!player || due <= 0) return 0;
+    const paidNow = Math.max(0, Math.min(player.cash, due));
+    const shortfall = due - paidNow;
+    player.cash -= due;
+
+    if (creditorId) {
+      const creditor = this.state.players.find((p) => p.id === creditorId && !p.bankrupt);
+      if (creditor && paidNow > 0) {
+        this.creditPlayer(creditor, paidNow);
+      }
+    }
+
     if (player.cash < 0) {
-      player.owedTo = creditorId; // Track creditor (player ID or null for Bank) for bankruptcy transfer
+      if (creditorId) {
+        if (!player.owedTo || player.owedTo === creditorId) {
+          player.owedTo = creditorId;
+          player.owedUnpaid = (player.owedUnpaid || 0) + shortfall;
+        } else {
+          player.owedTo = creditorId;
+          player.owedUnpaid = shortfall;
+        }
+      } else if (!player.owedTo) {
+        player.owedTo = null;
+        player.owedUnpaid = 0;
+      }
     } else {
       player.owedTo = null;
+      player.owedUnpaid = 0;
     }
+    return paidNow;
   }
 
   resolveTileLanding(player) {
@@ -1411,17 +1486,6 @@ class MonopolyGame {
       if (!prop) {
         this.state.pendingBuyTile = tile.id;
         this.broadcastState();
-        if (player.isBot) {
-          setTimeout(() => {
-            if (player.cash >= tile.price + 100) {
-              this.buyProperty(player.id, tile.id);
-            } else {
-              // Bot declines buying and leaves property unowned
-              this.state.pendingBuyTile = null;
-              this.broadcastState();
-            }
-          }, 550);
-        }
         return;
       } else if (prop.ownerId !== player.id && !prop.mortgaged) {
         const owner = this.state.players.find((p) => p.id === prop.ownerId);
@@ -1438,7 +1502,6 @@ class MonopolyGame {
         if (owner && !owner.bankrupt) {
           const rent = this.calculateRent(tile, prop);
           this.debitPlayer(player, rent, owner.id);
-          owner.cash += rent;
           if (!this.state.stats) {
             this.state.stats = { turnsPlayed: 0, rentCollected: {}, highestRent: null, propertiesBought: {} };
           }
@@ -1459,8 +1522,7 @@ class MonopolyGame {
       this.addHistory(player.color, `${this.esc(player.name)} paid $ ${tile.amount} ${this.esc(tile.name)}`);
     } else if (tile.type === 'bailout') {
       const pool = this.state.bailoutPool;
-      player.cash += pool;
-      if (player.cash >= 0) player.owedTo = null;
+      this.creditPlayer(player, pool);
       this.state.bailoutPool = 75;
       window.sfx.cash();
       this.emitBoardFx(player.pos, '#4ade80', pool);
@@ -1478,7 +1540,8 @@ class MonopolyGame {
       this.broadcastState({ skipDbPush: true });
       this._cardDrawDelayTimer = setTimeout(() => {
         this._cardDrawDelayTimer = null;
-        if (this.state.gameOver || player.bankrupt) {
+        const stillActive = this.state.players.some((p) => p.id === player.id && !p.bankrupt);
+        if (this.state.gameOver || !stillActive) {
           this.state.isMoving = false;
           this.broadcastState();
           return;
@@ -1618,7 +1681,7 @@ class MonopolyGame {
     if (prop.houses === 5) {
       const supply = this.getBankBuildingSupply();
       if (supply.housesLeft < 4) {
-        return { ok: false, reason: 'Need 4 bank houses to split hotel' };
+        return { ok: true, reason: '', splitTo: supply.housesLeft };
       }
     }
 
@@ -1732,8 +1795,11 @@ class MonopolyGame {
     this.presentCardFlip(deckType, card, player.id);
 
     if (card.cash) {
-      player.cash += card.cash;
-      if (player.cash >= 0) player.owedTo = null;
+      if (card.cash > 0) {
+        this.creditPlayer(player, card.cash);
+      } else {
+        this.debitPlayer(player, Math.abs(card.cash), null);
+      }
       this.emitBoardFx(player.pos, card.cash > 0 ? '#4ade80' : '#f87171', card.cash);
       window.sfx.cash();
     } else if (card.pardon) {
@@ -1741,13 +1807,19 @@ class MonopolyGame {
     } else if (card.jail) {
       this.sendToJail(player);
     } else if (card.birthdayGift) {
+      const indebtedBots = [];
       this.state.players.forEach((o) => {
         if (o.id !== player.id && !o.bankrupt) {
           this.debitPlayer(o, card.birthdayGift, player.id);
-          player.cash += card.birthdayGift;
+          if (o.isBot && o.cash < 0) indebtedBots.push(o);
         }
       });
-      if (player.cash >= 0) player.owedTo = null;
+      indebtedBots.forEach((b) => {
+        if (!b.bankrupt && !this.state.gameOver) {
+          this.liquidateBotDebt(b);
+          if (b.cash < 0) this.declareBankruptcy(b.id);
+        }
+      });
       window.sfx.cash();
     } else if (card.poolTax) {
       this.debitPlayer(player, card.poolTax, null);
@@ -1761,8 +1833,7 @@ class MonopolyGame {
       this.state.bailoutPool += cost;
     } else if (typeof card.moveTo === 'number') {
       if (card.collectGo && card.moveTo <= player.pos) {
-        player.cash += 200;
-        if (player.cash >= 0) player.owedTo = null;
+        this.creditPlayer(player, 200);
         window.sfx.cash();
         this.addHistory(player.color, `${this.esc(player.name)} passed Go and collected $ 200`);
       }
@@ -2253,9 +2324,8 @@ class MonopolyGame {
         winner.cash -= auc.highBid;
         if (auc.sellerId) {
           const seller = this.state.players.find((p) => p.id === auc.sellerId);
-          if (seller) {
-            seller.cash += auc.highBid;
-            if (seller.cash >= 0) seller.owedTo = null;
+          if (seller && !seller.bankrupt) {
+            this.creditPlayer(seller, auc.highBid);
           }
         }
         // Preserve mortgaged status if a mortgaged property was sold via Own Auction!
@@ -2264,6 +2334,10 @@ class MonopolyGame {
           houses: 0,
           mortgaged: Boolean(existingProp?.mortgaged)
         };
+        if (!this.state.stats) {
+          this.state.stats = { turnsPlayed: 0, rentCollected: {}, highestRent: null, propertiesBought: {} };
+        }
+        this.state.stats.propertiesBought[winner.id] = (this.state.stats.propertiesBought[winner.id] || 0) + 1;
         window.sfx.cash();
         this.addHistory(winner.color, `${this.esc(winner.name)} won ${this.formatPropBadge(tile)} in auction for $ ${auc.highBid}`);
       }
@@ -2317,8 +2391,12 @@ class MonopolyGame {
     const player = this.state.players.find((p) => p.id === playerId && !p.bankrupt);
     const tile = window.BOARD_TILES[tileId];
     const prop = this.state.properties[tileId];
+    const isTurnOrDebt = (active && active.id === playerId) || (player && player.cash < 0);
     if (!this.state.started || this.state.gameOver || !player || !tile || !prop || prop.ownerId !== playerId || this.state.isMoving || this.state.auction) {
       return { ok: false, reason: 'Cannot sell now' };
+    }
+    if (!isTurnOrDebt) {
+      return { ok: false, reason: 'Your turn or below $0 only' };
     }
     if ((prop.houses || 0) > 0) {
       return { ok: false, reason: 'Sell buildings first' };
@@ -2345,8 +2423,7 @@ class MonopolyGame {
     const payout = this.getBankSellValue(tile, prop);
 
     delete this.state.properties[tileId];
-    player.cash += payout;
-    if (player.cash >= 0) player.owedTo = null;
+    this.creditPlayer(player, payout);
     window.sfx.cash();
     const label = wasMortgaged ? 'mortgaged property' : 'property';
     this.addHistory(player.color, `${this.esc(player.name)} sold ${label} ${this.formatPropBadge(tile)} to bank for $ ${payout}`);
@@ -2363,11 +2440,16 @@ class MonopolyGame {
     const prop = this.state.properties[tileId];
 
     const wasHotel = prop.houses === 5;
-    prop.houses -= 1;
-    player.cash += Math.floor(tile.houseCost * 0.5);
-    if (player.cash >= 0) player.owedTo = null;
+    const targetHouses = typeof check.splitTo === 'number' ? check.splitTo : prop.houses - 1;
+    const levelsRemoved = Math.max(1, prop.houses - targetHouses);
+    prop.houses = targetHouses;
+    const payout = levelsRemoved * Math.floor(tile.houseCost * 0.5);
+    this.creditPlayer(player, payout);
     window.sfx.cash();
-    this.addHistory(player.color, `${this.esc(player.name)} sold a ${wasHotel ? 'hotel' : 'house'} on ${this.formatPropBadge(tile)}`);
+    const soldDesc = wasHotel && levelsRemoved > 1
+      ? `a hotel + ${levelsRemoved - 1} house${levelsRemoved - 1 > 1 ? 's' : ''}`
+      : `a ${wasHotel ? 'hotel' : 'house'}`;
+    this.addHistory(player.color, `${this.esc(player.name)} sold ${soldDesc} on ${this.formatPropBadge(tile)} (+$${payout})`);
     this.broadcastState();
     this.renderManageModal();
   }
@@ -2383,8 +2465,7 @@ class MonopolyGame {
     const half = Math.floor(tile.price * 0.5);
     if (!prop.mortgaged) {
       prop.mortgaged = true;
-      player.cash += half;
-      if (player.cash >= 0) player.owedTo = null;
+      this.creditPlayer(player, half);
       this.addHistory(player.color, `${this.esc(player.name)} mortgaged ${this.formatPropBadge(tile)} for $ ${half}`);
     } else {
       const cost = Math.floor(half * 1.1);
@@ -2401,15 +2482,31 @@ class MonopolyGame {
   payJailBailout(playerId, usePardon = false) {
     const active = this.getActivePlayer();
     const player = this.state.players.find((p) => p.id === playerId);
-    if (!active || active.id !== playerId || this.state.isMoving || !player || !player.inJail) return;
+    if (
+      !this.state.started ||
+      this.state.gameOver ||
+      !active ||
+      active.id !== playerId ||
+      this.state.isMoving ||
+      this.state.hasRolled ||
+      this.state.auction ||
+      !player ||
+      !player.inJail
+    ) {
+      return;
+    }
 
-    if (usePardon && player.pardonCards > 0) {
-      player.pardonCards -= 1;
-      player.inJail = false;
-      player.jailTurns = 0;
-      this.state.hasRolled = true;
-      this.state.doublesCount = 0;
-      this.addHistory(player.color, `${this.esc(player.name)} used a pardon card (turn ends after actions)`);
+    let released = false;
+    if (usePardon) {
+      if (player.pardonCards > 0) {
+        player.pardonCards -= 1;
+        player.inJail = false;
+        player.jailTurns = 0;
+        this.state.hasRolled = true;
+        this.state.doublesCount = 0;
+        this.addHistory(player.color, `${this.esc(player.name)} used a pardon card (turn ends after actions)`);
+        released = true;
+      }
     } else if (player.cash >= 50) {
       player.cash -= 50;
       this.state.bailoutPool += 50;
@@ -2418,7 +2515,10 @@ class MonopolyGame {
       this.state.hasRolled = true;
       this.state.doublesCount = 0;
       this.addHistory(player.color, `${this.esc(player.name)} bought out of jail for $ 50 (no roll)`);
+      released = true;
     }
+
+    if (!released) return;
     window.sfx.cash();
     this.broadcastState();
   }
@@ -2510,10 +2610,10 @@ class MonopolyGame {
         allOfferValid &&
         allReqValid
       ) {
-        fromP.cash += reqCash - offerCash;
-        toP.cash += offerCash - reqCash;
-        if (fromP.cash >= 0) fromP.owedTo = null;
-        if (toP.cash >= 0) toP.owedTo = null;
+        if (offerCash > 0) fromP.cash -= offerCash;
+        if (reqCash > 0) toP.cash -= reqCash;
+        if (reqCash > 0) this.creditPlayer(fromP, reqCash);
+        if (offerCash > 0) this.creditPlayer(toP, offerCash);
         fromP.pardonCards = (fromP.pardonCards || 0) - offerPardons + reqPardons;
         toP.pardonCards = (toP.pardonCards || 0) - reqPardons + offerPardons;
         tr.offerProps.forEach((tid) => {
@@ -2531,7 +2631,9 @@ class MonopolyGame {
       this.addHistory('#94a3b8', `${this.esc(tr.toName)} declined ${this.esc(tr.fromName)}'s trade`);
     }
 
-    document.getElementById('modal-trade').classList.add('hidden');
+    if (this.tradeDraft?.mode === 'review' && this.tradeDraft.tradeId === tradeId) {
+      document.getElementById('modal-trade')?.classList.add('hidden');
+    }
     this.broadcastState();
   }
 
@@ -2557,9 +2659,20 @@ class MonopolyGame {
       this.moveTimer = null;
       this.state.isMoving = false;
     }
+    if (wasActiveTurn && this._cardDrawDelayTimer) {
+      clearTimeout(this._cardDrawDelayTimer);
+      this._cardDrawDelayTimer = null;
+      this.state.isMoving = false;
+    }
     if (wasActiveTurn && this.state.pendingBuyTile !== null) {
       this.state.pendingBuyTile = null;
       document.getElementById('modal-buy')?.classList.add('hidden');
+    }
+
+    if (Array.isArray(this.state.auctionQueue)) {
+      this.state.auctionQueue = wasActiveTurn
+        ? []
+        : this.state.auctionQueue.filter((item) => item && item.sellerId !== target.id);
     }
 
     if (
@@ -2578,10 +2691,16 @@ class MonopolyGame {
       document.getElementById('modal-auction')?.classList.add('hidden');
     }
 
-    // Return removed player's properties to the bank & clear open trades
+    // Return removed player's properties to the bank, clear creditor links & open trades
     Object.keys(this.state.properties).forEach((tid) => {
       if (this.state.properties[tid].ownerId === target.id) {
         delete this.state.properties[tid];
+      }
+    });
+    this.state.players.forEach((pl) => {
+      if (pl.owedTo === target.id) {
+        pl.owedTo = null;
+        pl.owedUnpaid = 0;
       }
     });
     this.state.trades = this.state.trades.filter((t) => t.fromId !== target.id && t.toId !== target.id);
@@ -2638,15 +2757,25 @@ class MonopolyGame {
 
     const isActiveTurn = this.getActivePlayer()?.id === player.id;
 
-    // Fix #2: Clear any in-flight movement timer immediately so it cannot fire a stale landing
+    // Fix #2: Clear any in-flight movement & card-draw timers immediately so they cannot fire a stale landing
     if (isActiveTurn && this.moveTimer) {
       clearInterval(this.moveTimer);
       this.moveTimer = null;
+    }
+    if (isActiveTurn && this._cardDrawDelayTimer) {
+      clearTimeout(this._cardDrawDelayTimer);
+      this._cardDrawDelayTimer = null;
     }
     if (isActiveTurn) {
       this.state.isMoving = false;
       this.state.pendingBuyTile = null;
       document.getElementById('modal-buy').classList.add('hidden');
+    }
+
+    if (Array.isArray(this.state.auctionQueue)) {
+      this.state.auctionQueue = isActiveTurn
+        ? []
+        : this.state.auctionQueue.filter((item) => item && item.sellerId !== player.id);
     }
 
     // Fix #1: Cancel any running auction involving the active/bankrupt player so endTurn() never freezes
@@ -2666,9 +2795,16 @@ class MonopolyGame {
       document.getElementById('modal-auction').classList.add('hidden');
     }
 
+    const creditor = player.owedTo
+      ? this.state.players.find((p) => p.id === player.owedTo && !p.bankrupt && p.id !== player.id)
+      : null;
+    const leftoverCash = Math.max(0, Math.floor(Number(player.cash) || 0));
+    const leftoverPardons = Math.max(0, Math.floor(Number(player.pardonCards) || 0));
+
     player.bankrupt = true;
     player.cash = 0;
     player.owedTo = null;
+    player.owedUnpaid = 0;
     player.pardonCards = 0;
 
     if (player.id === this.getHostPlayerId()) {
@@ -2677,18 +2813,49 @@ class MonopolyGame {
       this.clearBankruptedPlayerStorage(window.net?.roomId, false);
     }
 
-    // Cancel any open trades involving the bankrupt player
-    this.state.trades = this.state.trades.filter((t) => t.fromId !== player.id && t.toId !== player.id);
-
-    // Return all houses/hotels to bank and make all owned properties unowned
-    Object.keys(this.state.properties).forEach((tid) => {
-      if (this.state.properties[tid].ownerId === player.id) {
-        this.state.properties[tid].houses = 0;
-        this.state.properties[tid].mortgaged = false;
-        delete this.state.properties[tid];
+    // Clear creditor links pointing to this bankrupt player & cancel open trades
+    this.state.players.forEach((pl) => {
+      if (pl.owedTo === player.id) {
+        pl.owedTo = null;
+        pl.owedUnpaid = 0;
       }
     });
-    this.addHistory(player.color, `${this.esc(player.name)} went bankrupt — money and properties returned to the bank`);
+    this.state.trades = this.state.trades.filter((t) => t.fromId !== player.id && t.toId !== player.id);
+
+    if (creditor) {
+      let buildingLiquidation = 0;
+      Object.keys(this.state.properties).forEach((tid) => {
+        const prop = this.state.properties[tid];
+        if (prop && prop.ownerId === player.id) {
+          const tile = window.BOARD_TILES[Number(tid)];
+          if ((prop.houses || 0) > 0 && tile?.houseCost) {
+            buildingLiquidation += prop.houses * Math.floor(tile.houseCost * 0.5);
+          }
+          prop.houses = 0;
+          prop.ownerId = creditor.id;
+        }
+      });
+      if (leftoverCash + buildingLiquidation > 0) {
+        this.creditPlayer(creditor, leftoverCash + buildingLiquidation);
+      }
+      if (leftoverPardons > 0) {
+        creditor.pardonCards = (creditor.pardonCards || 0) + leftoverPardons;
+      }
+      this.addHistory(
+        player.color,
+        `${this.esc(player.name)} went bankrupt to ${this.esc(creditor.name)} — remaining assets transferred`
+      );
+    } else {
+      // Bankrupt to Bank: return all houses/hotels and make all owned properties unowned
+      Object.keys(this.state.properties).forEach((tid) => {
+        if (this.state.properties[tid].ownerId === player.id) {
+          this.state.properties[tid].houses = 0;
+          this.state.properties[tid].mortgaged = false;
+          delete this.state.properties[tid];
+        }
+      });
+      this.addHistory(player.color, `${this.esc(player.name)} went bankrupt — money and properties returned to the bank`);
+    }
 
     window.sfx.alert();
 
@@ -2714,11 +2881,11 @@ class MonopolyGame {
     }
   }
 
-  // Fix #1 & #6: Block End Turn while token is moving; if ending turn on an unowned property
-  // without buying it, automatically launch the mandatory Monopoly auction instead of dropping it!
+  // Block End Turn while token is moving, before rolling, or while in debt
   endTurn(playerId, forceSkipDebt = false) {
     const active = this.getActivePlayer();
     if (!active || active.id !== playerId || this.state.isMoving || this.state.auction || this.state.gameOver) return;
+    if (!forceSkipDebt && !this.state.hasRolled) return;
     if (!forceSkipDebt && active.cash < 0) return;
 
     // Player chose not to buy the unowned property: clear pendingBuyTile, keep it unowned, and end turn
@@ -2743,7 +2910,7 @@ class MonopolyGame {
     this.checkBotTurn();
   }
 
-  // Smart Bot Liquidator: Sells houses evenly and mortgages properties to raise cash before ever declaring bankruptcy!
+  // Smart Bot Liquidator: Sells houses evenly, mortgages deeds, then sells mortgaged deeds to bank before bankruptcy!
   liquidateBotDebt(bot) {
     while (bot.cash < 0) {
       let raised = false;
@@ -2761,6 +2928,16 @@ class MonopolyGame {
       for (const t of window.BOARD_TILES) {
         if (this.canMortgageTile(bot.id, t.id).ok && !this.state.properties[t.id]?.mortgaged) {
           this.toggleMortgage(bot.id, t.id);
+          raised = true;
+          if (bot.cash >= 0) break;
+        }
+      }
+      if (bot.cash >= 0) break;
+
+      // 3. Sell properties (including mortgaged ones for extra 25% salvage value) to bank as last resort
+      for (const t of window.BOARD_TILES) {
+        if (this.canSellPropertyToBank(bot.id, t.id).ok) {
+          this.sellPropertyToBank(bot.id, t.id);
           raised = true;
           if (bot.cash >= 0) break;
         }
@@ -2783,6 +2960,15 @@ class MonopolyGame {
       if (!window.net.isHost || active.bankrupt || this.state.gameOver) return;
       if (this.getActivePlayer()?.id !== active.id) return;
 
+      // Settle any off-turn debt (e.g. from another player's Birthday card) before attempting to roll
+      if (active.cash < 0) {
+        this.liquidateBotDebt(active);
+        if (active.cash < 0) {
+          this.declareBankruptcy(active.id);
+          return;
+        }
+      }
+
       if (active.inJail && active.pardonCards > 0) this.payJailBailout(active.id, true);
       else if (active.inJail && active.cash > 250) this.payJailBailout(active.id, false);
 
@@ -2803,7 +2989,7 @@ class MonopolyGame {
           setTimeout(() => {
             this._botPendingBuyScheduled = false;
             if (!window.net.isHost || active.bankrupt || this.state.gameOver) return;
-            if (this.state.pendingBuyTile === tileId) {
+            if (this.getActivePlayer()?.id === active.id && this.state.pendingBuyTile === tileId) {
               if (tile && active.cash >= tile.price + 100) {
                 this.buyProperty(active.id, tileId);
               } else {
