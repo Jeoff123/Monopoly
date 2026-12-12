@@ -482,7 +482,11 @@ class MonopolyGame {
 
     window.net.onPeerConnected = (peerId) => {
       if (window.net.isHost) {
-        window.net.syncState(this.state);
+        if (typeof window.net.sendFullStateToPeer === 'function') {
+          window.net.sendFullStateToPeer(peerId, this.state);
+        } else {
+          window.net.syncState(this.state, { forceFull: true });
+        }
       } else {
         this.localPeerId = window.net.getClientSenderId();
         this.sendJoinRequest();

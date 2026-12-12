@@ -51,6 +51,8 @@ app.all('/api/room/resume', noStore(roomResumeHandler));
 // Built-in low-latency SSE real-time relay & WebRTC LAN signaling (zero external signaling server needed)
 const ALLOWED_REALTIME_EVENTS = new Set([
   'STATE_SYNC',
+  'STATE_DELTA',
+  'REQUEST_FULL_STATE',
   'AUCTION_SYNC',
   'CLIENT_ACTION',
   'AUCTION_BID',

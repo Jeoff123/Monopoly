@@ -22,6 +22,9 @@ class NetworkManager {
     this.localStateSeq = 0;
     this.lastAppliedSyncSeq = 0;
     this._lastSeenHostId = null;
+    this._lastBroadcastState = null;
+    this._lastSyncedState = null;
+    this._lastFullStateReqAt = 0;
     this.pollTimer = null;
     this.heartbeatTimer = null;
     this.failoverTimer = null;
@@ -469,6 +472,10 @@ class NetworkManager {
       const { event, senderId, payload } = data;
       if (event === 'STATE_SYNC' && !this.isHost && payload?.state) {
         this.applyIncomingState(payload.state, payload.version);
+      } else if (event === 'STATE_DELTA' && !this.isHost && payload) {
+        this.applyStateDelta(payload);
+      } else if (event === 'REQUEST_FULL_STATE' && this.isHost) {
+        this.sendFullStateToPeer(payload?.senderId || senderId);
       } else if (event === 'AUCTION_SYNC' && !this.isHost && payload) {
         this.applyIncomingAuctionSync(payload);
       } else if (event === 'HOST_HANDOFF' && !this.isHost && payload) {
@@ -881,10 +888,22 @@ class NetworkManager {
         config: { broadcast: { self: false } }
       });
 
-      // Low-latency WebSocket broadcast for instant state, auction & action delivery
+      // Low-latency WebSocket broadcast for instant state, delta, auction & action delivery
       ch.on('broadcast', { event: 'STATE_SYNC' }, ({ payload }) => {
         if (!this.isHost && payload?.state) {
           this.applyIncomingState(payload.state, payload.version);
+        }
+      });
+
+      ch.on('broadcast', { event: 'STATE_DELTA' }, ({ payload }) => {
+        if (!this.isHost && payload) {
+          this.applyStateDelta(payload);
+        }
+      });
+
+      ch.on('broadcast', { event: 'REQUEST_FULL_STATE' }, ({ payload }) => {
+        if (this.isHost) {
+          this.sendFullStateToPeer(payload?.senderId || null);
         }
       });
 
@@ -1048,12 +1067,366 @@ class NetworkManager {
         const seq = Number(data.room.state.syncSeq || 0);
         if (seq > this.lastAppliedSyncSeq) this.lastAppliedSyncSeq = seq;
         this._lastSeenHostId = data.room.state.hostPlayerId || 'host';
+        this._lastSyncedState = this.cloneState(data.room.state);
       }
       this.lastHostHeardAt = Date.now();
       return data;
     } catch (_) {
       return null;
     }
+  }
+
+  cloneState(obj) {
+    if (obj === null || typeof obj !== 'object') return obj;
+    try {
+      if (typeof structuredClone === 'function') return structuredClone(obj);
+    } catch (_) {}
+    try {
+      return JSON.parse(JSON.stringify(obj));
+    } catch (_) {
+      return obj;
+    }
+  }
+
+  valuesEqual(a, b) {
+    if (Object.is(a, b)) return true;
+    if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false;
+    try {
+      return JSON.stringify(a) === JSON.stringify(b);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  computeStateDelta(prev, next) {
+    if (!prev || !next || typeof prev !== 'object' || typeof next !== 'object') return null;
+    if ((prev.hostPlayerId || 'host') !== (next.hostPlayerId || 'host')) return null;
+
+    const patch = {};
+    let hasChanges = false;
+
+    // 1. Players: diff per-player fields when IDs & order match; send full array only on join/leave/reorder
+    const prevPlayers = Array.isArray(prev.players) ? prev.players : [];
+    const nextPlayers = Array.isArray(next.players) ? next.players : [];
+    const sameOrder =
+      prevPlayers.length === nextPlayers.length &&
+      prevPlayers.every((p, idx) => p && nextPlayers[idx] && p.id === nextPlayers[idx].id);
+
+    if (!sameOrder) {
+      patch.players = nextPlayers;
+      hasChanges = true;
+    } else {
+      const playersPatch = {};
+      let anyPlayerDiff = false;
+      for (let i = 0; i < nextPlayers.length; i++) {
+        const pp = prevPlayers[i];
+        const np = nextPlayers[i];
+        const pDiff = {};
+        let changed = false;
+        const keys = new Set([...Object.keys(pp), ...Object.keys(np)]);
+        keys.forEach((k) => {
+          if (!this.valuesEqual(pp[k], np[k])) {
+            pDiff[k] = np[k] === undefined ? null : np[k];
+            changed = true;
+          }
+        });
+        if (changed) {
+          playersPatch[np.id] = pDiff;
+          anyPlayerDiff = true;
+        }
+      }
+      if (anyPlayerDiff) {
+        patch.playersPatch = playersPatch;
+        hasChanges = true;
+      }
+    }
+
+    // 2. Properties: diff per tile ID (changed/added keys in `set`, removed keys in `del`)
+    const prevProps = prev.properties && typeof prev.properties === 'object' ? prev.properties : {};
+    const nextProps = next.properties && typeof next.properties === 'object' ? next.properties : {};
+    const propSet = {};
+    const propDel = [];
+    const propKeys = new Set([...Object.keys(prevProps), ...Object.keys(nextProps)]);
+    propKeys.forEach((tid) => {
+      if (!(tid in nextProps)) {
+        propDel.push(tid);
+      } else if (!this.valuesEqual(prevProps[tid], nextProps[tid])) {
+        propSet[tid] = nextProps[tid];
+      }
+    });
+    if (Object.keys(propSet).length > 0 || propDel.length > 0) {
+      patch.propertiesPatch = {};
+      if (Object.keys(propSet).length > 0) patch.propertiesPatch.set = propSet;
+      if (propDel.length > 0) patch.propertiesPatch.del = propDel;
+      hasChanges = true;
+    }
+
+    // 3. History: detect unshift-prepend deltas instead of resending up to 40 log entries every turn
+    const prevHist = Array.isArray(prev.history) ? prev.history : [];
+    const nextHist = Array.isArray(next.history) ? next.history : [];
+    if (!this.valuesEqual(prevHist, nextHist)) {
+      let prependCount = -1;
+      if (nextHist.length > 0 && prevHist.length > 0) {
+        const maxShift = Math.min(8, nextHist.length);
+        for (let k = 1; k <= maxShift; k++) {
+          const overlapLen = nextHist.length - k;
+          if (overlapLen <= prevHist.length) {
+            let match = true;
+            for (let j = 0; j < overlapLen; j++) {
+              const a = nextHist[k + j];
+              const b = prevHist[j];
+              if (!a || !b || a.html !== b.html || a.color !== b.color) {
+                match = false;
+                break;
+              }
+            }
+            if (match) {
+              prependCount = k;
+              break;
+            }
+          }
+        }
+      }
+      if (prependCount > 0) {
+        patch.historyPrepend = nextHist.slice(0, prependCount);
+        patch.historyMaxLen = nextHist.length;
+      } else {
+        patch.history = nextHist;
+      }
+      hasChanges = true;
+    }
+
+    // 4. Stats: diff nested fields & maps
+    if (!this.valuesEqual(prev.stats, next.stats)) {
+      if (prev.stats && next.stats && typeof prev.stats === 'object' && typeof next.stats === 'object') {
+        const statsPatch = {};
+        if (prev.stats.turnsPlayed !== next.stats.turnsPlayed) statsPatch.turnsPlayed = next.stats.turnsPlayed;
+        if (!this.valuesEqual(prev.stats.highestRent, next.stats.highestRent)) {
+          statsPatch.highestRent = next.stats.highestRent ?? null;
+        }
+        ['rentCollected', 'propertiesBought'].forEach((mapKey) => {
+          const pm = prev.stats[mapKey] || {};
+          const nm = next.stats[mapKey] || {};
+          const diff = {};
+          let mapChanged = false;
+          const mKeys = new Set([...Object.keys(pm), ...Object.keys(nm)]);
+          mKeys.forEach((mk) => {
+            if (pm[mk] !== nm[mk]) {
+              diff[mk] = nm[mk] ?? 0;
+              mapChanged = true;
+            }
+          });
+          if (mapChanged) statsPatch[mapKey] = diff;
+        });
+        patch.statsPatch = statsPatch;
+      } else {
+        patch.stats = next.stats;
+      }
+      hasChanges = true;
+    }
+
+    // 5. All other top-level keys (skipping envelope metadata & custom-diffed keys above)
+    const skipKeys = new Set(['players', 'properties', 'history', 'stats', 'syncSeq', 'hostNow']);
+    const topSet = {};
+    const topDel = [];
+    const allTopKeys = new Set([...Object.keys(prev), ...Object.keys(next)]);
+    allTopKeys.forEach((k) => {
+      if (skipKeys.has(k)) return;
+      if (!(k in next)) {
+        topDel.push(k);
+      } else if (!this.valuesEqual(prev[k], next[k])) {
+        topSet[k] = next[k];
+      }
+    });
+    if (Object.keys(topSet).length > 0) {
+      patch.set = topSet;
+      hasChanges = true;
+    }
+    if (topDel.length > 0) {
+      patch.del = topDel;
+      hasChanges = true;
+    }
+
+    if (!hasChanges) {
+      return { patch: {} };
+    }
+    return { patch };
+  }
+
+  applyStatePatch(baseState, patch) {
+    const next = this.cloneState(baseState);
+    if (!patch || typeof patch !== 'object') return next;
+
+    if (patch.set && typeof patch.set === 'object') {
+      Object.entries(patch.set).forEach(([k, v]) => {
+        next[k] = this.cloneState(v);
+      });
+    }
+    if (Array.isArray(patch.del)) {
+      patch.del.forEach((k) => {
+        delete next[k];
+      });
+    }
+
+    if (Array.isArray(patch.players)) {
+      next.players = this.cloneState(patch.players);
+    } else if (patch.playersPatch && typeof patch.playersPatch === 'object' && Array.isArray(next.players)) {
+      next.players.forEach((p) => {
+        const diff = patch.playersPatch[p.id];
+        if (diff && typeof diff === 'object') {
+          Object.entries(diff).forEach(([k, v]) => {
+            p[k] = this.cloneState(v);
+          });
+        }
+      });
+    }
+
+    if (patch.propertiesPatch && typeof patch.propertiesPatch === 'object') {
+      if (!next.properties || typeof next.properties !== 'object') next.properties = {};
+      if (patch.propertiesPatch.set) {
+        Object.entries(patch.propertiesPatch.set).forEach(([tid, val]) => {
+          next.properties[tid] = this.cloneState(val);
+        });
+      }
+      if (Array.isArray(patch.propertiesPatch.del)) {
+        patch.propertiesPatch.del.forEach((tid) => {
+          delete next.properties[tid];
+        });
+      }
+    }
+
+    if (Array.isArray(patch.history)) {
+      next.history = this.cloneState(patch.history);
+    } else if (Array.isArray(patch.historyPrepend)) {
+      const curHist = Array.isArray(next.history) ? next.history : [];
+      const merged = [...this.cloneState(patch.historyPrepend), ...curHist];
+      const cap = Number(patch.historyMaxLen) > 0 ? Number(patch.historyMaxLen) : 40;
+      if (merged.length > cap) merged.length = cap;
+      next.history = merged;
+    }
+
+    if (patch.stats !== undefined) {
+      next.stats = this.cloneState(patch.stats);
+    } else if (patch.statsPatch && typeof patch.statsPatch === 'object') {
+      if (!next.stats || typeof next.stats !== 'object') {
+        next.stats = { turnsPlayed: 0, rentCollected: {}, highestRent: null, propertiesBought: {} };
+      }
+      if (patch.statsPatch.turnsPlayed !== undefined) next.stats.turnsPlayed = patch.statsPatch.turnsPlayed;
+      if (patch.statsPatch.highestRent !== undefined) next.stats.highestRent = this.cloneState(patch.statsPatch.highestRent);
+      ['rentCollected', 'propertiesBought'].forEach((mapKey) => {
+        if (patch.statsPatch[mapKey] && typeof patch.statsPatch[mapKey] === 'object') {
+          if (!next.stats[mapKey] || typeof next.stats[mapKey] !== 'object') next.stats[mapKey] = {};
+          Object.assign(next.stats[mapKey], patch.statsPatch[mapKey]);
+        }
+      });
+    }
+
+    return next;
+  }
+
+  requestFullStateFromHost() {
+    if (this.isHost || !this.roomId) return;
+    const now = Date.now();
+    if (now - this._lastFullStateReqAt < 750) return;
+    this._lastFullStateReqAt = now;
+
+    const payload = { senderId: this.getClientSenderId(), haveSeq: this.lastAppliedSyncSeq };
+    let sent = false;
+    if (this.lanHostChannel && this.lanHostChannel.readyState === 'open') {
+      try {
+        this.lanHostChannel.send(JSON.stringify({ type: 'REQUEST_FULL_STATE', payload }));
+        sent = true;
+      } catch (_) {}
+    }
+    if (!sent && this.hostConn && this.hostConn.open) {
+      this.hostConn.send({ type: 'REQUEST_FULL_STATE', payload });
+      sent = true;
+    }
+    if (!sent) {
+      this.sendRealtimeSignal('REQUEST_FULL_STATE', payload);
+    }
+    if (this.bc) {
+      this.bc.postMessage({ type: 'REQUEST_FULL_STATE', payload });
+    }
+  }
+
+  sendFullStateToPeer(peerId = null, fallbackState = null) {
+    if (!this.isHost) return;
+    const raw = this._lastBroadcastState || fallbackState || window.game?.state;
+    if (!raw) return;
+
+    const snapshot = this.cloneState(raw);
+    if (!snapshot.syncSeq) {
+      this.localStateSeq = Math.max(this.localStateSeq, 1);
+      snapshot.syncSeq = this.localStateSeq;
+    }
+    snapshot.hostNow = Date.now();
+    if (!this._lastBroadcastState) {
+      this._lastBroadcastState = this.cloneState(snapshot);
+    }
+
+    if (peerId && !this.isReservedId(peerId)) {
+      const lanEntry = this.lanPeers.get(peerId);
+      if (lanEntry?.dc && lanEntry.dc.readyState === 'open') {
+        try {
+          lanEntry.dc.send(JSON.stringify({ type: 'STATE_SYNC', payload: snapshot }));
+          return;
+        } catch (_) {}
+      }
+      const peerConn = this.connections.get(peerId);
+      if (peerConn && peerConn.open) {
+        try {
+          peerConn.send({ type: 'STATE_SYNC', payload: snapshot });
+          return;
+        } catch (_) {}
+      }
+      if (this.localRealtimeAvailable && this.roomId) {
+        this.sendSseRelay('STATE_SYNC', { version: this.serverVersion + 1, state: snapshot }, peerId);
+      }
+      if (this.rtChannel && this.rtSubscribed) {
+        this.rtChannel.send({
+          type: 'broadcast',
+          event: 'STATE_SYNC',
+          payload: { version: this.serverVersion + 1, state: snapshot }
+        }).catch(() => {});
+      }
+      if (this.bc) {
+        this.bc.postMessage({ type: 'STATE_SYNC', payload: snapshot });
+      }
+      return;
+    }
+
+    this.broadcast({ type: 'STATE_SYNC', payload: snapshot });
+  }
+
+  applyStateDelta(delta) {
+    if (!delta || typeof delta !== 'object' || this.isHost) return;
+    this.lastHostHeardAt = Date.now();
+    const ver = Number(delta.version || 0);
+    if (ver > this.serverVersion) {
+      this.serverVersion = ver;
+    }
+
+    const hostId = delta.hostPlayerId || 'host';
+    const baseSeq = Number(delta.baseSeq || 0);
+    const incomingSeq = Number(delta.syncSeq || 0);
+    const hostChanged = Boolean(this._lastSeenHostId && this._lastSeenHostId !== hostId);
+
+    if (!hostChanged && incomingSeq > 0 && incomingSeq <= this.lastAppliedSyncSeq) {
+      return;
+    }
+
+    // If we missed a frame, just joined, or host migrated, request one targeted full snapshot to re-anchor
+    if (hostChanged || !this._lastSyncedState || baseSeq !== this.lastAppliedSyncSeq) {
+      this.requestFullStateFromHost();
+      return;
+    }
+
+    const reconstructed = this.applyStatePatch(this._lastSyncedState, delta.patch);
+    reconstructed.syncSeq = incomingSeq;
+    reconstructed.hostNow = delta.hostNow || Date.now();
+    reconstructed.hostPlayerId = hostId;
+    this.applyIncomingState(reconstructed, ver);
   }
 
   applyIncomingState(state, version = 0) {
@@ -1069,10 +1442,11 @@ class NetworkManager {
     const hostChanged = Boolean(this._lastSeenHostId && this._lastSeenHostId !== hostId);
     if (hostChanged) {
       this.lastAppliedSyncSeq = 0;
+      this._lastSyncedState = null;
     }
     this._lastSeenHostId = hostId;
 
-    // Never allow a delayed DB CDC / poll snapshot to rewind a newer Realtime WS state
+    // Never allow a delayed DB CDC / poll snapshot to rewind a newer Realtime WS / LAN state
     if (seq > 0 && seq <= this.lastAppliedSyncSeq && !hostChanged) {
       if (
         state.pendingHostSessionToken &&
@@ -1085,6 +1459,7 @@ class NetworkManager {
     if (seq > this.lastAppliedSyncSeq) {
       this.lastAppliedSyncSeq = seq;
     }
+    this._lastSyncedState = this.cloneState(state);
 
     if (this.onStateReceived) {
       this.onStateReceived(state);
@@ -1305,6 +1680,8 @@ class NetworkManager {
       this.lastHostHeardAt = Date.now();
       this.localStateSeq = Math.max(this.localStateSeq, this.lastAppliedSyncSeq, Number(serverState?.syncSeq || 0)) + 1;
       this.lastAppliedSyncSeq = 0;
+      this._lastBroadcastState = null;
+      this._lastSyncedState = null;
       try {
         localStorage.setItem('monopoly_active_host_room', this.roomId);
         localStorage.setItem('monopoly_host_secret_token', this.hostToken);
@@ -1440,6 +1817,10 @@ class NetworkManager {
     this.isHost = false;
     this.roomId = targetRoomId.trim().toUpperCase();
     this.serverVersion = 0;
+    this.lastAppliedSyncSeq = 0;
+    this._lastBroadcastState = null;
+    this._lastSyncedState = null;
+    this._lastFullStateReqAt = 0;
     this.lastHostHeardAt = Date.now();
     this._sseJoinNotified = false;
     this.closeAllLanConnections();
@@ -1529,6 +1910,10 @@ class NetworkManager {
       }
     } else if (msg.type === 'STATE_SYNC' && !this.isHost) {
       this.applyIncomingState(msg.payload, this.serverVersion);
+    } else if (msg.type === 'STATE_DELTA' && !this.isHost) {
+      this.applyStateDelta(msg.payload);
+    } else if (msg.type === 'REQUEST_FULL_STATE' && this.isHost) {
+      this.sendFullStateToPeer(msg.payload?.senderId || senderId);
     } else if (msg.type === 'AUCTION_SYNC' && !this.isHost) {
       this.applyIncomingAuctionSync(msg.payload);
     } else if (msg.type === 'HEARTBEAT' && !this.isHost) {
@@ -1584,6 +1969,12 @@ class NetworkManager {
           event: 'STATE_SYNC',
           payload: { version: this.serverVersion + 1, state: data.payload }
         }).catch(() => {});
+      } else if (data?.type === 'STATE_DELTA') {
+        this.rtChannel.send({
+          type: 'broadcast',
+          event: 'STATE_DELTA',
+          payload: data.payload
+        }).catch(() => {});
       } else if (data?.type === 'AUCTION_SYNC') {
         this.rtChannel.send({
           type: 'broadcast',
@@ -1605,6 +1996,8 @@ class NetworkManager {
       if (!allOnLan || data?.type === 'HOST_HANDOFF') {
         if (data?.type === 'STATE_SYNC') {
           this.sendSseRelay('STATE_SYNC', { version: this.serverVersion + 1, state: data.payload });
+        } else if (data?.type === 'STATE_DELTA') {
+          this.sendSseRelay('STATE_DELTA', data.payload);
         } else if (data?.type === 'AUCTION_SYNC') {
           this.sendSseRelay('AUCTION_SYNC', data.payload);
         } else if (data?.type === 'HEARTBEAT') {
@@ -1649,6 +2042,9 @@ class NetworkManager {
   syncState(stateSnapshot, options = {}) {
     if (!this.isHost || !stateSnapshot) return;
     const now = Date.now();
+    const prevSnapshot = this._lastBroadcastState;
+    const prevSeq = Number(prevSnapshot?.syncSeq || 0);
+
     this.localStateSeq = Math.max(this.localStateSeq, Number(stateSnapshot.syncSeq || 0)) + 1;
     stateSnapshot.syncSeq = this.localStateSeq;
     stateSnapshot.hostNow = now;
@@ -1663,7 +2059,35 @@ class NetworkManager {
           : Math.max(0, Number(auc.endsAt || now) - now);
       auc.warmupMs = auc.startsAt && now < auc.startsAt ? Math.max(0, auc.startsAt - now) : 0;
     }
-    this.broadcast({ type: 'STATE_SYNC', payload: stateSnapshot });
+
+    let sentAsDelta = false;
+    if (!options.forceFull && prevSnapshot && prevSeq > 0) {
+      const diffResult = this.computeStateDelta(prevSnapshot, stateSnapshot);
+      if (diffResult) {
+        const deltaPayload = {
+          baseSeq: prevSeq,
+          syncSeq: this.localStateSeq,
+          hostPlayerId: stateSnapshot.hostPlayerId || 'host',
+          hostNow: now,
+          version: this.serverVersion + 1,
+          patch: diffResult.patch
+        };
+        try {
+          const deltaSize = JSON.stringify(deltaPayload).length;
+          const fullSize = JSON.stringify(stateSnapshot).length;
+          if (deltaSize < fullSize * 0.72) {
+            this.broadcast({ type: 'STATE_DELTA', payload: deltaPayload });
+            sentAsDelta = true;
+          }
+        } catch (_) {}
+      }
+    }
+
+    if (!sentAsDelta) {
+      this.broadcast({ type: 'STATE_SYNC', payload: stateSnapshot });
+    }
+    this._lastBroadcastState = this.cloneState(stateSnapshot);
+
     if (this.serverAvailable && (!options.skipDbPush || !this.hasLiveRealtimeTransport())) {
       this._lastHeartbeatDbSeq = this.localStateSeq;
       this._lastHeartbeatDbPushAt = now;
