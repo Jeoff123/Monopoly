@@ -108,6 +108,18 @@ class BoardRenderer3D {
     this._rafId = requestAnimationFrame(() => this.animate());
   }
 
+  pickTileAtClientPoint(clientX, clientY) {
+    const dom = this.renderer?.domElement;
+    if (!dom || !this.camera || !Array.isArray(this.tileMeshes) || this.tileMeshes.length === 0) return null;
+    const rect = dom.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
+    const ndcY = -((clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera({ x: ndcX, y: ndcY }, this.camera);
+    const hits = this.raycaster.intersectObjects(this.tileMeshes);
+    return hits.length > 0 ? hits[0].object.userData.tileIndex : null;
+  }
+
   scheduleHoverCheck() {
     this._hoverDirty = true;
     if (this._isPageHidden || this._hoverRafId !== null) return;
@@ -118,6 +130,9 @@ class BoardRenderer3D {
       this.raycaster.setFromCamera(this.mouseNDC, this.camera);
       const hits = this.raycaster.intersectObjects(this.tileMeshes);
       const hitTile = hits.length > 0 ? hits[0].object.userData.tileIndex : null;
+      if (this.renderer?.domElement) {
+        this.renderer.domElement.style.cursor = hitTile !== null ? 'pointer' : 'grab';
+      }
       if (hitTile !== this._lastHoverTile) {
         this._lastHoverTile = hitTile;
         this.onTileHover(hitTile);
@@ -2145,12 +2160,21 @@ class BoardRenderer3D {
     dom.style.touchAction = 'none';
     dom.addEventListener('contextmenu', (e) => e.preventDefault());
 
+    dom.style.cursor = 'grab';
     dom.addEventListener('mousedown', (e) => {
       this.followPawnId = null;
       this._savedFollowCam = null;
       this.goalSpherical = null;
       this.goalTarget = null;
       this.prevMouse = { x: e.clientX, y: e.clientY };
+      this._mouseDownInfo = {
+        x: e.clientX,
+        y: e.clientY,
+        time: Date.now(),
+        button: e.button,
+        shiftKey: e.shiftKey
+      };
+      dom.style.cursor = 'grabbing';
       if (e.button === 2 || e.shiftKey) {
         this.isPanning = true;
       } else {
@@ -2175,13 +2199,42 @@ class BoardRenderer3D {
 
     if (!this._windowControlsBound) {
       this._windowControlsBound = true;
-      window.addEventListener('mouseup', () => {
+      window.addEventListener('mouseup', (e) => {
+        const down = this._mouseDownInfo;
+        this._mouseDownInfo = null;
         this.isDragging = false;
         this.isPanning = false;
+        const activeDom = this.renderer?.domElement;
+        if (activeDom) {
+          activeDom.style.cursor = this._lastHoverTile !== null ? 'pointer' : 'grab';
+        }
+        if (
+          down &&
+          activeDom &&
+          e.target === activeDom &&
+          down.button === 0 &&
+          !down.shiftKey &&
+          this.onTileClick
+        ) {
+          const movedDist = Math.hypot(e.clientX - down.x, e.clientY - down.y);
+          const elapsed = Date.now() - down.time;
+          if (movedDist < 6 && elapsed < 350) {
+            const hitTile = this.pickTileAtClientPoint(e.clientX, e.clientY);
+            if (hitTile !== null) {
+              this.onTileClick(hitTile);
+            }
+          }
+        }
       });
       window.addEventListener('mousemove', (e) => {
-        this.mouseNDC.x = (e.clientX / window.innerWidth) * 2 - 1;
-        this.mouseNDC.y = -(e.clientY / window.innerHeight) * 2 + 1;
+        const rect = this.renderer?.domElement?.getBoundingClientRect?.();
+        if (rect && rect.width > 0 && rect.height > 0) {
+          this.mouseNDC.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+          this.mouseNDC.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+        } else {
+          this.mouseNDC.x = (e.clientX / window.innerWidth) * 2 - 1;
+          this.mouseNDC.y = -(e.clientY / window.innerHeight) * 2 + 1;
+        }
 
         const dx = e.clientX - this.prevMouse.x;
         const dy = e.clientY - this.prevMouse.y;
@@ -2321,10 +2374,13 @@ class BoardRenderer3D {
               };
               this.requestRender();
             }
-          } else if (this.onTileHover) {
-            this.raycaster.setFromCamera(this.mouseNDC, this.camera);
-            const hits = this.raycaster.intersectObjects(this.tileMeshes);
-            this.onTileHover(hits.length > 0 ? hits[0].object.userData.tileIndex : null);
+          } else {
+            const hitTile = this.pickTileAtClientPoint(sx, sy);
+            if (hitTile !== null && this.onTileClick) {
+              this.onTileClick(hitTile);
+            } else if (this.onTileHover) {
+              this.onTileHover(hitTile);
+            }
           }
           this.touchState.lastTapTime = now;
         }

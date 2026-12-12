@@ -598,6 +598,13 @@ function executeRoll(state, playerId, now) {
     passedGo: moveInfo.passedGo,
     timestamp: now
   };
+  if (!player.isBot && state.turnTimerSec > 0 && !state.auction && !state.gameOver) {
+    const postRollSec = (player.afkStrikes || 0) >= 2 ? 6 : 15;
+    const minDeadline = now + postRollSec * 1000;
+    if (!state.turnDeadlineAt || state.turnDeadlineAt < minDeadline) {
+      state.turnDeadlineAt = minDeadline;
+    }
+  }
   return true;
 }
 
@@ -628,6 +635,7 @@ function startAuction(state, tileId, customStartPrice = 10, customResetTime = 6,
     endsAt,
     timeLeft: resetSec
   };
+  state.turnDeadlineAt = null;
   return true;
 }
 
@@ -661,6 +669,8 @@ function finalizeAuction(state, now = Date.now()) {
   if (Array.isArray(state.auctionQueue) && state.auctionQueue.length > 0) {
     const nextItem = state.auctionQueue.shift();
     startAuction(state, nextItem.tileId, nextItem.startPrice, nextItem.resetTime, nextItem.sellerId, now);
+  } else {
+    resetTurnTimer(state, now);
   }
   return true;
 }
@@ -774,7 +784,7 @@ function declareBankruptcy(state, playerId) {
   return true;
 }
 
-function endTurn(state, playerId, forceSkipDebt = false) {
+function endTurn(state, playerId, forceSkipDebt = false, now = Date.now()) {
   const active = getActivePlayer(state);
   if (!active || active.id !== playerId || state.auction || state.gameOver) return false;
   if (!forceSkipDebt && !state.hasRolled) return false;
@@ -792,6 +802,7 @@ function endTurn(state, playerId, forceSkipDebt = false) {
       break;
     }
   }
+  resetTurnTimer(state, now);
   return true;
 }
 
@@ -870,6 +881,7 @@ function removePlayerFromMatch(state, targetPlayerId, reasonText = 'was removed 
           break;
         }
       }
+      resetTurnTimer(state, Date.now());
     }
   }
   return true;
@@ -938,6 +950,274 @@ function liquidateBotDebt(state, bot) {
   return changed;
 }
 
+const COLOR_GROUPS = ['brown', 'lightblue', 'pink', 'orange', 'red', 'yellow', 'green', 'darkblue'];
+
+export function evaluateBotTileValue(state, player, tileId, opts = {}) {
+  const tile = BOARD_TILES[tileId];
+  if (!tile || !tile.price || !player) return 0;
+  const role = opts.role || 'gain'; // 'gain' | 'give' | 'bid'
+  const prop = state.properties[tileId];
+  let mult = 1.0;
+
+  if (tile.type === 'property' && tile.group) {
+    const grp = getGroupTiles(tile.group);
+    const groupSize = grp.length;
+    const myCount = grp.filter((t) => state.properties[t.id]?.ownerId === player.id).length;
+
+    let maxOppCount = 0;
+    const oppCounts = {};
+    grp.forEach((t) => {
+      const ownerId = state.properties[t.id]?.ownerId;
+      if (ownerId && ownerId !== player.id) {
+        oppCounts[ownerId] = (oppCounts[ownerId] || 0) + 1;
+        if (oppCounts[ownerId] > maxOppCount) maxOppCount = oppCounts[ownerId];
+      }
+    });
+
+    if (role === 'gain' || role === 'bid') {
+      const alreadyMine = prop?.ownerId === player.id;
+      const newCount = alreadyMine ? myCount : myCount + 1;
+      if (newCount >= groupSize) {
+        mult *= 1.85;
+      } else if (myCount > 0) {
+        mult *= 1.28;
+      }
+      // Blocking bonus if an opponent is 1 short of completing this group
+      const ownerOfTile = prop?.ownerId || null;
+      const blockingRival = Object.entries(oppCounts).some(
+        ([oid, cnt]) => oid !== ownerOfTile && cnt === groupSize - 1
+      );
+      if (blockingRival) {
+        mult *= 1.48;
+      }
+    } else if (role === 'give') {
+      if (myCount >= groupSize) {
+        mult *= 2.8;
+      } else if (myCount >= groupSize - 1) {
+        mult *= 1.25;
+      }
+      if (opts.otherPlayerId) {
+        const otherCount = oppCounts[opts.otherPlayerId] || 0;
+        if (otherCount + 1 >= groupSize) {
+          mult *= 1.75;
+        }
+      }
+    }
+  } else if (tile.type === 'railroad') {
+    const myRR = BOARD_TILES.filter((t) => t.type === 'railroad' && state.properties[t.id]?.ownerId === player.id).length;
+    const rrTable = [1.0, 1.16, 1.38, 1.68];
+    if (role === 'give') {
+      mult *= rrTable[Math.min(3, Math.max(0, myRR - 1))];
+    } else {
+      mult *= rrTable[Math.min(3, myRR)];
+    }
+  } else if (tile.type === 'utility') {
+    const myUtil = BOARD_TILES.filter((t) => t.type === 'utility' && state.properties[t.id]?.ownerId === player.id).length;
+    if (role === 'give') {
+      mult *= myUtil >= 2 ? 1.35 : 0.95;
+    } else {
+      mult *= myUtil === 1 ? 1.25 : 0.95;
+    }
+  }
+
+  if (prop?.mortgaged) {
+    mult *= role === 'give' ? 0.82 : 0.78;
+  }
+
+  return Math.round(tile.price * mult);
+}
+
+function countCompletedColorSets(state, playerId, addIds = [], removeIds = []) {
+  const addSet = new Set(addIds.map(Number));
+  const remSet = new Set(removeIds.map(Number));
+  let count = 0;
+  for (const grpName of COLOR_GROUPS) {
+    const grp = getGroupTiles(grpName);
+    const ownsAll = grp.every((t) => {
+      if (remSet.has(t.id)) return false;
+      if (addSet.has(t.id)) return true;
+      return state.properties[t.id]?.ownerId === playerId;
+    });
+    if (ownsAll) count += 1;
+  }
+  return count;
+}
+
+export function evaluateBotTradeOffer(state, bot, trade) {
+  if (!bot || !trade) return false;
+  const senderId = trade.fromId;
+  const offerCash = Math.max(0, Number(trade.offerCash) || 0);
+  const reqCash = Math.max(0, Number(trade.reqCash) || 0);
+  const offerPardons = Math.max(0, Number(trade.offerPardons) || 0);
+  const reqPardons = Math.max(0, Number(trade.reqPardons) || 0);
+  const offerProps = Array.isArray(trade.offerProps) ? trade.offerProps.map(Number) : [];
+  const reqProps = Array.isArray(trade.reqProps) ? trade.reqProps.map(Number) : [];
+
+  const botSetsBefore = countCompletedColorSets(state, bot.id);
+  const botSetsAfter = countCompletedColorSets(state, bot.id, offerProps, reqProps);
+  const botGainsMonopoly = botSetsAfter > botSetsBefore;
+  const botBreaksMonopoly = botSetsAfter < botSetsBefore;
+
+  const senderSetsBefore = countCompletedColorSets(state, senderId);
+  const senderSetsAfter = countCompletedColorSets(state, senderId, reqProps, offerProps);
+  const senderGainsMonopoly = senderSetsAfter > senderSetsBefore;
+
+  // Never bankrupt self or drop dangerously low unless gaining a monopoly
+  const remainingCash = bot.cash - reqCash + offerCash;
+  if (remainingCash < 0) return false;
+  if (reqCash > 0 && remainingCash < 60 && !botGainsMonopoly) return false;
+
+  const incomingVal =
+    offerCash +
+    offerPardons * 50 +
+    offerProps.reduce((sum, tid) => sum + evaluateBotTileValue(state, bot, tid, { role: 'gain', otherPlayerId: senderId }), 0) +
+    (botGainsMonopoly ? 140 : 0);
+
+  const outgoingVal =
+    reqCash +
+    reqPardons * 50 +
+    reqProps.reduce((sum, tid) => sum + evaluateBotTileValue(state, bot, tid, { role: 'give', otherPlayerId: senderId }), 0) +
+    (senderGainsMonopoly && !botGainsMonopoly ? 120 : 0);
+
+  if (botBreaksMonopoly && !botGainsMonopoly) {
+    return incomingVal >= outgoingVal * 1.45;
+  }
+
+  if (outgoingVal === 0 && incomingVal > 0) return true;
+  return incomingVal >= outgoingVal * 0.96;
+}
+
+function getBotAuctionPlan(state, bot, tile, currentBid) {
+  const val = evaluateBotTileValue(state, bot, tile.id, { role: 'bid' });
+  const grp = tile.group && tile.type === 'property' ? getGroupTiles(tile.group) : [];
+  const myCount = grp.filter((t) => state.properties[t.id]?.ownerId === bot.id).length;
+  const completesOrBlocks =
+    grp.length > 0 &&
+    (myCount + 1 === grp.length ||
+      state.players.some(
+        (o) =>
+          o.id !== bot.id &&
+          !o.bankrupt &&
+          grp.filter((t) => state.properties[t.id]?.ownerId === o.id).length === grp.length - 1
+      ));
+
+  const reserve = completesOrBlocks ? 40 : 85;
+  // Deterministic subtle personality variance per bot+tile so bots don't share identical ceilings
+  const seed = ((bot.id.charCodeAt(bot.id.length - 1) || 7) * 13 + tile.id * 7) % 15;
+  const jitter = 0.93 + seed * 0.01; // 0.93..1.07
+  const maxBid = Math.min(Math.max(0, bot.cash - reserve), Math.floor(val * jitter));
+  const gap = maxBid - currentBid;
+  if (gap < 10) return null;
+
+  let inc = 10;
+  if (gap >= 150 && bot.cash >= currentBid + 50) inc = 50;
+  else if (gap >= 60 && bot.cash >= currentBid + 20) inc = 20;
+  if (bot.cash < currentBid + inc) inc = 10;
+  if (bot.cash < currentBid + inc) return null;
+
+  return { inc, maxBid, urgent: completesOrBlocks };
+}
+
+function tryBotProposeTrade(state, bot, now = Date.now()) {
+  if (!bot || bot.bankrupt || !bot.isBot || state.auction || state.gameOver) return false;
+  if ((state.trades || []).length >= 4) return false;
+  if ((state.trades || []).some((t) => t.fromId === bot.id)) return false;
+
+  const turnNum = state.stats?.turnsPlayed || 0;
+  if (typeof bot._lastTradeTurn === 'number' && turnNum - bot._lastTradeTurn < 3) return false;
+
+  // Scan color groups where bot is 1 tile short of a monopoly
+  for (const grpName of COLOR_GROUPS) {
+    const grp = getGroupTiles(grpName);
+    const myTiles = grp.filter((t) => state.properties[t.id]?.ownerId === bot.id);
+    if (myTiles.length !== grp.length - 1) continue;
+
+    const missingTile = grp.find((t) => state.properties[t.id]?.ownerId !== bot.id);
+    if (!missingTile) continue;
+    const missingProp = state.properties[missingTile.id];
+    if (!missingProp || missingProp.ownerId === bot.id) continue;
+
+    const target = state.players.find((p) => p.id === missingProp.ownerId && !p.bankrupt);
+    if (!target || !canTransferOrAuctionTile(state, target.id, missingTile.id)) continue;
+
+    // Strategy A: Find a swap tile owned by bot (not in a bot monopoly or 1-short group) that helps target
+    let bestSwapTile = null;
+    let bestSwapScore = -1;
+    for (const t of BOARD_TILES) {
+      if (!t.price || t.group === grpName) continue;
+      if (!canTransferOrAuctionTile(state, bot.id, t.id)) continue;
+      if (t.type === 'property' && t.group) {
+        const tg = getGroupTiles(t.group);
+        const botCnt = tg.filter((gt) => state.properties[gt.id]?.ownerId === bot.id).length;
+        if (botCnt >= tg.length - 1) continue; // Don't trade away own monopoly or 1-short set
+        const targetCnt = tg.filter((gt) => state.properties[gt.id]?.ownerId === target.id).length;
+        if (targetCnt > 0) {
+          const score = targetCnt === tg.length - 1 ? 1000 + t.price : 400 + t.price;
+          if (score > bestSwapScore) {
+            bestSwapScore = score;
+            bestSwapTile = t;
+          }
+        }
+      }
+    }
+
+    let offerProps = [];
+    let offerCash = 0;
+    let reqCash = 0;
+
+    if (bestSwapTile) {
+      offerProps = [bestSwapTile.id];
+      const diff = (missingTile.price || 0) - (bestSwapTile.price || 0);
+      if (diff > 0) {
+        const cashTopUp = Math.min(Math.max(0, bot.cash - 120), Math.ceil((diff * 1.2) / 10) * 10);
+        offerCash = cashTopUp;
+      } else if (diff < -40 && target.cash >= 60) {
+        reqCash = Math.min(Math.max(0, target.cash - 80), Math.floor((Math.abs(diff) * 0.7) / 10) * 10);
+      }
+    } else {
+      // Strategy B: Pure cash buyout with generous monopoly premium (1.4x) if bot has healthy reserve
+      const targetVal = evaluateBotTileValue(state, target, missingTile.id, { role: 'give', otherPlayerId: bot.id });
+      const buyout = Math.ceil((Math.max(missingTile.price * 1.35, targetVal * 1.02)) / 10) * 10;
+      if (bot.cash >= buyout + 160) {
+        offerCash = buyout;
+      } else {
+        continue;
+      }
+    }
+
+    bot._lastTradeTurn = turnNum;
+    const trade = {
+      id: `tr-${now}-${Math.floor(Math.random() * 10000)}`,
+      fromId: bot.id,
+      fromToken: null,
+      fromName: bot.name,
+      toId: target.id,
+      toToken: target.sessionToken || null,
+      toName: target.name,
+      offerCash,
+      reqCash,
+      offerPardons: 0,
+      reqPardons: 0,
+      offerProps,
+      reqProps: [missingTile.id]
+    };
+
+    state.trades.unshift(trade);
+    addHistory(
+      state,
+      bot.color,
+      `${esc(bot.name)} sent <span style="color:${target.color}">●</span> ${esc(target.name)} a trade offer`
+    );
+
+    if (target.isBot) {
+      const acceptBot = evaluateBotTradeOffer(state, target, trade);
+      applyTradeResolution(state, target.id, trade.id, acceptBot);
+    }
+    return true;
+  }
+  return false;
+}
+
 function runSingleBotStep(state, now = Date.now()) {
   if (!state.started || state.gameOver) return false;
 
@@ -945,17 +1225,14 @@ function runSingleBotStep(state, now = Date.now()) {
     const auc = state.auction;
     const tile = BOARD_TILES[auc.tileId];
     if (tile) {
-      for (const p of state.players) {
-        if (
-          p.isBot &&
-          !p.bankrupt &&
-          p.id !== auc.sellerId &&
-          auc.highBidderId !== p.id &&
-          auc.highBid < tile.price * 0.92 &&
-          p.cash >= auc.highBid + 30 &&
-          Math.random() < 0.35
-        ) {
-          placeBid(state, p.id, 10, now);
+      const bidders = state.players.filter(
+        (p) => p.isBot && !p.bankrupt && p.id !== auc.sellerId && auc.highBidderId !== p.id
+      );
+      for (const p of bidders) {
+        const plan = getBotAuctionPlan(state, p, tile, auc.highBid);
+        const bidChance = plan?.urgent ? 0.65 : 0.38;
+        if (plan && Math.random() < bidChance) {
+          placeBid(state, p.id, plan.inc, now);
           return true;
         }
       }
@@ -997,10 +1274,6 @@ function runSingleBotStep(state, now = Date.now()) {
     }
   }
 
-  if (!state.hasRolled) {
-    return executeRoll(state, active.id, now);
-  }
-
   if (state.pendingBuyTile !== null) {
     const tile = BOARD_TILES[state.pendingBuyTile];
     if (tile && !state.properties[tile.id] && active.cash >= tile.price + 100) {
@@ -1012,6 +1285,10 @@ function runSingleBotStep(state, now = Date.now()) {
     }
     state.pendingBuyTile = null;
     return true;
+  }
+
+  if (!state.hasRolled) {
+    return executeRoll(state, active.id, now);
   }
 
   let builtAny = false;
@@ -1031,11 +1308,71 @@ function runSingleBotStep(state, now = Date.now()) {
   }
   if (builtAny) return true;
 
+  if (tryBotProposeTrade(state, active, now)) return true;
+
   if (active.cash < 0) {
     return liquidateBotDebt(state, active);
   }
 
-  return endTurn(state, active.id);
+  return endTurn(state, active.id, false, now);
+}
+
+const VALID_TURN_TIMERS = [0, 45, 60, 90];
+
+function resetTurnTimer(state, now = Date.now()) {
+  if (!state || !state.started || state.gameOver || state.auction || !state.turnTimerSec) {
+    if (state) state.turnDeadlineAt = null;
+    return;
+  }
+  const active = getActivePlayer(state);
+  if (!active || active.isBot || active.bankrupt) {
+    state.turnDeadlineAt = null;
+    return;
+  }
+  const durSec = (active.afkStrikes || 0) >= 2 ? 8 : Number(state.turnTimerSec);
+  state.turnDeadlineAt = now + durSec * 1000;
+}
+
+function handleTurnTimeout(state, now = Date.now()) {
+  if (!state || !state.started || state.gameOver || state.auction || !state.turnTimerSec || !state.turnDeadlineAt) {
+    return false;
+  }
+  if (now < Number(state.turnDeadlineAt)) return false;
+
+  const active = getActivePlayer(state);
+  if (!active || active.isBot || active.bankrupt) {
+    state.turnDeadlineAt = null;
+    return false;
+  }
+
+  active.afkStrikes = (active.afkStrikes || 0) + 1;
+  const isAfk = active.afkStrikes >= 2;
+  const prefix = isAfk ? 'AFK auto-play' : 'Timed out';
+
+  if (state.pendingBuyTile !== null) {
+    state.pendingBuyTile = null;
+  }
+
+  if (!state.hasRolled) {
+    if (active.cash < 0) {
+      liquidateBotDebt(state, active);
+      if (active.bankrupt || state.gameOver) return true;
+    }
+    addHistory(state, active.color, `⏱ ${esc(active.name)} (${prefix}) — auto-rolled`);
+    executeRoll(state, active.id, now);
+    if (!state.gameOver && !state.auction && getActivePlayer(state)?.id === active.id) {
+      state.turnDeadlineAt = now + (isAfk ? 6000 : 12000);
+    }
+    return true;
+  }
+
+  if (active.cash < 0) {
+    liquidateBotDebt(state, active);
+    if (active.bankrupt || state.gameOver) return true;
+  }
+  addHistory(state, active.color, `⏱ ${esc(active.name)} (${prefix}) — turn ended`);
+  endTurn(state, active.id, false, now);
+  return true;
 }
 
 export function settleTimedEvents(state, now = Date.now()) {
@@ -1043,6 +1380,9 @@ export function settleTimedEvents(state, now = Date.now()) {
   let changed = false;
   if (state.auction && now >= Number(state.auction.endsAt || 0)) {
     finalizeAuction(state, now);
+    changed = true;
+  }
+  if (!state.auction && handleTurnTimeout(state, now)) {
     changed = true;
   }
   return changed;
@@ -1097,6 +1437,8 @@ export function createInitialRoomState({ creatorName = 'Player 1', creatorSessio
     history: [],
     chanceDeck: [],
     chestDeck: [],
+    turnTimerSec: 0,
+    turnDeadlineAt: null,
     stats: {
       turnsPlayed: 0,
       rentCollected: {},
@@ -1372,6 +1714,10 @@ export function applyServerAction(rawState, { action, senderId, sessionToken, no
     };
     initCardDecks(state);
 
+    const reqTimer = Number(action.turnTimerSec) || 0;
+    state.turnTimerSec = VALID_TURN_TIMERS.includes(reqTimer) ? reqTimer : 0;
+    state.players.forEach((p) => { p.afkStrikes = 0; });
+
     if (action.fastMode) {
       const purchasable = fisherYatesShuffle(BOARD_TILES.filter((t) => t.price).map((t) => t.id));
       state.players.forEach((p) => {
@@ -1383,6 +1729,7 @@ export function applyServerAction(rawState, { action, senderId, sessionToken, no
     }
 
     ensureUniquePlayerColors(state);
+    resetTurnTimer(state, now);
     return { state, changed: true };
   }
 
@@ -1391,7 +1738,25 @@ export function applyServerAction(rawState, { action, senderId, sessionToken, no
     return { state, changed };
   }
 
+  // Any manual human action clears AFK status and restores full turn window if active
+  if ((actor.afkStrikes || 0) > 0) {
+    actor.afkStrikes = 0;
+    if (getActivePlayer(state)?.id === actor.id) {
+      resetTurnTimer(state, now);
+    }
+    changed = true;
+  }
+
   switch (action.type) {
+    case 'CLEAR_AFK': {
+      actor.afkStrikes = 0;
+      if (getActivePlayer(state)?.id === actor.id) {
+        resetTurnTimer(state, now);
+      }
+      changed = true;
+      break;
+    }
+
     case 'UPDATE_PROFILE': {
       if (state.started) break;
       if (typeof action.name === 'string') {
@@ -1411,7 +1776,7 @@ export function applyServerAction(rawState, { action, senderId, sessionToken, no
     }
 
     case 'END_TURN': {
-      if (endTurn(state, actor.id, false)) changed = true;
+      if (endTurn(state, actor.id, false, now)) changed = true;
       break;
     }
 
@@ -1625,9 +1990,7 @@ export function applyServerAction(rawState, { action, senderId, sessionToken, no
       );
 
       if (toP.isBot) {
-        const offerVal = trade.offerCash + trade.offerProps.reduce((s, id) => s + (BOARD_TILES[id]?.price || 0), 0);
-        const reqVal = trade.reqCash + trade.reqProps.reduce((s, id) => s + (BOARD_TILES[id]?.price || 0), 0);
-        const acceptBot = offerVal >= reqVal * 0.9;
+        const acceptBot = evaluateBotTradeOffer(state, toP, trade);
         applyTradeResolution(state, toP.id, trade.id, acceptBot);
       }
       changed = true;

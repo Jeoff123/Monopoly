@@ -119,6 +119,12 @@
     <span id="turn-status-text">Waiting for Romeo...</span>
   </div>
 
+  <!-- Compact AFK Resume Bar (only visible to local player when AFK auto-play is active) -->
+  <div id="afk-resume-bar" class="afk-resume-bar hidden" role="status" aria-live="polite">
+    <span class="afk-resume-text">AFK auto-play active</span>
+    <button type="button" id="btn-afk-resume" class="monopoly-cyan-mini">I'm Back</button>
+  </div>
+
   <!-- Bottom-Left: Contextual Monopoly Action Buttons -->
   <section class="hud-bottom-left" id="action-bar-container">
     <!-- Rendered dynamically based on turn state:
@@ -449,9 +455,20 @@
         </div>
       </div>
       <div class="lobby-footer">
-        <label class="chk-row">
-          <input type="checkbox" id="opt-fast-mode" /> Fast Start (Deal 2 starter properties each)
-        </label>
+        <div class="lobby-footer-opts">
+          <label class="chk-row">
+            <input type="checkbox" id="opt-fast-mode" /> Fast Start (Deal 2 starter properties each)
+          </label>
+          <div class="lobby-timer-row">
+            <span class="lobby-timer-label">Turn Timer</span>
+            <div id="lobby-timer-group" class="lobby-timer-seg" role="radiogroup" aria-label="Turn Timer">
+              <button type="button" class="timer-opt-btn active" data-timer-sec="0" aria-checked="true">Off</button>
+              <button type="button" class="timer-opt-btn" data-timer-sec="45" aria-checked="false">45s</button>
+              <button type="button" class="timer-opt-btn" data-timer-sec="60" aria-checked="false">60s</button>
+              <button type="button" class="timer-opt-btn" data-timer-sec="90" aria-checked="false">90s</button>
+            </div>
+          </div>
+        </div>
         <button id="btn-start-game" class="monopoly-cyan-btn large">Start Game</button>
       </div>
     </div>
@@ -550,6 +567,33 @@
           <button type="button" id="btn-summary-new-game" class="monopoly-cyan-btn" style="flex:1.2;justify-content:center;">🔄 Play Again</button>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- MODAL 12: Click-a-Tile 3D Deed Inspector -->
+  <div id="modal-deed" class="monopoly-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="deed-modal-title">
+    <div class="deed-inspector-window">
+      <div id="deed-modal-header" class="deed-modal-header">
+        <div class="deed-header-meta">
+          <span id="deed-modal-kicker" class="deed-modal-kicker">TITLE DEED</span>
+          <h3 id="deed-modal-title" class="deed-modal-title">Boardwalk</h3>
+        </div>
+        <button type="button" class="trade-close-x static deed-close-btn" id="btn-close-deed" aria-label="Close deed inspector">✕</button>
+      </div>
+      <div class="deed-modal-body">
+        <div id="deed-modal-stats" class="deed-stats-strip"></div>
+        <div id="deed-modal-owner-bar" class="deed-owner-bar"></div>
+        <div id="deed-modal-rent-section" class="deed-section">
+          <div class="deed-section-label">Rent Schedule</div>
+          <div id="deed-modal-rent-rows" class="deed-rent-table"></div>
+        </div>
+        <div id="deed-modal-group-section" class="deed-section">
+          <div class="deed-section-label" id="deed-modal-group-label">Color Group</div>
+          <div id="deed-modal-group-list" class="deed-group-list"></div>
+        </div>
+        <div id="deed-modal-special-body" class="deed-special-body hidden"></div>
+      </div>
+      <div id="deed-modal-actions" class="deed-modal-actions"></div>
     </div>
   </div>
 

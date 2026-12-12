@@ -2278,3 +2278,397 @@ body {
   background: rgba(16, 185, 129, 0.07);
 }
 
+/* ============================================================================
+   Turn Timer & AFK Protection UI (Feature 2)
+   ============================================================================ */
+.lobby-footer {
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.lobby-footer-opts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.lobby-timer-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.lobby-timer-label {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.lobby-timer-seg {
+  display: inline-flex;
+  background: #10131c;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.timer-opt-btn {
+  background: transparent;
+  border: none;
+  border-right: 1px solid rgba(255, 255, 255, 0.08);
+  color: #cbd5e1;
+  font-size: 0.74rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  padding: 5px 10px;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+
+.timer-opt-btn:last-child {
+  border-right: none;
+}
+
+.timer-opt-btn:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: #ffffff;
+}
+
+.timer-opt-btn.active {
+  background: var(--monopoly-cyan);
+  color: #ffffff;
+}
+
+.p-turn-timer {
+  font-size: 0.72rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #7dd3fc;
+  letter-spacing: 0.01em;
+}
+
+.p-turn-timer.urgent {
+  color: #fbbf24;
+}
+
+.p-turn-timer.critical {
+  color: #f87171;
+}
+
+.p-afk-tag {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 1px 5px;
+  border-radius: 2px;
+  background: rgba(245, 158, 11, 0.2);
+  border: 1px solid rgba(245, 158, 11, 0.55);
+  color: #fbbf24;
+  font-size: 0.64rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.afk-resume-bar {
+  position: fixed;
+  bottom: 185px;
+  left: 18px;
+  z-index: 12;
+  width: 210px;
+  background: #1a1f2c;
+  border: 1px solid rgba(245, 158, 11, 0.6);
+  border-radius: 4px;
+  padding: 8px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+}
+
+.afk-resume-text {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: #fbbf24;
+}
+
+/* ============================================================================
+   Click-a-Tile 3D Deed Inspector Modal (Feature 4)
+   ============================================================================ */
+.deed-inspector-window {
+  width: 100%;
+  max-width: 430px;
+  background: #1a1f2c;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 4px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.82);
+}
+
+.deed-modal-header {
+  padding: 14px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.deed-header-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.deed-modal-kicker {
+  font-size: 0.64rem;
+  font-weight: 800;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  opacity: 0.9;
+}
+
+.deed-modal-title {
+  margin: 0;
+  font-size: 1.06rem;
+  font-weight: 800;
+  line-height: 1.2;
+  letter-spacing: 0.01em;
+}
+
+.deed-close-btn {
+  color: inherit;
+  opacity: 0.9;
+  padding: 2px 6px;
+}
+
+.deed-close-btn:hover {
+  opacity: 1;
+}
+
+.deed-modal-body {
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: 70vh;
+  overflow-y: auto;
+}
+
+.deed-stats-strip {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+
+.deed-stat-cell {
+  background: #131722;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 3px;
+  padding: 7px 6px;
+  text-align: center;
+}
+
+.deed-stat-label {
+  font-size: 0.64rem;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin-bottom: 2px;
+}
+
+.deed-stat-val {
+  font-size: 0.86rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #f8fafc;
+}
+
+.deed-owner-bar {
+  background: #141925;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 3px;
+  padding: 8px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.8rem;
+}
+
+.deed-owner-name {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+.deed-owner-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+
+.deed-owner-status {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.deed-owner-status.is-mortgaged {
+  color: #fbbf24;
+}
+
+.deed-owner-status.is-monopoly {
+  color: #6ee7b7;
+}
+
+.deed-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.deed-section-label {
+  font-size: 0.68rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+}
+
+.deed-rent-table {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 3px;
+  overflow: hidden;
+  background: #131722;
+}
+
+.deed-rent-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
+  font-size: 0.8rem;
+  color: #cbd5e1;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.deed-rent-row:last-child {
+  border-bottom: none;
+}
+
+.deed-rent-row.is-active {
+  background: rgba(56, 189, 248, 0.16);
+  color: #ffffff;
+  font-weight: 700;
+}
+
+.deed-rent-row .deed-rent-amt {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+
+.deed-active-tag {
+  margin-left: 6px;
+  padding: 1px 5px;
+  border-radius: 2px;
+  background: rgba(56, 189, 248, 0.24);
+  border: 1px solid rgba(56, 189, 248, 0.6);
+  color: #7dd3fc;
+  font-size: 0.62rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.deed-group-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.deed-group-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  background: #151a26;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 3px;
+  font-size: 0.78rem;
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s;
+}
+
+.deed-group-item:hover {
+  border-color: rgba(255, 255, 255, 0.2);
+  background: #1d2434;
+}
+
+.deed-group-item.is-current {
+  border-color: rgba(56, 189, 248, 0.55);
+}
+
+.deed-group-owner {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.deed-special-body {
+  background: #141925;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 3px;
+  padding: 12px 14px;
+  font-size: 0.84rem;
+  line-height: 1.5;
+  color: #e2e8f0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.deed-special-pot {
+  font-size: 1.15rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: #4ade80;
+}
+
+.deed-modal-actions {
+  padding: 12px 16px;
+  border-top: 1px solid var(--border-subtle);
+  background: #151924;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.deed-modal-actions > button {
+  flex: 1 1 130px;
+  justify-content: center;
+}
+
+@media (max-width: 640px) {
+  .deed-stats-strip {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .afk-resume-bar {
+    bottom: 140px;
+    left: 10px;
+    width: 190px;
+  }
+}
+
+
